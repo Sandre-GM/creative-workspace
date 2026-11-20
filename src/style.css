@@ -18,3 +18,8 @@ button:disabled{opacity:.55;cursor:default}button:focus-visible,input:focus-visi
 button.secondary{color:#563941;background:transparent;border:1px solid #b8aaa4}
 article{margin:9px 0}article strong{overflow-wrap:anywhere}p{margin:8px 0 12px}.path,small{color:#6e645e;font-size:13px;overflow-wrap:anywhere}small{display:block;margin-top:6px}
 .error{color:#812838;background:#f5e4df;padding:10px;border-radius:4px}
+
+.actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0}
+textarea,select{border:1px solid #a9a19a;border-radius:4px;padding:9px;background:white;max-width:100%}
+textarea,article label input:not([type=checkbox]),article label select{display:block;width:100%}
+article label{margin-top:12px}summary{cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0}li{margin:12px 0}li button{margin-left:8px}fieldset{min-width:0}

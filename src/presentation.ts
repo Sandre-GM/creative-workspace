@@ -1,4 +1,5 @@
 export function statusLabel(status: string) {
+  if (status === "none") return "Sin carpeta";
   if (status === "ready") return "Carpeta preparada";
   if (status === "error") return "Requiere atención";
   return "Pendiente";

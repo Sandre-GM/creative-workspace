@@ -1,62 +1,53 @@
-# Creative Workspace · PoC 0.1
+# Creative Workspace · PoC 0.2
 
-Aplicación local para Windows 11 que organiza clientes ficticios y encargos en SQLite y NTFS. La interfaz está en español. La PoC permite seleccionar una raíz por cliente, preparar y reutilizar carpetas del día, abrir Explorer y medir el tamaño lógico en segundo plano.
+Aplicación local para Windows 11 con espacios de cliente, encargos y scopes históricos. Esta versión continúa la PoC 0.1 y mantiene su identificador de aplicación, su directorio Laboratorio y su base SQLite.
 
-## Inicio rápido
+## Probar la entrega
 
-Instala Node.js 24 LTS (24.3 o posterior), npm, Rust estable para el host MSVC, Microsoft C++ Build Tools con **Desarrollo para el escritorio con C++** y Windows SDK. Se requiere Microsoft Edge WebView2 Runtime. Consulta los [prerrequisitos oficiales de Tauri](https://v2.tauri.app/start/prerequisites/).
+Cierra la PoC 0.1 y extrae el ZIP en una carpeta nueva. En el paquete de entrega, abre bin/CreativeWorkspace.exe. El ejecutable x64 incluye el frontend y requiere WebView2. Al iniciar, migra los registros 0.1 existentes en una transacción. Para conservar una copia que también abra con 0.1, puedes copiar workspace.sqlite3 con ambas versiones cerradas antes del primer inicio. Su ubicación habitual es %LOCALAPPDATA%/org.creativeworkspace.poc/. Las pruebas automatizadas usan bases independientes.
 
-Desde PowerShell, en la carpeta que contiene package.json:
+1. Selecciona un cliente ficticio y abre **Scopes**. Pega, por ejemplo:
+
+       Prioridad 1: Ilustración de otoño
+       P2: Guía editorial
+
+2. Pulsa **Analizar instrucciones**. Corrige títulos y prioridades en la vista previa. Puedes quitar la marca **Crear carpeta** o usar **Añadir elemento manual**. Guardar registra el texto original completo además de los elementos editados.
+3. En otro scope escribe «P2: Ajuste de ilustración». Selecciona **Revisión**, busca el trabajo anterior y elige su nombre, fecha e ID. La revisión usa la carpeta vinculada. Si falta, el scope conserva la relación y muestra un aviso.
+4. Abre **Scopes históricos** para revisar cada fecha, prioridad y encargo. Un mismo trabajo puede aparecer en varios scopes. Los encargos preexistentes también se pueden vincular.
+
+El analizador toma una línea no vacía como candidato, acepta viñetas, prioridades P1 a P99 y encabezados «Prioridad 2». Las prioridades alta, media y baja equivalen a 1, 2 y 3. Un encabezado de prioridad se hereda en las líneas siguientes hasta el próximo encabezado. Los términos de ajuste o revisión al inicio sugieren una clasificación. Confirma la vista previa, especialmente si el texto copiado contiene encabezados o instrucciones de varias líneas. La prioridad es opcional.
+
+## Carpetas e identidad
+
+Cada alta recibe un ID propio. El primer encargo usa su título como nombre de carpeta cuando está disponible. Ante colisión con una carpeta, un archivo o una ruta ya vinculada, el sistema intenta «Nombre [ID]» y luego un sufijo numerado. Un encargo nuevo nunca adopta una carpeta de encargo preexistente. La fecha MM-DD-AA sí se comparte. Las raíces siguen limitadas a hijos de Laboratorio y exclusivas de un cliente.
+
+Los nombres de encargos admiten Unicode, incluidos acentos, caracteres no latinos y emoji. Una carpeta admite hasta 72 unidades UTF-16 para el título. Se rechazan separadores, caracteres de control, dispositivos DOS, tilde ASCII de alias corto, espacios exteriores y punto final. Las raíces mantienen las reglas ASCII de 0.1. Los elementos administrativos sin carpeta y las descripciones de revisión admiten hasta 240 caracteres.
+
+## Desarrollo reproducible
+
+Instala Node 24.3 o superior, Rust estable MSVC, las herramientas de escritorio de C++ con Windows SDK y WebView2. Desde la raíz:
 
 ~~~powershell
-npm.cmd install
+npm.cmd ci
 npm.cmd test
 npm.cmd run build
-cargo test --manifest-path src-tauri/Cargo.toml
+cargo test --locked --manifest-path src-tauri/Cargo.toml
 npm.cmd run tauri -- dev
 ~~~
 
-Para generar el instalador:
+Compilar el ejecutable con frontend integrado:
 
 ~~~powershell
-npm.cmd run tauri -- build
+npm.cmd run tauri -- build --no-bundle
 ~~~
 
-El instalador NSIS aparece en src-tauri/target/release/bundle/nsis/. Vite por sí solo sirve la interfaz; para usar SQLite y las carpetas inicia el comando de Tauri.
+El resultado queda en src-tauri/target/release/creative-workspace.exe. Para generar un instalador NSIS ejecuta npm.cmd run tauri -- build. La entrega incluye el ejecutable de escritorio sin firma. Los lockfiles de npm y Cargo están versionados.
 
-## Primer encargo
+## Verificación de esta versión
 
-1. Crea el espacio “Estudio Bruma”.
-2. En Seleccionar carpeta elige “Estudio Demo” dentro de Laboratorio. Para otro cliente crea una carpeta vacía hermana desde el diálogo.
-3. Registra “Cartel de temporada” y “Portada”. Abre sus carpetas. Si la fecha local es 20 de noviembre de 2026, las rutas relativas serán **11-20-26/Cartel de temporada** y **11-20-26/Portada**.
-4. Añade manualmente un archivo ficticio al cartel. Pulsa Medir tamaño o vuelve a registrar el mismo nombre para comprobar la reutilización.
-5. Cierra todas las ventanas y vuelve a iniciar la app. Selecciona el cliente y comprueba su historial.
+- Node: 10 pruebas aprobadas. Analizador, presentación y SQLite en disco.
+- Rust en Windows: 14 pruebas aprobadas de 15. La prueba de junctions falló al crear el enlace ficticio: el entorno denegó mklink /J. La aserción sobre el recorrido del enlace sigue pendiente en Windows con ese permiso.
+- TypeScript, Vite y compilación release de Tauri completados. La interacción con la ventana y el ciclo de cierre/reapertura de la 0.2 con datos de la 0.1 requieren aceptación local. Los tests automatizados cubren la reapertura de bases ficticias.
+- Windows 11: el usuario verificó creación, apertura, medición y persistencia en la versión 0.1.
 
-## Ubicación y operación
-
-El directorio de datos de Tauri para org.creativeworkspace.poc contiene workspace.sqlite3 y Laboratorio. En una instalación normal de Windows se ubica bajo %LOCALAPPDATA%. SQLite guarda la raíz relativa, la fecha, el nombre, el estado de preparación y el último error de preparación. Al elegir una raíz, la app exige un hijo directo y vacío de Laboratorio. Cada cliente tiene una raíz exclusiva. Pueden usarse acentos en los nombres de cliente. Los nombres de carpeta y encargo se restringen a ASCII en esta fase.
-
-Las acciones de la aplicación crean directorios, consultan metadatos o abren Explorer. Si falla la creación, el registro se conserva y admite reintento. Si se retiran archivos o carpetas fuera de la app, el historial sigue disponible.
-
-## Código y pruebas
-
-| Ruta | Responsabilidad |
-| --- | --- |
-| src/ | Interfaz React, estados de actividad y presentación del tamaño |
-| src-tauri/src/main.rs | Comandos Tauri, preparación del laboratorio y coordinación |
-| src-tauri/src/fsops.rs | Componentes válidos, handles de directorio y escaneo |
-| src-tauri/src/store.rs y src-tauri/sql/ | Persistencia, esquema y registro idempotente |
-| src-tauri/src/tests.rs | Seis pruebas Rust sobre temporales ficticios |
-| tests/ | Seis pruebas Node y dos comprobaciones independientes de Win32 con Python |
-
-**Resultado de esta entrega.** Pasaron las seis pruebas Node, incluida la lectura en un segundo proceso de datos escritos en SQLite en disco. La comprobación Win32 de creación, lectura, reutilización y bloqueo de renombrado con un handle abierto pasó. El entorno denegó crear la junction de prueba y ese caso quedó sin verificar. Cargo no está disponible y la caché de npm carece de dependencias. Tampoco se pudo resolver registry.npmjs.org. Quedan pendientes compilación, seis pruebas Rust, prueba de ventana WebView2, selector, Explorer e instalador. Este paquete contiene el código fuente; la primera compilación confirmada es el siguiente hito.
-
-**Reproducibilidad.** Los lockfiles se generarán al instalar las dependencias por primera vez en una máquina conectada. Revisa y versiona package-lock.json y src-tauri/Cargo.lock tras validar esa compilación. Para verificaciones posteriores utiliza npm ci y cargo test --locked --manifest-path src-tauri/Cargo.toml.
-
-[Decisiones de arquitectura](docs/arquitectura.md) · [Validación detallada en Windows 11](docs/validacion-windows.md) · [Instrucciones para colaboradores y agentes](AGENTS.md)
-
-## Próxima fase propuesta
-
-Completar la aceptación de Windows y medir con un árbol representativo antes de ampliar el modelo. Después incorporar scopes, revisiones vinculadas a la carpeta original y recuperación manual con enlace externo más una nueva ruta. Conservar la historia de cada vínculo y probar la restauración con archivos ausentes.
-
-Licencia MIT. El repositorio local puede inicializarse desde el ZIP con git init -b main. La publicación remota requiere elegir y confirmar el destino.
+[Arquitectura y migración](docs/arquitectura.md) · [Pruebas manuales de Windows](docs/validacion-windows.md) · [Guía para agentes](AGENTS.md). Licencia MIT.

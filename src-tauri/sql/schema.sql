@@ -1,5 +1,4 @@
 PRAGMA foreign_keys = ON;
-BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS clients (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL COLLATE NOCASE UNIQUE,
@@ -16,4 +15,3 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE INDEX IF NOT EXISTS jobs_by_client ON jobs(client_id, id DESC);
 PRAGMA user_version = 1;
-COMMIT;

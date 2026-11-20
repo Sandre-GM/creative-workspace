@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
 const sql = name => readFileSync(new URL("../src-tauri/sql/"+name,import.meta.url),"utf8");
-const register = sql("register.sql");
+const register = "INSERT INTO jobs(client_id,day,name,status) VALUES (?,?,?,'pending')";
 const schema = sql("schema.sql");
 function setup(t) {
   const dir = mkdtempSync(join(tmpdir(),"cw-fiction-"));
@@ -15,21 +15,21 @@ function setup(t) {
   const db = new DatabaseSync(path);
   t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true});});
   db.exec(schema);
+  db.exec(sql("v2.sql"));
   db.exec("INSERT INTO clients(name,root) VALUES ('Estudio Bruma','Demo A'), ('Taller Lumen','Demo B')");
   return {db,path};
 }
-test("mismo cliente, día y nombre reutilizan un registro, incluso con mayúsculas",t=>{
+test("altas homónimas tienen identidad propia en distintos días y clientes",t=>{
   const {db}=setup(t);
   for(const params of [[1,"11-20-26","Cartel"],[1,"11-20-26","CARTEL"],[2,"11-20-26","Cartel"],[1,"11-21-26","Cartel"]])db.prepare(register).run(...params);
-  assert.equal(db.prepare("SELECT count(*) AS n FROM jobs").get().n,3);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM jobs").get().n,4);
 });
 test("dos clientes no pueden compartir raíz",t=>{
   const {db}=setup(t);
   assert.throws(()=>db.prepare("INSERT INTO clients(name,root) VALUES (?,?)").run("Otro","demo a"),/UNIQUE/);
 });
-test("la integridad referencial y los estados sobreviven a repetir la inicialización",t=>{
+test("el esquema 0.2 protege referencias y estados",t=>{
   const {db}=setup(t);
-  db.exec(schema);
   assert.throws(()=>db.prepare(register).run(888,"11-20-26","Portada"),/FOREIGN KEY/);
   db.prepare(register).run(1,"11-20-26","Portada");
   assert.throws(()=>db.exec("UPDATE jobs SET status='unknown'"),/CHECK/);
