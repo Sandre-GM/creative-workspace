@@ -1,0 +1,8 @@
+{
+  "identifier": "main-window",
+  "description": "Ventana local de la PoC",
+  "windows": [
+    "main"
+  ],
+  "permissions": []
+}

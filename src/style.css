@@ -1,0 +1,20 @@
+@import "tailwindcss";
+:root{font-family:Inter,"Segoe UI",sans-serif;color:#33302f;background:#f6f3ec;font-size:15px}
+.shell{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:100vh}
+aside{background:#292625;color:#f6f3ec;padding:30px 20px;display:flex;flex-direction:column}
+header{font:36px/0.98 Georgia,serif;letter-spacing:-1.5px;margin-bottom:54px}.dot{color:#d29c78}
+.context{font-size:12px;font-weight:700;letter-spacing:.11em;text-transform:uppercase;color:#81505a}
+aside .context,footer{color:#d5beb1}footer{font-size:12px;margin-top:auto;padding-top:32px}
+nav button,.add{width:100%;text-align:left;color:inherit;background:none}nav{margin:12px 0}
+nav button[aria-current]{background:#574247}.add{border:1px solid #79706a}
+section{padding:clamp(24px,5vw,68px);min-width:0}main{max-width:850px;margin:auto}
+h1{font:clamp(36px,5vw,64px)/1.05 Georgia,serif;letter-spacing:-.04em;margin:10px 0 16px;overflow-wrap:anywhere}
+h2{font:28px Georgia,serif;margin:36px 0 16px}h2 span{font:14px "Segoe UI",sans-serif;color:#76545b}
+form,article{background:#fffcf6;border:1px solid #d6cdc0;border-radius:8px;padding:22px}form{margin:24px 0}
+label{display:block;font-weight:650;margin-bottom:8px}input+label{margin-top:24px}
+input{border:1px solid #a9a19a;border-radius:4px;padding:9px 12px;max-width:100%;min-width:0;flex:1;background:white}
+button{padding:9px 14px;border-radius:4px;background:#703e48;color:white;font-weight:600;cursor:pointer}
+button:disabled{opacity:.55;cursor:default}button:focus-visible,input:focus-visible{outline:3px solid #ac7440;outline-offset:2px}
+button.secondary{color:#563941;background:transparent;border:1px solid #b8aaa4}
+article{margin:9px 0}article strong{overflow-wrap:anywhere}p{margin:8px 0 12px}.path,small{color:#6e645e;font-size:13px;overflow-wrap:anywhere}small{display:block;margin-top:6px}
+.error{color:#812838;background:#f5e4df;padding:10px;border-radius:4px}
