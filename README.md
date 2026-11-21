@@ -1,16 +1,28 @@
-# Creative Workspace · PoC 0.2
+# Creative Workspace · PoC 0.3
 
-Aplicación local para Windows 11 con espacios de cliente, encargos y scopes históricos. Esta versión continúa la PoC 0.1 y mantiene su identificador de aplicación, su directorio Laboratorio y su base SQLite.
+Aplicación local para Windows x64. Cada cliente tiene su espacio, scopes, encargos, revisiones, entregas y decisiones de conservación. La etiqueta estable publicada es `v0.2.0`. El desarrollo de esta versión corresponde a `dev/poc-0.3`. Licencia [MIT](LICENSE).
 
-## Repositorio y versiones
+## Primer inicio y restauración
 
-La etiqueta `v0.2.0` identifica la versión estable. `main` contiene la base estable y `dev/poc-0.3` es la rama para el siguiente ciclo. El código se distribuye con la [licencia MIT](LICENSE).
+Cierra la versión anterior. Extrae el ZIP de la 0.3 y abre `bin/CreativeWorkspace.exe`. Requiere WebView2. Para compilar desde el repositorio, consulta la [guía de instalación](docs/instalacion.md).
 
-Para ejecutar desde una copia de Git, sigue la [instalación para Windows](docs/instalacion.md). Para usar el ejecutable ya compilado, sigue el procedimiento del ZIP de distribución.
+El primer inicio muestra tres opciones:
 
-## Probar la entrega
+- **Sí** prepara una copia migrada de la base local anterior. Si es una instalación nueva, crea la base de trabajo.
+- **No** abre un selector para restaurar una copia SQLite de Creative Workspace. Selecciona un respaldo consistente, generado con la versión anterior cerrada o mediante las herramientas de copia de SQLite.
+- **Cancelar** cierra la aplicación.
 
-Cierra la PoC 0.1 y extrae el ZIP en una carpeta nueva. En el paquete de entrega, abre bin/CreativeWorkspace.exe. El ejecutable x64 incluye el frontend y requiere WebView2. Al iniciar, migra los registros 0.1 existentes en una transacción. Para conservar una copia que también abra con 0.1, puedes copiar workspace.sqlite3 con ambas versiones cerradas antes del primer inicio. Su ubicación habitual es %LOCALAPPDATA%/org.creativeworkspace.poc/. Las pruebas automatizadas usan bases independientes.
+La 0.3 usa `workspace-v3.sqlite3` bajo el directorio de datos local de `org.creativeworkspace.poc`. La base anterior `workspace.sqlite3` queda disponible. Una vez activada la copia v3, los siguientes arranques usan esa copia. Las modificaciones posteriores en ambas versiones son independientes. El respaldo contiene los registros administrativos; las carpetas de materiales se consultan en sus rutas registradas.
+
+## Entregas y recuperación
+
+1. Desde **Encargos**, busca por nombre, fecha o ID. Abre **Entregas y conservación**.
+2. **Trabajo finalizado** describe el encargo. El medio, la fecha y las observaciones describen cada entrega. Puedes asignarla al encargo original o a una revisión concreta. Todos los medios admiten enlace opcional, incluido el trabajo freelance.
+3. **Verificar manualmente** permite anotar los materiales comprobados y confirmar su disponibilidad. La aplicación conserva la fecha de esa confirmación. Abrir un enlace o marcar el trabajo como finalizado deja pendiente la comprobación.
+4. Marca por separado **Conservar archivos locales**, **Proteger carpeta** y **Revisar para futura limpieza**. Son decisiones administrativas del encargo y no ejecutan operaciones de disco. La protección es una marca de aplicación, no un cambio en permisos NTFS.
+5. Si la copia original es inaccesible, consulta la ruta histórica y las entregas previas. Puedes abrir un enlace registrado con el navegador predeterminado y recuperar los materiales por tu cuenta. En **Nueva revisión**, activa **Vincular una carpeta existente de este cliente** y selecciona la subcarpeta de trabajo. Se conserva tanto la revisión anterior como el vínculo original.
+
+## Scopes
 
 1. Selecciona un cliente ficticio y abre **Scopes**. Pega, por ejemplo:
 
@@ -37,7 +49,7 @@ Instala Node 24.3 o superior, Rust estable MSVC, las herramientas de escritorio 
 npm.cmd ci
 npm.cmd test
 npm.cmd run build
-cargo test --locked --manifest-path src-tauri/Cargo.toml
+cargo test --locked --manifest-path src-tauri/Cargo.toml -- --skip junction_is_never_followed
 npm.cmd run tauri -- dev
 ~~~
 
@@ -49,11 +61,6 @@ npm.cmd run tauri -- build --no-bundle
 
 El resultado queda en src-tauri/target/release/creative-workspace.exe. Para generar un instalador NSIS ejecuta npm.cmd run tauri -- build. La entrega incluye el ejecutable de escritorio sin firma. Los lockfiles de npm y Cargo están versionados.
 
-## Verificación de esta versión
+## Pruebas y aceptación
 
-- Node: 10 pruebas aprobadas. Analizador, presentación y SQLite en disco.
-- Rust en Windows: 14 pruebas aprobadas de 15. La prueba de junctions falló al crear el enlace ficticio: el entorno denegó mklink /J. La aserción sobre el recorrido del enlace sigue pendiente en Windows con ese permiso.
-- TypeScript, Vite y compilación release de Tauri completados. La interacción con la ventana y el ciclo de cierre/reapertura de la 0.2 con datos de la 0.1 requieren aceptación local. Los tests automatizados cubren la reapertura de bases ficticias.
-- Windows 11: el usuario verificó creación, apertura, medición y persistencia en la versión 0.1.
-
-[Arquitectura y migración](docs/arquitectura.md) · [Pruebas manuales de Windows](docs/validacion-windows.md) · [Guía para agentes](AGENTS.md). Licencia MIT.
+Consulta el [reporte de validación 0.3](docs/validacion-0.3.md), las [decisiones de arquitectura](docs/arquitectura.md) y la [guía para agentes](AGENTS.md). Para la aceptación de funcionalidades heredadas, usa también la [guía Windows de la 0.2](docs/validacion-windows.md).

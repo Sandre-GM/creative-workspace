@@ -20,10 +20,12 @@ El primer arranque descarga y compila las dependencias Rust. Vite sirve el front
 ```powershell
 npm.cmd test
 npm.cmd run build
-cargo test --locked --manifest-path src-tauri/Cargo.toml
+cargo test --locked --manifest-path src-tauri/Cargo.toml -- --skip junction_is_never_followed
 npm.cmd run tauri -- build --no-bundle
 ```
 
 El ejecutable se genera en `src-tauri/target/release/creative-workspace.exe`. Para generar el paquete NSIS usa `npm.cmd run tauri -- build`. La prueba de junctions necesita que el entorno permita crear el enlace ficticio mediante `mklink /J`. Consulta los [casos de aceptación en Windows](validacion-windows.md).
 
 Los datos del usuario residen en el directorio local de la aplicación, fuera de la copia de Git. El identificador `org.creativeworkspace.poc` permite abrir la base existente. Para probar una instalación o migración, usa los datos ficticios del laboratorio.
+
+La primera ejecución de la 0.3 permite migrar los datos locales o restaurar una copia previa. Consulta el procedimiento en el [README](../README.md).

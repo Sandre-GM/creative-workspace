@@ -23,3 +23,5 @@ article{margin:9px 0}article strong{overflow-wrap:anywhere}p{margin:8px 0 12px}.
 textarea,select{border:1px solid #a9a19a;border-radius:4px;padding:9px;background:white;max-width:100%}
 textarea,article label input:not([type=checkbox]),article label select{display:block;width:100%}
 article label{margin-top:12px}summary{cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0}li{margin:12px 0}li button{margin-left:8px}fieldset{min-width:0}
+
+.sheet{padding:16px 0 0;margin-top:16px;border-top:1px solid #d6cdc0}.sheet h3,.sheet h4{font-weight:650;margin:16px 0 8px}.sheet code{overflow-wrap:anywhere}.sheet textarea{width:100%}

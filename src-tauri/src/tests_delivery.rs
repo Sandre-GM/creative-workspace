@@ -1,0 +1,267 @@
+use super::*;
+use delivery::{Decision, NewDelivery};
+use rusqlite::params;
+use std::path::Path;
+
+fn input(n: u64) -> NewDelivery {
+    NewDelivery {
+        revision: None,
+        date: "2025-01-10".into(),
+        medium: "Entrega directa".into(),
+        url: None,
+        notes: format!("Muestra {n}"),
+        token: format!("00000000-0000-4000-8000-{n:012x}"),
+    }
+}
+fn job(db: &rusqlite::Connection, client: i64, name: &str) -> i64 {
+    store::insert_job(db, client, "01-10-25", name, true).unwrap()
+}
+#[test]
+fn multiple_deliveries_preserve_history_even_when_retried() {
+    let (_tmp, lab, c) = tests::fixture();
+    let db = store::connect(&lab.db).unwrap();
+    let j = job(&db, c, "Diseño");
+    let mut first = input(1);
+    first.medium = "Dropbox".into();
+    first.url = Some("https://example.invalid/muestra".into());
+    let id = delivery::record(&db, c, j, &first).unwrap();
+    assert_eq!(delivery::record(&db, c, j, &first).unwrap(), id);
+    delivery::verify(&db, c, j, id, "Portada y fotografías acordadas").unwrap();
+    let snapshot = delivery::detail(&lab, c, j).unwrap().deliveries.remove(0);
+    first.notes = "Distinto".into();
+    assert!(delivery::record(&db, c, j, &first).is_err());
+    let second = delivery::record(&db, c, j, &input(2)).unwrap();
+    assert_ne!(id, second);
+    assert_eq!(
+        delivery::registered_url(&db, c, j, id).unwrap(),
+        "https://example.invalid/muestra"
+    );
+    assert!(delivery::registered_url(&db, c + 9, j, id).is_err());
+    assert!(delivery::registered_url(&db, c, j + 9, id).is_err());
+    assert!(delivery::registered_url(&db, c, j, second).is_err());
+    let rows = delivery::detail(&lab, c, j).unwrap().deliveries;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1], snapshot);
+    assert_eq!(rows[0].url, None);
+    assert_eq!(rows[0].verified_at, None);
+    assert!(delivery::verify(&db, c, j, id, "Sustituir nota").is_err());
+}
+#[test]
+fn independent_completion_verification_and_retention() {
+    let (_t, lab, c) = tests::fixture();
+    let db = store::connect(&lab.db).unwrap();
+    let j = job(&db, c, "Nota");
+    for field in [
+        Decision::Finished,
+        Decision::KeepLocal,
+        Decision::Protected,
+        Decision::ReviewCleanup,
+    ] {
+        delivery::policy(&db, c, j, field, true).unwrap();
+    }
+    let data = delivery::detail(&lab, c, j).unwrap();
+    assert!(data.deliveries.is_empty());
+    assert!(data.policy.finished);
+    let id = delivery::record(&db, c, j, &input(1)).unwrap();
+    delivery::policy(&db, c, j, Decision::Finished, false).unwrap();
+    delivery::verify(&db, c, j, id, "").unwrap();
+    let data = delivery::detail(&lab, c, j).unwrap();
+    assert!(
+        data.policy.keep_local
+            && data.policy.protected
+            && data.policy.review_cleanup
+            && !data.policy.finished
+    );
+    assert!(data.deliveries[0].verified_at.is_some());
+}
+#[test]
+fn recovery_keeps_original_path_and_links_existing_folder_read_only() {
+    let (_t, lab, c) = tests::fixture();
+    let db = store::connect(&lab.db).unwrap();
+    let j = job(&db, c, "Otoño");
+    lab.provision(j).unwrap();
+    let original = lab.folders(j).unwrap()[3].path.clone();
+    let id = delivery::record(&db, c, j, &input(1)).unwrap();
+    fs::remove_dir(&original).unwrap(); // isolated empty fixture
+    let old = delivery::detail(&lab, c, j).unwrap();
+    assert!(!old.accessible);
+    assert_eq!(old.deliveries[0].id, id);
+    let path = lab.arena.join("Demo/Recuperado");
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("testigo"), b"contenido ficticio").unwrap();
+    let r = recovery::add(&lab, c, j, "Ajustar portada", Some(&path)).unwrap();
+    let mut related = input(2);
+    related.revision = Some(r);
+    delivery::record(&db, c, j, &related).unwrap();
+    let updated = delivery::detail(&lab, c, j).unwrap();
+    assert_eq!(old.original, updated.original);
+    assert!(!original.exists());
+    assert_eq!(updated.deliveries[0].revision, Some(r));
+    assert_eq!(updated.revisions[0].folder.as_deref(), Some("Recuperado"));
+    assert_eq!(
+        fs::read(path.join("testigo")).unwrap(),
+        b"contenido ficticio"
+    );
+}
+#[test]
+fn client_job_revision_and_path_must_agree() {
+    let (_t, lab, a) = tests::fixture();
+    let db = store::connect(&lab.db).unwrap();
+    let b = store::add_client(&db, "Otro", "Otro").unwrap();
+    fs::create_dir(lab.arena.join("Otro")).unwrap();
+    let j = job(&db, a, "Principal");
+    let other = job(&db, b, "Otro");
+    let sibling = job(&db, a, "Mismo cliente");
+    let r = recovery::add(&lab, b, other, "Revisión B", None).unwrap();
+    let mut d = input(1);
+    d.revision = Some(r);
+    assert!(delivery::record(&db, a, j, &d).is_err());
+    d.revision = Some(recovery::add(&lab, a, sibling, "Revisión hermana", None).unwrap());
+    assert!(delivery::record(&db, a, j, &d).is_err());
+    assert!(delivery::record(&db, b, j, &input(2)).is_err());
+    assert!(delivery::detail(&lab, b, j).is_err());
+    let id = delivery::record(&db, a, j, &input(1)).unwrap();
+    assert!(delivery::verify(&db, b, j, id, "").is_err());
+    assert!(delivery::policy(&db, b, j, Decision::Protected, true).is_err());
+    assert!(recovery::add(&lab, a, j, "Cruce", Some(&lab.arena.join("Otro"))).is_err());
+    assert!(recovery::add(&lab, a, j, "Subir", Some(&lab.arena.join("Demo/../Otro"))).is_err());
+}
+#[test]
+fn only_valid_recorded_https_links_and_delivery_dates() {
+    for invalid in [
+        "file:///demo",
+        "javascript:example",
+        "http://example.invalid",
+        "https://name:pw@example.invalid/",
+        "https://example.invalid/?access_token=fixture",
+        "https://example.invalid/\n",
+        "data:text/plain,demo",
+        "https://example.invalid/#access_token=fixture",
+    ] {
+        assert!(delivery::valid_url(invalid).is_err());
+    }
+    assert!(delivery::valid_url("https://example.invalid/material").is_ok());
+    let (_t, lab, c) = tests::fixture();
+    let db = store::connect(&lab.db).unwrap();
+    let j = job(&db, c, "Prueba");
+    let mut d = input(1);
+    d.date = "2025-02-30".into();
+    assert!(delivery::record(&db, c, j, &d).is_err());
+}
+fn legacy(path: &Path) {
+    let db = store::connect(path).unwrap();
+    db.execute_batch(include_str!("../sql/schema.sql")).unwrap();
+    db.execute_batch(include_str!("../sql/v2.sql")).unwrap();
+    db.execute_batch(
+        "INSERT INTO clients VALUES(1,'Estudio','Demo');
+    INSERT INTO jobs(id,client_id,day,name,status) VALUES(5,1,'01-10-25','Portada','none');
+    INSERT INTO scopes VALUES(8,1,'muestra','Ajuste original','2025-01-10T12:00:00Z');
+    INSERT INTO scope_items VALUES(1,8,0,5,'revision','Primera revisión',2);",
+    )
+    .unwrap();
+}
+#[test]
+fn restores_selected_v2_snapshot_and_migrates_once() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let old = temp.path().join("respaldo.sqlite3");
+    legacy(&old);
+    let bytes = fs::read(&old).unwrap();
+    let path = upgrade::prepare(temp.path(), Some(&old)).unwrap();
+    assert_eq!(fs::read(&old).unwrap(), bytes);
+    assert_eq!(upgrade::prepare(temp.path(), None).unwrap(), path);
+    store::init(&path).unwrap();
+    let db = store::connect(&path).unwrap();
+    let rev: i64 = db
+        .query_row(
+            "SELECT id FROM revisions WHERE scope_id=8 AND position=0",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let mut d = input(1);
+    d.revision = Some(rev);
+    delivery::record(&db, 1, 5, &d).unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM revisions", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    assert_eq!(scopes::list(&db, 1).unwrap()[0].original, "Ajuste original");
+    db.execute(
+        "INSERT INTO scope_items VALUES(1,8,1,5,'revision',?,1)",
+        params!["Posterior"],
+    )
+    .unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM revisions", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+}
+#[test]
+fn invalid_restore_never_activates_partial_database() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let wrong = temp.path().join("otra.sqlite3");
+    fs::write(&wrong, b"ficticio").unwrap();
+    assert!(upgrade::prepare(temp.path(), Some(&wrong)).is_err());
+    assert!(!temp.path().join("workspace-v3.sqlite3").exists());
+    assert_eq!(fs::read(&wrong).unwrap(), b"ficticio");
+}
+#[test]
+fn native_state_survives_full_process_restart() {
+    // A child writes through production services; a separate process reopens and reads.
+    let temp = tempfile::TempDir::new().unwrap();
+    legacy(&temp.path().join("anterior.sqlite3"));
+    for phase in ["write", "read"] {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests_delivery::restart_worker",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("CW_FIXTURE", temp.path())
+            .env("CW_PHASE", phase)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+#[test]
+#[ignore = "worker invoked in two child processes by native_state_survives_full_process_restart"]
+fn restart_worker() {
+    let base = PathBuf::from(std::env::var_os("CW_FIXTURE").expect("requires test harness"));
+    let write = std::env::var("CW_PHASE").unwrap() == "write";
+    let source = base.join("anterior.sqlite3");
+    let path = upgrade::prepare(&base, write.then_some(source.as_path())).unwrap();
+    let lab = Lab {
+        arena: base.join("Laboratorio"),
+        db: path,
+        scan: Mutex::new(()),
+    };
+    let db = store::connect(&lab.db).unwrap();
+    if write {
+        delivery::policy(&db, 1, 5, Decision::Protected, true).unwrap();
+        let r = recovery::add(&lab, 1, 5, "Recuperación", None).unwrap();
+        let mut d = input(1);
+        d.revision = Some(r);
+        let id = delivery::record(&db, 1, 5, &d).unwrap();
+        delivery::verify(&db, 1, 5, id, "Comprobado").unwrap();
+        delivery::record(&db, 1, 5, &input(2)).unwrap();
+    } else {
+        let state = delivery::detail(&lab, 1, 5).unwrap();
+        assert_eq!(state.deliveries.len(), 2);
+        assert_eq!(state.revisions.len(), 2);
+        assert_eq!(
+            state.deliveries[1].verification.as_deref(),
+            Some("Comprobado")
+        );
+        assert!(state.policy.protected);
+        assert_eq!(state.deliveries[1].revision, Some(state.revisions[0].id));
+        assert_eq!(scopes::list(&db, 1).unwrap().len(), 1);
+    }
+}

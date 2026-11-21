@@ -1,0 +1,122 @@
+use crate::{
+    delivery::require_job,
+    fsops::{Dir, Result},
+    store::{connect, err},
+    Lab,
+};
+use rusqlite::{params, Connection};
+use std::{
+    path::{Component, Path, PathBuf},
+    process::Command,
+};
+use tauri::{Manager, State};
+
+fn root(db: &Connection, client: i64, job: i64) -> Result<String> {
+    require_job(db, client, job)?;
+    db.query_row("SELECT root FROM clients WHERE id=?", [client], |r| {
+        r.get(0)
+    })
+    .map_err(err)
+}
+/// Hold every ancestor until the operation has finished; never create a missing directory.
+pub(super) fn pins(lab: &Lab, client_root: &str, relative: &Path) -> Result<Vec<Dir>> {
+    let arena = Dir::pin(&lab.arena)?;
+    let client = arena.child(client_root, false)?;
+    let mut held = vec![arena, client];
+    for part in relative.components() {
+        let Component::Normal(part) = part else {
+            return Err("Carpeta fuera de la raíz del cliente.".into());
+        };
+        let next = held
+            .last()
+            .unwrap()
+            .child(part.to_str().ok_or("Ruta inválida")?, false)?;
+        held.push(next);
+    }
+    if held.len() < 3 {
+        return Err("Selecciona una subcarpeta de trabajo del cliente.".into());
+    }
+    Ok(held)
+}
+pub fn add(lab: &Lab, client: i64, job: i64, title: &str, picked: Option<&Path>) -> Result<i64> {
+    let db = connect(&lab.db)?;
+    let client_root = root(&db, client, job)?;
+    let title = title.trim();
+    if title.is_empty() || title.chars().count() > 240 || title.chars().any(char::is_control) {
+        return Err("Escribe un título de revisión de 1 a 240 caracteres.".into());
+    }
+    let parent = lab.arena.join(&client_root);
+    let relative = picked
+        .map(|p| {
+            p.strip_prefix(&parent)
+                .map_err(|_| "Elige una carpeta dentro de la raíz de este cliente.")
+        })
+        .transpose()?;
+    let _held = relative.map(|p| pins(lab, &client_root, p)).transpose()?;
+    let folder = relative
+        .map(|p| p.to_str().ok_or("Ruta inválida"))
+        .transpose()?;
+    db.execute(
+        "INSERT INTO revisions(client_id,job_id,title,created,relative_folder) VALUES (?,?,?,?,?)",
+        params![
+            client,
+            job,
+            title,
+            chrono::Local::now().to_rfc3339(),
+            folder
+        ],
+    )
+    .map_err(err)?;
+    Ok(db.last_insert_rowid())
+}
+#[tauri::command]
+pub async fn add_revision(
+    app: tauri::AppHandle,
+    client: i64,
+    job: i64,
+    title: String,
+    choose: bool,
+) -> Result<Option<i64>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let lab = app.state::<Lab>();
+        let base = lab.arena.join(root(&connect(&lab.db)?, client, job)?);
+        let picked = if choose {
+            match rfd::FileDialog::new()
+                .set_directory(base)
+                .set_title("Carpeta de trabajo existente del cliente")
+                .pick_folder()
+            {
+                Some(path) => Some(path),
+                None => return Ok(None),
+            }
+        } else {
+            None
+        };
+        add(&lab, client, job, &title, picked.as_deref()).map(Some)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub async fn open_revision(lab: State<'_, Lab>, client: i64, job: i64, id: i64) -> Result<()> {
+    let db = connect(&lab.db)?;
+    let client_root = root(&db, client, job)?;
+    let folder: Option<String> = db
+        .query_row(
+            "SELECT relative_folder FROM revisions WHERE id=? AND client_id=? AND job_id=?",
+            params![id, client, job],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    let held = match folder {
+        Some(f) => pins(&lab, &client_root, Path::new(&f))?,
+        None => lab.folders(job)?.into_iter().collect(),
+    };
+    let explorer = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Falta SystemRoot")?)
+        .join("explorer.exe");
+    Command::new(explorer)
+        .arg(&held.last().unwrap().path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}

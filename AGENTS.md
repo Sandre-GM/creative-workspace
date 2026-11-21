@@ -6,7 +6,7 @@
 - Revisa `git status` y `git diff --cached` antes de confirmar. Usa únicamente datos ficticios en ejemplos y pruebas. Comprueba especialmente los enlaces, adjuntos, archivos nuevos y lockfiles; los patrones de exclusión solo cubren nombres conocidos.
 - Incluye en la descripción de cada cambio las pruebas ejecutadas, el efecto en bases previas y cualquier validación pendiente de Windows. La instalación reproducible está en [docs/instalacion.md](docs/instalacion.md).
 
-La PoC 0.2 se desarrolla para Windows 11. Antes de tocar rutas, lee docs/arquitectura.md y ejecuta los casos de docs/validacion-windows.md.
+La PoC 0.3 se desarrolla para Windows 11. Antes de tocar rutas, lee docs/arquitectura.md y ejecuta los casos de docs/validacion-windows.md.
 
 - React presenta datos y llama a comandos por ID. Rust valida las entradas y decide las rutas. Los comandos nuevos no deben aceptar rutas absolutas suministradas por la interfaz.
 - Conserva SQLite como fuente administrativa. Confirma el registro antes de crear directorios. Usa la misma identidad al reintentar y preserva los errores recuperables.
@@ -19,3 +19,11 @@ La PoC 0.2 se desarrolla para Windows 11. Antes de tocar rutas, lee docs/arquite
 - Usa claves compuestas por cliente en las relaciones scope/encargo. Separa la identidad del encargo, el nombre editable en el scope y el nombre físico asignado.
 - Los cambios a la vista previa del analizador deben conservar el texto original y exigir confirmación explícita del encargo de destino para revisiones.
 - Prueba migraciones con una base ficticia anterior y ensaya colisiones contra una carpeta ocupada con un archivo testigo. Conserva ambos lockfiles.
+
+## Entregas y recuperación
+
+- Conserva las entregas como altas independientes. Asocia cada registro con cliente, encargo y revisión mediante claves compuestas. La verificación es una confirmación manual única con fecha propia.
+- Mantén separadas las decisiones de finalización y conservación. Una política administrativa no autoriza cambios en los archivos.
+- Abre enlaces únicamente desde una entrega registrada del cliente y encargo activos. Valida HTTPS al registrar y al abrir. Los fixtures usan dominios reservados y datos ficticios.
+- Para recuperar una revisión, abre únicamente directorios existentes y validados bajo la raíz del cliente. Conserva los vínculos históricos incluso si el volumen o directorio no está accesible.
+- Prueba la actualización desde una copia 0.2 en un temporal. Conserva intacta la base de origen y activa la nueva solo tras validar integridad y relaciones. Mantén pendiente la prueba de junctions para la fase de limpieza.

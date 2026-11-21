@@ -72,6 +72,6 @@ export function Scopes({client,jobs,refreshJobs}:{client:number;jobs:Job[];refre
     {history.map(s=><article key={s.id}><details><summary>Scope #{s.id} · {new Date(s.created).toLocaleString("es-MX")} · {s.items.length} elementos</summary>
       {s.original&&<pre>{s.original}</pre>}
       <ol>{s.items.map((it,i)=><li key={i}><strong>{it.title}</strong> · {it.priority?"P"+it.priority:"Sin prioridad"} · {it.kind==="revision"?"Revisión":"Nuevo"} · {it.job_name} (#{it.job})
-      {jobs.find(j=>j.id===it.job)?.status==="ready"&&<button className="secondary" onClick={()=>invoke("open_job",{job:it.job}).catch(e=>setError(String(e)))}>Abrir carpeta</button>}</li>)}</ol>
+      {jobs.find(j=>j.id===it.job)?.status==="ready"&&<button className="secondary" onClick={()=>invoke("open_job",{client,job:it.job}).catch(e=>setError(String(e)))}>Abrir carpeta</button>}</li>)}</ol>
     </details></article>)}</div>;
 }

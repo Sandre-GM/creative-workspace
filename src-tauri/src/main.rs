@@ -1,12 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod delivery;
 mod fsops;
 mod provision;
+mod recovery;
 mod scopes;
 mod store;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_delivery;
+#[cfg(test)]
 mod tests_scopes;
+mod upgrade;
 
 use fsops::{Dir, Result, Size};
 use std::{fs, path::PathBuf, process::Command, sync::Mutex};
@@ -124,14 +129,16 @@ async fn register_job(lab: State<'_, Lab>, client: i64, name: String) -> Result<
     Ok(id)
 }
 #[tauri::command]
-async fn retry_job(lab: State<'_, Lab>, job: i64) -> Result<()> {
+async fn retry_job(lab: State<'_, Lab>, client: i64, job: i64) -> Result<()> {
+    delivery::require_job(&store::connect(&lab.db)?, client, job)?;
     lab.provision(job)
 }
 
 #[tauri::command]
-async fn scan_job(app: tauri::AppHandle, job: i64) -> Result<Size> {
+async fn scan_job(app: tauri::AppHandle, client: i64, job: i64) -> Result<Size> {
     tauri::async_runtime::spawn_blocking(move || {
         let lab = app.state::<Lab>();
+        delivery::require_job(&store::connect(&lab.db)?, client, job)?;
         let _scan = lab
             .scan
             .try_lock()
@@ -143,7 +150,8 @@ async fn scan_job(app: tauri::AppHandle, job: i64) -> Result<Size> {
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
-async fn open_job(lab: State<'_, Lab>, job: i64) -> Result<()> {
+async fn open_job(lab: State<'_, Lab>, client: i64, job: i64) -> Result<()> {
+    delivery::require_job(&store::connect(&lab.db)?, client, job)?;
     let paths = lab.folders(job)?;
     let windows = std::env::var_os("SystemRoot").ok_or("Falta SystemRoot")?;
     Command::new(PathBuf::from(windows).join("explorer.exe"))
@@ -163,13 +171,31 @@ fn main() {
                 .child("Laboratorio", true)
                 .map_err(std::io::Error::other)?;
             // One empty option for the first workspace. Other roots are created in the picker.
-            let db = base.join("workspace.sqlite3");
-            if !db.try_exists()? {
+            let fresh = !base.join("workspace-v3.sqlite3").try_exists()?;
+            let selected = match upgrade::startup(&base) {
+                Ok(selected) => selected,
+                Err(message) => {
+                    rfd::MessageDialog::new()
+                        .set_title("No se pudo preparar la base")
+                        .set_description(message)
+                        .set_level(rfd::MessageLevel::Error)
+                        .show();
+                    None
+                }
+            };
+            let Some(db) = selected else {
+                app.handle().exit(0);
+                return Ok(());
+            };
+            if fresh
+                && store::clients(&store::connect(&db).map_err(std::io::Error::other)?)
+                    .map_err(std::io::Error::other)?
+                    .is_empty()
+            {
                 arena
                     .child("Estudio Demo", true)
                     .map_err(std::io::Error::other)?;
             }
-            store::init(&db).map_err(std::io::Error::other)?;
             app.manage(base_guard);
             app.manage(Lab {
                 arena: arena.path,
@@ -179,6 +205,13 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            delivery::job_detail,
+            delivery::record_delivery,
+            delivery::verify_delivery,
+            delivery::set_policy,
+            delivery::open_delivery,
+            recovery::add_revision,
+            recovery::open_revision,
             list_scopes,
             save_scope,
             clients,

@@ -1,7 +1,7 @@
-# Arquitectura y decisiones · 0.2
+# Arquitectura y decisiones
 
 ## Persistencia y migración
-La fuente administrativa es SQLite, en el directorio de datos local de Tauri. La conexión exige claves foráneas y espera hasta cinco segundos por bloqueos. store::init obtiene una transacción IMMEDIATE antes de consultar user_version. Una instalación nueva aplica el esquema inicial y la migración dentro de la misma transacción. Una instalación v1 aplica solo v2.sql. Una versión superior se rechaza.
+La fuente administrativa es SQLite, en el directorio de datos local de Tauri. La conexión exige claves foráneas y espera hasta cinco segundos por bloqueos. store::init obtiene una transacción IMMEDIATE antes de consultar user_version. Una instalación nueva aplica el esquema inicial y la migración dentro de la misma transacción. Una instalación v1 aplica las migraciones pendientes en orden. Una versión superior se rechaza.
 
 Se conservan IDs, cliente, título, fecha, estado y detalle de cada fila antigua. En encargos ready, folder recibe el nombre previamente vinculado. Un registro pendiente o con error conserva sus metadatos y podrá solicitar una carpeta exclusiva mediante Reintentar. La migración opera exclusivamente en SQLite.
 
@@ -19,3 +19,19 @@ La transacción administrativa del scope termina antes de iniciar esa preparaci�
 La UI llama comandos Tauri por identificador. El selector de raíz admite hijos directos y vacíos de Laboratorio con identidad ASCII compatible con v1. El sistema mantiene handles de los directorios activos, inspecciona puntos de reanálisis y excluye compartir escritura y borrado mientras procesa una ruta. Se asume que el usuario controla su perfil y base local.
 
 El guardado de lotes y la medición se ejecutan fuera del hilo de UI. El escaneo suma tamaños lógicos, omite puntos de reanálisis, limita profundidad a 64 y cuenta entradas omitidas. Se admite un escaneo simultáneo por proceso. La búsqueda en la vista previa opera en los encargos ya cargados del cliente activo. El historial se carga por cliente y carece de paginación en esta PoC.
+
+## PoC 0.3 · identidad y estados
+
+Una revisión tiene un ID estable. La migración materializa una fila por elemento histórico de scope de tipo revisión, conservando scope, posición, título, fecha, cliente y encargo. Un trigger aplica la misma regla a scopes nuevos. Una revisión creada en la ficha admite una subcarpeta de trabajo relativa al cliente. Cuando el vínculo es nulo, utiliza la ruta original si existe.
+
+Una entrega siempre tiene una clave de cliente y encargo. Su clave opcional de revisión utiliza la misma pareja, exigida por SQLite. Cada alta obtiene un ID; reintentar el mismo envío reutiliza el registro únicamente si concuerdan los datos. Las confirmaciones manuales tienen una fila única por entrega. Se conserva la primera fecha y nota de verificación. La fecha de entrega es civil; la fecha de confirmación incluye hora y zona local.
+
+Las cuatro decisiones administrativas se actualizan por campo. Marcar una carpeta para futura revisión puede coexistir con protegerla. El escaneo y la ficha vuelven a comprobar accesibilidad; una ruta inaccesible puede representar, entre otros casos, un disco desconectado o falta de permisos.
+
+## Activación de SQLite 0.3
+
+En el primer arranque, upgrade.rs permite elegir el origen. VACUUM INTO genera una instantánea consistente desde una conexión de solo lectura. Las migraciones acumulativas se ejecutan sobre un archivo temporal en el directorio de datos. El proceso comprueba integridad y claves foráneas, sincroniza el archivo y lo activa mediante persist_noclobber. Una restauración fallida conserva la base anterior y permite repetir la selección al reiniciar. Solo se migra el contenido administrativo. La base anterior y las carpetas de materiales no se copian entre sí.
+
+## Límites del acceso externo
+
+Los enlaces se guardan en SQLite local y pueden ser privados. La aplicación no guarda credenciales de proveedores ni solicita acceso a sus APIs. El comando de apertura recibe IDs, consulta la entrega en su cliente y valida otra vez el esquema HTTPS y los componentes de autenticación antes de delegar la apertura a Windows. Los permisos del destinatario y los materiales disponibles se comprueban manualmente.
