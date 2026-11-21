@@ -57,7 +57,7 @@ pub fn startup(base: &Path) -> Result<Option<PathBuf>> {
     }
     let legacy = old.try_exists().map_err(|e| e.to_string())?;
     let description = if legacy {
-        "Sí: migrar una copia de la base actual. No: elegir un respaldo anterior. Cancelar: salir."
+        "Para continuar con tus encargos de la 0.2, pulsa Sí. Se copiará workspace.sqlite3 automáticamente. Pulsa No solo si quieres elegir otro respaldo SQLite de Creative Workspace en tu equipo."
     } else {
         "Sí: crear un espacio de datos nuevo. No: restaurar un respaldo existente. Cancelar: salir."
     };
@@ -69,7 +69,10 @@ pub fn startup(base: &Path) -> Result<Option<PathBuf>> {
     {
         rfd::MessageDialogResult::Yes => legacy.then_some(old),
         rfd::MessageDialogResult::No => match rfd::FileDialog::new()
-            .set_title("Elegir copia de Creative Workspace")
+            .set_title("Elegir un respaldo SQLite de Creative Workspace")
+            .set_directory(base)
+            .add_filter("Base de Creative Workspace", &["sqlite3", "sqlite", "db"])
+            .add_filter("Todos los archivos", &["*"])
             .pick_file()
         {
             Some(p) => Some(p),

@@ -166,7 +166,7 @@ fn main() {
         .setup(|app| {
             let base = app.path().app_local_data_dir()?;
             fs::create_dir_all(&base)?;
-            let base_guard = Dir::pin(&base).map_err(std::io::Error::other)?;
+            let base_guard = Dir::pin_app_data(&base).map_err(std::io::Error::other)?;
             let arena = base_guard
                 .child("Laboratorio", true)
                 .map_err(std::io::Error::other)?;

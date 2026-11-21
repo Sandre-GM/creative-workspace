@@ -163,6 +163,8 @@ fn legacy(path: &Path) {
 #[test]
 fn restores_selected_v2_snapshot_and_migrates_once() {
     let temp = tempfile::TempDir::new().unwrap();
+    let base_guard = Dir::pin_app_data(temp.path()).unwrap();
+    let _arena = base_guard.child("Laboratorio", true).unwrap();
     let old = temp.path().join("respaldo.sqlite3");
     legacy(&old);
     let bytes = fs::read(&old).unwrap();

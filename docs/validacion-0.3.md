@@ -1,5 +1,11 @@
 # Validación de Creative Workspace 0.3
 
+## Corrección de inicio 0.3.1
+
+Se reprodujo el error 32 de Windows al activar la base migrada con los mismos directorios abiertos que en el arranque. El directorio de datos de la aplicación permite ahora renombrar la copia temporal validada. Las carpetas del laboratorio conservan su modo de apertura anterior. La prueba de restauración mantiene abiertos ambos directorios, comprueba la activación, la reapertura y la igualdad byte a byte de la base de origen.
+
+Para retomar la 0.2, abre el ejecutable 0.3.1 y pulsa **Sí**. La opción **No** abre un selector de respaldo local para quien prefiera otra copia de su base SQLite.
+
 ## Resultados ejecutados
 
 | Caso | Resultado |

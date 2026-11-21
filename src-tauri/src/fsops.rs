@@ -67,9 +67,17 @@ pub struct Dir {
 }
 impl Dir {
     pub fn pin(path: &Path) -> Result<Self> {
+        Self::open(path, 1)
+    }
+    // SQLite activates its snapshot by renaming a child in this directory.
+    // Permit directory writes here while still denying delete sharing.
+    pub fn pin_app_data(path: &Path) -> Result<Self> {
+        Self::open(path, 1 | 2)
+    }
+    fn open(path: &Path, sharing: u32) -> Result<Self> {
         let handle = fs::OpenOptions::new()
             .access_mode(0x81)
-            .share_mode(1)
+            .share_mode(sharing)
             .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
             .open(path)
             .map_err(|e| e.to_string())?;
