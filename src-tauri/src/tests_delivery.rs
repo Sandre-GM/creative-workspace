@@ -206,7 +206,7 @@ fn invalid_restore_never_activates_partial_database() {
     let wrong = temp.path().join("otra.sqlite3");
     fs::write(&wrong, b"ficticio").unwrap();
     assert!(upgrade::prepare(temp.path(), Some(&wrong)).is_err());
-    assert!(!temp.path().join("workspace-v5.sqlite3").exists());
+    assert!(!temp.path().join("workspace-v6.sqlite3").exists());
     assert_eq!(fs::read(&wrong).unwrap(), b"ficticio");
 }
 #[test]
@@ -290,7 +290,9 @@ fn migrates_conflicts_and_reads_independent_badges_after_restart() {
     assert!(store::update_state(&db, 2, 5, "retention", "keep").is_err());
     store::update_state(&db, 1, 5, "retention", "protect").unwrap();
     store::update_state(&db, 1, 5, "production", "waiting").unwrap();
-    let id = delivery::record(&db, 1, 5, &input(1)).unwrap();
+    let mut current = input(1);
+    current.revision = initial.current_revision;
+    let id = delivery::record(&db, 1, 5, &current).unwrap();
     assert_eq!(store::jobs(&db, 1).unwrap()[0].delivery, "delivered");
     delivery::verify(&db, 1, 5, id, "").unwrap();
     drop(db);
@@ -331,7 +333,7 @@ fn locked_import_can_retry_without_activating_empty_spaces() {
     let db = store::connect(&old).unwrap();
     db.execute_batch("BEGIN EXCLUSIVE").unwrap();
     assert!(upgrade::prepare(temp.path(), Some(&old)).is_err());
-    assert!(!temp.path().join("workspace-v5.sqlite3").exists());
+    assert!(!temp.path().join("workspace-v6.sqlite3").exists());
     db.execute_batch("ROLLBACK").unwrap();
     let path = upgrade::prepare(temp.path(), Some(&old)).unwrap();
     assert_eq!(
@@ -390,11 +392,13 @@ fn v4_upgrade_preserves_paths_links_and_recoverable_records() {
     let path = upgrade::prepare(temp.path(), Some(&old)).unwrap();
     let mut db = store::connect(&path).unwrap();
     let row = store::jobs(&db, 1).unwrap().remove(0);
-    assert!(row.unverified);
-    assert_eq!(row.delivery, "verified");
+    assert!(!row.unverified);
+    assert_eq!(row.delivery, "none");
+    assert_eq!(row.historical_delivery.as_deref(), Some("verified"));
     assert_eq!(row.link_id, Some(id));
     assert_eq!(row.scopes, "8");
-    assert!(admin::change(&mut db, 1, 5, "removed").is_err());
+    admin::change(&mut db, 1, 5, "removed").unwrap();
+    admin::change(&mut db, 1, 5, "current").unwrap();
     admin::change(&mut db, 1, 5, "archived").unwrap();
     admin::change(&mut db, 1, 5, "current").unwrap();
     assert_eq!(
@@ -492,4 +496,77 @@ fn scope_additions_preserve_history_isolation_and_retry_identity() {
     assert_eq!(history.items[2].kind, "new");
     let rev = delivery::detail(&lab, c, j).unwrap().revisions.remove(0);
     assert_eq!(Some(rev.created), history.items[1].added_at);
+}
+
+#[test]
+fn migrate_v5_and_reopen_with_scoped_revision_and_independent_closure() {
+    let temp = tempfile::tempdir().unwrap();
+    let old = temp.path().join("workspace-v5.sqlite3");
+    legacy(&old);
+    let db = store::connect(&old).unwrap();
+    for migration in [
+        include_str!("../sql/v3.sql"),
+        include_str!("../sql/v4.sql"),
+        include_str!("../sql/v5.sql"),
+    ] {
+        db.execute_batch(migration).unwrap();
+    }
+    let mut prior = input(1);
+    prior.url = Some("https://example.invalid/historico".into());
+    prior.revision = Some(
+        db.query_row("SELECT id FROM revisions", [], |r| r.get(0))
+            .unwrap(),
+    );
+    let previous = delivery::record(&db, 1, 5, &prior).unwrap();
+    delivery::verify(&db, 1, 5, previous, "").unwrap();
+    store::update_state(&db, 1, 5, "production", "finished").unwrap();
+    drop(db);
+    let bytes = fs::read(&old).unwrap();
+    let path = upgrade::prepare(temp.path(), Some(&old)).unwrap();
+    let mut db = store::connect(&path).unwrap();
+    let old_job = store::jobs(&db, 1).unwrap().remove(0);
+    assert_eq!(
+        (old_job.production.as_str(), old_job.delivery.as_str()),
+        ("finished", "verified")
+    );
+    let draft = scopes::Draft {
+        title: "Actualizar otoño".into(),
+        priority: Some(2),
+        kind: "revision".into(),
+        job: Some(5),
+        folder: false,
+    };
+    let (_, folders) = scopes::save(
+        &mut db,
+        1,
+        "00000000-0000-4000-8000-000000000007",
+        "Cambios del día",
+        &[draft],
+        chrono::Local::now(),
+    )
+    .unwrap();
+    assert!(folders.is_empty());
+    let row = store::jobs(&db, 1).unwrap().remove(0);
+    assert_eq!(row.production, "pending");
+    assert_eq!(row.delivery, "none");
+    assert_eq!(row.priority, Some(2));
+    assert_ne!(row.current_revision, old_job.current_revision);
+    assert_eq!(row.link_id, Some(previous));
+    assert_eq!(row.historical_delivery.as_deref(), Some("verified"));
+    let mut now = input(2);
+    now.revision = row.current_revision;
+    delivery::record(&db, 1, 5, &now).unwrap();
+    store::update_state(&db, 1, 5, "close_rule", "delivered").unwrap();
+    store::update_state(&db, 1, 5, "production", "finished").unwrap();
+    admin::change(&mut db, 1, 5, "removed").unwrap();
+    admin::change(&mut db, 1, 5, "current").unwrap();
+    drop(db);
+    let db = store::connect(&path).unwrap();
+    let readback = store::jobs(&db, 1).unwrap().remove(0);
+    assert_eq!(readback.close_rule, "delivered");
+    assert_eq!(readback.delivery, "delivered");
+    assert!(readback.unverified);
+    assert_eq!(readback.link_id, Some(previous));
+    assert_eq!(scopes::list(&db, 1).unwrap().len(), 2);
+    assert_eq!(fs::read(&old).unwrap(), bytes);
 }

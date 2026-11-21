@@ -22,6 +22,9 @@ pub struct Job {
     pub availability: String,
     pub checked_at: Option<String>,
     pub delivery: String,
+    pub current_revision: Option<i64>,
+    pub close_rule: String,
+    pub historical_delivery: Option<String>,
     pub lifecycle: String,
     pub priority: Option<i64>,
     pub admin_notes: String,
@@ -49,7 +52,7 @@ pub fn init(path: &Path) -> Result<()> {
     let version: i64 = tx
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(err)?;
-    if version > 5 {
+    if version > 6 {
         return Err("Versión de base de datos más reciente.".into());
     }
     if version == 0 {
@@ -70,6 +73,10 @@ pub fn init(path: &Path) -> Result<()> {
     }
     if version < 5 {
         tx.execute_batch(include_str!("../sql/v5.sql"))
+            .map_err(err)?;
+    }
+    if version < 6 {
+        tx.execute_batch(include_str!("../sql/v6.sql"))
             .map_err(err)?;
     }
     tx.commit().map_err(err)
@@ -104,11 +111,13 @@ pub fn jobs(db: &Connection, client: i64) -> Result<Vec<Job>> {
     let mut q = db
         .prepare(
             "SELECT j.id,day,name,status,detail,folder,production,retention,availability,checked_at,
-            COALESCE((SELECT CASE WHEN v.delivery_id IS NULL THEN 'delivered' ELSE 'verified' END FROM deliveries d LEFT JOIN verifications v ON d.id=v.delivery_id WHERE d.client_id=j.client_id AND d.job_id=j.id ORDER BY d.delivered_on DESC,d.id DESC LIMIT 1),'none'),lifecycle,priority,admin_notes,
+            COALESCE((SELECT CASE WHEN v.delivery_id IS NULL THEN 'delivered' ELSE 'verified' END FROM deliveries d LEFT JOIN verifications v ON d.id=v.delivery_id WHERE d.client_id=j.client_id AND d.job_id=j.id AND d.revision_id IS j.current_revision ORDER BY d.delivered_on DESC,d.id DESC LIMIT 1),'none'),lifecycle,priority,admin_notes,
             COALESCE((SELECT group_concat(DISTINCT scope_id) FROM scope_items WHERE client_id=j.client_id AND job_id=j.id),''),
             (SELECT id FROM deliveries WHERE client_id=j.client_id AND job_id=j.id AND url IS NOT NULL ORDER BY delivered_on DESC,id DESC LIMIT 1),
-            EXISTS(SELECT 1 FROM deliveries d LEFT JOIN verifications v ON d.id=v.delivery_id WHERE d.client_id=j.client_id AND d.job_id=j.id AND v.delivery_id IS NULL)
-            FROM jobs j WHERE j.client_id=? ORDER BY j.id DESC",
+            EXISTS(SELECT 1 FROM deliveries d LEFT JOIN verifications v ON d.id=v.delivery_id WHERE d.client_id=j.client_id AND d.job_id=j.id AND d.revision_id IS j.current_revision AND v.delivery_id IS NULL),
+            j.current_revision,j.close_rule,
+            (SELECT CASE WHEN v.delivery_id IS NULL THEN 'delivered' ELSE 'verified' END FROM deliveries d LEFT JOIN verifications v ON v.delivery_id=d.id WHERE d.client_id=j.client_id AND d.job_id=j.id AND d.revision_id IS NOT j.current_revision ORDER BY d.delivered_on DESC,d.id DESC LIMIT 1)
+            FROM job_cycles j WHERE j.client_id=? ORDER BY j.id DESC",
         )
         .map_err(err)?;
     let rows = q
@@ -131,6 +140,9 @@ pub fn jobs(db: &Connection, client: i64) -> Result<Vec<Job>> {
                 scopes: r.get(14)?,
                 link_id: r.get(15)?,
                 unverified: r.get(16)?,
+                current_revision: r.get(17)?,
+                close_rule: r.get(18)?,
+                historical_delivery: r.get(19)?,
             })
         })
         .map_err(err)?;
@@ -169,6 +181,9 @@ pub fn update_state(
     let sql = match (field, value) {
         ("production", "pending" | "active" | "review" | "waiting" | "finished") => {
             "UPDATE jobs SET production=?1,finished=(?1='finished') WHERE client_id=?2 AND id=?3"
+        }
+        ("close_rule", "verified" | "delivered" | "production") => {
+            "UPDATE jobs SET close_rule=?1 WHERE client_id=?2 AND id=?3"
         }
         ("retention", "keep" | "protect" | "review") => {
             "UPDATE jobs SET retention=?1 WHERE client_id=?2 AND id=?3"

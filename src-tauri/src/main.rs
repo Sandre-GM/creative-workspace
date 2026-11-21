@@ -174,7 +174,7 @@ async fn initialize(app: tauri::AppHandle, action: String) -> Result<String> {
         fs::create_dir_all(&base).map_err(|e| e.to_string())?;
         let guard = Dir::pin_app_data(&base)?;
         let existing = base
-            .join("workspace-v5.sqlite3")
+            .join("workspace-v6.sqlite3")
             .try_exists()
             .map_err(|e| e.to_string())?;
         let mut source = None;
@@ -262,6 +262,7 @@ fn main() {
             delivery::open_delivery,
             recovery::add_revision,
             recovery::open_revision,
+            recovery::link_revision_folder,
             list_scopes,
             save_scope,
             clients,

@@ -28,10 +28,13 @@ pub fn change(db: &mut Connection, client: i64, job: i64, target: &str) -> Resul
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(store::err)?;
-    let (current,scopes,revisions,deliveries):(String,i64,i64,i64)=tx.query_row("SELECT lifecycle,(SELECT count(*) FROM scope_items WHERE job_id=j.id),(SELECT count(*) FROM revisions WHERE job_id=j.id),(SELECT count(*) FROM deliveries WHERE job_id=j.id) FROM jobs j WHERE id=? AND client_id=?",params![job,client],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(store::err)?;
-    if target == "removed" && scopes + revisions + deliveries > 0 {
-        return Err(format!("Tiene {scopes} vínculos de scope, {revisions} revisiones y {deliveries} entregas. Puedes archivar el registro para conservar su historial."));
-    }
+    let current: String = tx
+        .query_row(
+            "SELECT lifecycle FROM jobs WHERE client_id=? AND id=?",
+            params![client, job],
+            |r| r.get(0),
+        )
+        .map_err(store::err)?;
     if !matches!(
         (current.as_str(), target),
         ("current", "archived" | "removed") | ("archived" | "removed", "current")
