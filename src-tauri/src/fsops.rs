@@ -67,23 +67,22 @@ pub struct Dir {
 }
 impl Dir {
     pub fn pin(path: &Path) -> Result<Self> {
-        Self::open(path, 1)
+        Self::open(path, 1).map_err(|e| e.to_string())
     }
     // SQLite activates its snapshot by renaming a child in this directory.
     // Permit directory writes here while still denying delete sharing.
     pub fn pin_app_data(path: &Path) -> Result<Self> {
-        Self::open(path, 1 | 2)
+        Self::open(path, 1 | 2).map_err(|e| e.to_string())
     }
-    fn open(path: &Path, sharing: u32) -> Result<Self> {
+    fn open(path: &Path, sharing: u32) -> io::Result<Self> {
         let handle = fs::OpenOptions::new()
             .access_mode(0x81)
             .share_mode(sharing)
             .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
-            .open(path)
-            .map_err(|e| e.to_string())?;
-        let meta = handle.metadata().map_err(|e| e.to_string())?;
+            .open(path)?;
+        let meta = handle.metadata()?;
         if !meta.is_dir() || meta.file_attributes() & REPARSE != 0 {
-            return Err("Se esperaba una carpeta local ordinaria.".into());
+            return Err(io::Error::other("Se esperaba una carpeta local ordinaria."));
         }
         Ok(Self {
             path: path.into(),
@@ -161,4 +160,21 @@ pub fn measure(dir: &Dir) -> Result<Size> {
     let mut total = Size::default();
     visit(dir, 0, &mut total)?;
     Ok(total)
+}
+
+pub fn availability(arena: &Path, parts: &[&str]) -> &'static str {
+    let probe = || -> io::Result<()> {
+        let mut pins = vec![Dir::open(arena, 1)?];
+        for part in parts {
+            let part = component(part).map_err(io::Error::other)?;
+            let path = pins.last().unwrap().path.join(part);
+            pins.push(Dir::open(&path, 1)?);
+        }
+        Ok(())
+    };
+    match probe() {
+        Ok(()) => "available",
+        Err(e) if e.kind() == io::ErrorKind::NotFound => "missing",
+        Err(_) => "unknown",
+    }
 }

@@ -69,7 +69,7 @@ impl Lab {
         })();
         match &result {
             Ok(folder) => tx.execute(
-                "UPDATE jobs SET folder=?,status='ready',detail='' WHERE id=?",
+                "UPDATE jobs SET folder=?,status='ready',detail='',availability='available',checked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
                 params![folder, job],
             ),
             Err(error) => tx.execute(

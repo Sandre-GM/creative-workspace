@@ -17,23 +17,33 @@ pub struct Job {
     pub folder: Option<String>,
     pub status: String,
     pub detail: String,
+    pub production: String,
+    pub retention: String,
+    pub availability: String,
+    pub checked_at: Option<String>,
+    pub delivery: String,
 }
 
 pub fn connect(path: &Path) -> Result<Connection> {
-    let db = Connection::open(path).map_err(err)?;
+    configure(
+        Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(err)?,
+    )
+}
+fn configure(db: Connection) -> Result<Connection> {
     db.busy_timeout(Duration::from_secs(5)).map_err(err)?;
     db.execute_batch("PRAGMA foreign_keys=ON").map_err(err)?;
     Ok(db)
 }
 pub fn init(path: &Path) -> Result<()> {
-    let mut db = connect(path)?;
+    let mut db = configure(Connection::open(path).map_err(err)?)?;
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;
     let version: i64 = tx
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(err)?;
-    if version > 3 {
+    if version > 4 {
         return Err("Versión de base de datos más reciente.".into());
     }
     if version == 0 {
@@ -46,6 +56,10 @@ pub fn init(path: &Path) -> Result<()> {
     }
     if version < 3 {
         tx.execute_batch(include_str!("../sql/v3.sql"))
+            .map_err(err)?;
+    }
+    if version < 4 {
+        tx.execute_batch(include_str!("../sql/v4.sql"))
             .map_err(err)?;
     }
     tx.commit().map_err(err)
@@ -79,7 +93,9 @@ pub fn add_client(db: &Connection, name: &str, root: &str) -> Result<i64> {
 pub fn jobs(db: &Connection, client: i64) -> Result<Vec<Job>> {
     let mut q = db
         .prepare(
-            "SELECT id,day,name,status,detail,folder FROM jobs WHERE client_id=? ORDER BY id DESC",
+            "SELECT j.id,day,name,status,detail,folder,production,retention,availability,checked_at,
+            COALESCE((SELECT CASE WHEN v.delivery_id IS NULL THEN 'delivered' ELSE 'verified' END FROM deliveries d LEFT JOIN verifications v ON d.id=v.delivery_id WHERE d.client_id=j.client_id AND d.job_id=j.id ORDER BY d.delivered_on DESC,d.id DESC LIMIT 1),'none')
+            FROM jobs j WHERE j.client_id=? ORDER BY j.id DESC",
         )
         .map_err(err)?;
     let rows = q
@@ -91,6 +107,11 @@ pub fn jobs(db: &Connection, client: i64) -> Result<Vec<Job>> {
                 status: r.get(3)?,
                 detail: r.get(4)?,
                 folder: r.get(5)?,
+                production: r.get(6)?,
+                retention: r.get(7)?,
+                availability: r.get(8)?,
+                checked_at: r.get(9)?,
+                delivery: r.get(10)?,
             })
         })
         .map_err(err)?;
@@ -117,4 +138,30 @@ pub fn location(db: &Connection, job: i64) -> Result<(String, String, Option<Str
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )
     .map_err(err)
+}
+
+pub fn update_state(
+    db: &Connection,
+    client: i64,
+    job: i64,
+    field: &str,
+    value: &str,
+) -> Result<()> {
+    let sql = match (field, value) {
+        ("production", "pending" | "active" | "review" | "waiting" | "finished") => {
+            "UPDATE jobs SET production=?1,finished=(?1='finished') WHERE client_id=?2 AND id=?3"
+        }
+        ("retention", "keep" | "protect" | "review") => {
+            "UPDATE jobs SET retention=?1 WHERE client_id=?2 AND id=?3"
+        }
+        _ => return Err("Estado inválido".into()),
+    };
+    if db
+        .execute(sql, rusqlite::params![value, client, job])
+        .map_err(err)?
+        != 1
+    {
+        return Err("Encargo no encontrado".into());
+    }
+    Ok(())
 }

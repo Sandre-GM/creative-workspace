@@ -1,25 +1,21 @@
-# Creative Workspace · PoC 0.3
+# Creative Workspace · PoC 0.3.2
 
 Aplicación local para Windows x64. Cada cliente tiene su espacio, scopes, encargos, revisiones, entregas y decisiones de conservación. La etiqueta estable publicada es `v0.2.0`. El desarrollo de esta versión corresponde a `dev/poc-0.3`. Licencia [MIT](LICENSE).
 
-## Primer inicio y restauración
+## Primer inicio de 0.3.2
 
-Cierra la versión anterior. Extrae el ZIP de la 0.3 y abre `bin/CreativeWorkspace.exe`. Requiere WebView2. Para compilar desde el repositorio, consulta la [guía de instalación](docs/instalacion.md).
+Cierra la versión anterior, extrae el ZIP y abre `bin/CreativeWorkspace.exe`. Requiere Windows x64 y WebView2. [Instalación desde el código](docs/instalacion.md).
 
-El primer inicio muestra tres opciones:
+Selecciona **Continuar con mis espacios** para importar los registros anteriores detectados automáticamente. En un equipo nuevo aparece **Empezar**. **Elegir un respaldo anterior** sirve para recuperar voluntariamente una copia de Creative Workspace. Si aparece un error, cierra cualquier otra instancia que esté usando los datos y pulsa **Reintentar**.
 
-- **Sí** prepara una copia migrada de la base local anterior. Si es una instalación nueva, crea la base de trabajo.
-- **No** abre un selector para restaurar una copia SQLite de Creative Workspace. Selecciona un respaldo consistente, generado con la versión anterior cerrada o mediante las herramientas de copia de SQLite.
-- **Cancelar** cierra la aplicación.
-
-La 0.3 usa `workspace-v3.sqlite3` bajo el directorio de datos local de `org.creativeworkspace.poc`. La base anterior `workspace.sqlite3` queda disponible. Una vez activada la copia v3, los siguientes arranques usan esa copia. Las modificaciones posteriores en ambas versiones son independientes. El respaldo contiene los registros administrativos; las carpetas de materiales se consultan en sus rutas registradas.
+La aplicación conserva la base anterior y crea un respaldo consistente `respaldo-*.sqlite3` antes de migrar una copia. La base activa de esta versión es `workspace-v4.sqlite3` en el directorio local de `org.creativeworkspace.poc`. El respaldo cubre registros administrativos. Los materiales permanecen en sus carpetas. Las versiones anteriores y la nueva dejan de compartir cambios después de la migración.
 
 ## Entregas y recuperación
 
-1. Desde **Encargos**, busca por nombre, fecha o ID. Abre **Entregas y conservación**.
+1. Desde **Encargos**, busca por nombre, fecha o ID. Abre **Ver ficha**.
 2. **Trabajo finalizado** describe el encargo. El medio, la fecha y las observaciones describen cada entrega. Puedes asignarla al encargo original o a una revisión concreta. Todos los medios admiten enlace opcional, incluido el trabajo freelance.
 3. **Verificar manualmente** permite anotar los materiales comprobados y confirmar su disponibilidad. La aplicación conserva la fecha de esa confirmación. Abrir un enlace o marcar el trabajo como finalizado deja pendiente la comprobación.
-4. Marca por separado **Conservar archivos locales**, **Proteger carpeta** y **Revisar para futura limpieza**. Son decisiones administrativas del encargo y no ejecutan operaciones de disco. La protección es una marca de aplicación, no un cambio en permisos NTFS.
+4. En **Archivos**, elige **Conservar archivos**, **Proteger permanentemente** o **Revisar para futura limpieza**. Si hay varias marcas históricas, se muestran juntas hasta que decidas. Son decisiones administrativas del encargo y no ejecutan operaciones de disco. La protección es una marca de aplicación, no un cambio en permisos NTFS.
 5. Si la copia original es inaccesible, consulta la ruta histórica y las entregas previas. Puedes abrir un enlace registrado con el navegador predeterminado y recuperar los materiales por tu cuenta. En **Nueva revisión**, activa **Vincular una carpeta existente de este cliente** y selecciona la subcarpeta de trabajo. Se conserva tanto la revisión anterior como el vínculo original.
 
 ## Scopes
@@ -64,3 +60,5 @@ El resultado queda en src-tauri/target/release/creative-workspace.exe. Para gene
 ## Pruebas y aceptación
 
 Consulta el [reporte de validación 0.3](docs/validacion-0.3.md), las [decisiones de arquitectura](docs/arquitectura.md) y la [guía para agentes](AGENTS.md). Para la aceptación de funcionalidades heredadas, usa también la [guía Windows de la 0.2](docs/validacion-windows.md).
+
+[Reporte de la PoC 0.3.2](docs/poc-0.3.2.md).

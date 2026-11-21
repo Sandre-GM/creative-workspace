@@ -27,3 +27,7 @@ La PoC 0.3 se desarrolla para Windows 11. Antes de tocar rutas, lee docs/arquite
 - Abre enlaces únicamente desde una entrega registrada del cliente y encargo activos. Valida HTTPS al registrar y al abrir. Los fixtures usan dominios reservados y datos ficticios.
 - Para recuperar una revisión, abre únicamente directorios existentes y validados bajo la raíz del cliente. Conserva los vínculos históricos incluso si el volumen o directorio no está accesible.
 - Prueba la actualización desde una copia 0.2 en un temporal. Conserva intacta la base de origen y activa la nueva solo tras validar integridad y relaciones. Mantén pendiente la prueba de junctions para la fase de limpieza.
+
+## Arranque y estados desde 0.3.2
+
+Monta el espacio de trabajo solo después de confirmar la inicialización y leer los clientes. Para migrar, usa una instantánea verificada y activa el destino sin reemplazar bases existentes. Las conexiones operativas deben fallar si desaparece la base activa. Conserva las marcas históricas incluso cuando se resuelva una decisión contradictoria. En lista y ficha usa la misma proyección de encargos de SQLite. Tras cambiar la interfaz ejecuta también `node tests/ui-smoke.cjs` después de compilar.

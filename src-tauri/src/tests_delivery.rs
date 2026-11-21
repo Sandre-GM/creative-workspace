@@ -149,7 +149,7 @@ fn only_valid_recorded_https_links_and_delivery_dates() {
     assert!(delivery::record(&db, c, j, &d).is_err());
 }
 fn legacy(path: &Path) {
-    let db = store::connect(path).unwrap();
+    let db = rusqlite::Connection::open(path).unwrap();
     db.execute_batch(include_str!("../sql/schema.sql")).unwrap();
     db.execute_batch(include_str!("../sql/v2.sql")).unwrap();
     db.execute_batch(
@@ -206,7 +206,7 @@ fn invalid_restore_never_activates_partial_database() {
     let wrong = temp.path().join("otra.sqlite3");
     fs::write(&wrong, b"ficticio").unwrap();
     assert!(upgrade::prepare(temp.path(), Some(&wrong)).is_err());
-    assert!(!temp.path().join("workspace-v3.sqlite3").exists());
+    assert!(!temp.path().join("workspace-v4.sqlite3").exists());
     assert_eq!(fs::read(&wrong).unwrap(), b"ficticio");
 }
 #[test]
@@ -266,4 +266,107 @@ fn restart_worker() {
         assert_eq!(state.deliveries[1].revision, Some(state.revisions[0].id));
         assert_eq!(scopes::list(&db, 1).unwrap().len(), 1);
     }
+}
+
+#[test]
+fn migrates_conflicts_and_reads_independent_badges_after_restart() {
+    let temp = tempfile::tempdir().unwrap();
+    let old = temp.path().join("workspace-v3.sqlite3");
+    legacy(&old);
+    let db = store::connect(&old).unwrap();
+    db.execute_batch(include_str!("../sql/v3.sql")).unwrap();
+    db.execute_batch("UPDATE jobs SET finished=1,keep_local=1,review_cleanup=1")
+        .unwrap();
+    drop(db);
+    let original = fs::read(&old).unwrap();
+    assert_eq!(upgrade::legacy(temp.path()).unwrap(), Some(old.clone()));
+    let path = upgrade::prepare(temp.path(), Some(&old)).unwrap();
+    let db = store::connect(&path).unwrap();
+    let initial = store::jobs(&db, 1).unwrap().remove(0);
+    assert_eq!(
+        (initial.production.as_str(), initial.retention.as_str()),
+        ("finished", "conflict")
+    );
+    assert!(store::update_state(&db, 2, 5, "retention", "keep").is_err());
+    store::update_state(&db, 1, 5, "retention", "protect").unwrap();
+    store::update_state(&db, 1, 5, "production", "waiting").unwrap();
+    let id = delivery::record(&db, 1, 5, &input(1)).unwrap();
+    assert_eq!(store::jobs(&db, 1).unwrap()[0].delivery, "delivered");
+    delivery::verify(&db, 1, 5, id, "").unwrap();
+    drop(db);
+    let active = upgrade::prepare(temp.path(), None).unwrap();
+    let db = store::connect(&active).unwrap();
+    let job = store::jobs(&db, 1).unwrap().remove(0);
+    assert_eq!(
+        (
+            job.production.as_str(),
+            job.retention.as_str(),
+            job.delivery.as_str()
+        ),
+        ("waiting", "protect", "verified")
+    );
+    assert_eq!(fs::read(&old).unwrap(), original);
+    let backup = fs::read_dir(temp.path())
+        .unwrap()
+        .flatten()
+        .find(|e| e.file_name().to_string_lossy().starts_with("respaldo-"))
+        .unwrap();
+    let backup = store::connect(&backup.path()).unwrap();
+    assert_eq!(
+        backup
+            .query_row(
+                "SELECT finished+keep_local+review_cleanup FROM jobs",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        3
+    );
+}
+#[test]
+fn locked_import_can_retry_without_activating_empty_spaces() {
+    let temp = tempfile::tempdir().unwrap();
+    let old = temp.path().join("workspace.sqlite3");
+    legacy(&old);
+    let db = store::connect(&old).unwrap();
+    db.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    assert!(upgrade::prepare(temp.path(), Some(&old)).is_err());
+    assert!(!temp.path().join("workspace-v4.sqlite3").exists());
+    db.execute_batch("ROLLBACK").unwrap();
+    let path = upgrade::prepare(temp.path(), Some(&old)).unwrap();
+    assert_eq!(
+        store::clients(&store::connect(&path).unwrap()).unwrap()[0].name,
+        "Estudio"
+    );
+}
+#[test]
+fn availability_distinguishes_ordinary_missing_and_uncheckable_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir(temp.path().join("Real")).unwrap();
+    assert_eq!(fsops::availability(temp.path(), &["Real"]), "available");
+    assert_eq!(fsops::availability(temp.path(), &["Ausente"]), "missing");
+    assert_eq!(fsops::availability(temp.path(), &[".."]), "unknown");
+}
+
+#[test]
+fn folder_check_is_persisted_without_recreating_missing_folder_or_database() {
+    let (_temp, lab, client) = tests::fixture();
+    let db = store::connect(&lab.db).unwrap();
+    let j = job(&db, client, "Muestra");
+    lab.provision(j).unwrap();
+    let path = lab.folders(j).unwrap()[3].path.clone();
+    fs::remove_dir(&path).unwrap();
+    assert!(inspect_folder(&lab, client + 1, j).is_err());
+    inspect_folder(&lab, client, j).unwrap();
+    drop(db);
+    let row = store::jobs(&store::connect(&lab.db).unwrap(), client)
+        .unwrap()
+        .remove(0);
+    assert_eq!(row.availability, "missing");
+    assert!(row.checked_at.is_some());
+    assert_eq!(row.folder.as_deref(), Some("Muestra"));
+    assert!(!path.exists());
+    let absent = lab.db.with_extension("absent");
+    assert!(store::connect(&absent).is_err());
+    assert!(!absent.exists());
 }

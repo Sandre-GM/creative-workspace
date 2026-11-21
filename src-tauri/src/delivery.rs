@@ -159,6 +159,7 @@ pub fn verify(db: &Connection, client: i64, job: i64, id: i64, note: &str) -> Re
     }
     Ok(())
 }
+#[cfg(test)]
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Decision {
@@ -167,6 +168,7 @@ pub enum Decision {
     Protected,
     ReviewCleanup,
 }
+#[cfg(test)]
 pub fn policy(db: &Connection, client: i64, job: i64, field: Decision, value: bool) -> Result<()> {
     let column = match field {
         Decision::Finished => "finished",
@@ -253,16 +255,6 @@ pub async fn verify_delivery(
     note: String,
 ) -> Result<()> {
     verify(&connect(&lab.db)?, client, job, id, &note)
-}
-#[tauri::command]
-pub async fn set_policy(
-    lab: State<'_, Lab>,
-    client: i64,
-    job: i64,
-    field: Decision,
-    value: bool,
-) -> Result<()> {
-    policy(&connect(&lab.db)?, client, job, field, value)
 }
 pub fn registered_url(db: &Connection, client: i64, job: i64, id: i64) -> Result<String> {
     let value: Option<String> = db

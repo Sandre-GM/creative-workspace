@@ -1,0 +1,202 @@
+// Run after npm run build. Uses an isolated Chromium profile and a fictitious IPC adapter.
+const {
+  readFileSync,
+  writeFileSync,
+  readdirSync,
+  mkdtempSync,
+} = require("node:fs");
+const { join, resolve } = require("node:path");
+const { tmpdir } = require("node:os");
+const { pathToFileURL } = require("node:url");
+const { spawnSync } = require("node:child_process");
+const root = resolve(__dirname, "..");
+const assets = join(root, "dist", "assets");
+const asset = (ext) =>
+  readFileSync(
+    join(
+      assets,
+      readdirSync(assets).find((f) => f.endsWith(ext)),
+    ),
+    "utf8",
+  );
+const tmp = mkdtempSync(join(tmpdir(), "cw-layout-"));
+const browser =
+  process.env.CW_BROWSER ||
+  "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
+function fixture() {
+  let attempt = 0;
+  let probes = 0;
+  const deliveries = [];
+  const revisions = [];
+  const job = {
+    id: 1,
+    name: "Portada de otoño",
+    day: "11-20-26",
+    folder: "Portada",
+    detail: "",
+    status: "ready",
+    production: "pending",
+    availability: "available",
+    checked_at: null,
+    retention: "keep",
+    delivery: "none",
+  };
+  window.__TAURI_INTERNALS__ = {
+    invoke: async function (cmd, args) {
+      switch (cmd) {
+        case "initialize":
+          if (!attempt++) throw Error("Bloqueo ficticio");
+          return "ready";
+        case "clients":
+          return [{ id: 1, name: "Estudio ficticio", root: "Demo" }];
+        case "jobs":
+          return [{ ...job }];
+        case "list_scopes":
+          return [];
+        case "job_detail":
+          return {
+            policy: {},
+            original: "Demo/Portada",
+            accessible: true,
+            revisions: [...revisions],
+            deliveries: [...deliveries],
+          };
+        case "record_delivery":
+          deliveries.unshift({ id: 1, ...args.input, verified_at: null });
+          job.delivery = "delivered";
+          return 1;
+        case "verify_delivery":
+          deliveries[0].verified_at = "2026-01-02T12:00:00Z";
+          job.delivery = "verified";
+          return;
+        case "update_state":
+          job[args.field] = args.value;
+          return;
+        case "check_folder":
+          job.availability = probes++ ? "missing" : "available";
+          job.checked_at = "2026-01-02T12:00:00Z";
+          return;
+        default:
+          throw Error(cmd);
+      }
+    },
+  };
+}
+async function exercise() {
+  const visible = (e) => e.getClientRects().length > 0;
+  const find = (selector, text) =>
+    [...document.querySelectorAll(selector)].find(
+      (e) => visible(e) && e.textContent.includes(text),
+    );
+  const wait = async (f) => {
+    for (let i = 0; i < 100; i++) {
+      const result = f();
+      if (result) return result;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw Error("Tiempo agotado: " + String(f));
+  };
+  const button = async (text) =>
+    (await wait(() => find("button", text))).click();
+  const fit = () => {
+    if (document.documentElement.scrollWidth > innerWidth + 1)
+      throw Error("Desbordamiento horizontal");
+  };
+  try {
+    await button("Reintentar");
+    await wait(() => find("button", "Ver ficha"));
+    fit();
+    const input = document.querySelector("input[type=search]"),
+      range = document.createRange();
+    range.selectNodeContents(input.parentElement.firstChild);
+    if (
+      input.getBoundingClientRect().top < range.getBoundingClientRect().bottom
+    )
+      throw Error("Buscador superpuesto");
+    await button("Ver ficha");
+    await wait(() => find("button", "Revisiones"));
+    fit();
+    const select = find("label", "Estado de producción").querySelector(
+      "select",
+    );
+    select.value = "waiting";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await wait(() => find(".badges", "En espera"));
+    await button("Revisiones");
+    await button("Nueva revisión");
+    await wait(() => find("form", "Registrar revisión"));
+    fit();
+    await button("Entregas");
+    await button("Registrar entrega");
+    await wait(() => find("form", "Guardar entrega"));
+    fit();
+    if (find("form", "Registrar revisión"))
+      throw Error("Formularios mezclados");
+    await button("Guardar entrega");
+    await wait(() => find(".badges", "Entregado"));
+    await button("Verificar manualmente");
+    await button("Confirmar disponibilidad");
+    await wait(() => find(".badges", "Verificado"));
+    await button("Archivos");
+    await button("Actualizar disponibilidad");
+    await wait(() => find(".badges", "Ruta no encontrada"));
+    await button("Volver a encargos");
+    await wait(
+      () =>
+        find(".badges", "En espera") &&
+        find(".badges", "Verificado") &&
+        find(".badges", "Ruta no encontrada"),
+    );
+    fit();
+    document.title =
+      "PASS " + innerWidth + "x" + innerHeight + " DPR " + devicePixelRatio;
+  } catch (e) {
+    document.title = "FAIL " + e.message;
+  }
+}
+const file = join(tmp, "layout.html");
+const html =
+  '<!doctype html><meta charset="utf-8"><style>' +
+  asset(".css") +
+  '</style><div id="root"></div><script>(' +
+  fixture +
+  ')()</script><script type="module">' +
+  asset(".js") +
+  ";(" +
+  exercise +
+  ")()</script>";
+writeFileSync(file, html);
+for (const [w, h, scale] of [
+  [1366, 768, 1],
+  [1366, 768, 1.25],
+  [1920, 1080, 1],
+  [1920, 1080, 1.5],
+]) {
+  const result = spawnSync(
+    browser,
+    [
+      "--headless",
+      "--disable-gpu",
+      "--no-first-run",
+      "--disable-extensions",
+      "--user-data-dir=" + join(tmp, "profile-" + w + "-" + scale),
+      "--window-size=" + Math.round(w / scale) + "," + Math.round(h / scale),
+      "--force-device-scale-factor=" + scale,
+      "--virtual-time-budget=9000",
+      "--dump-dom",
+      pathToFileURL(file).href,
+    ],
+    { encoding: "utf8", timeout: 30000, maxBuffer: 4e6, windowsHide: true },
+  );
+  const title = result.stdout?.match(/<title>([^<]+)<\/title>/)?.[1];
+  console.log(
+    w,
+    h,
+    scale,
+    title ||
+      result.error?.message ||
+      result.stderr?.slice(-500) ||
+      "exit " + result.status,
+  );
+  if (!title?.startsWith("PASS")) process.exitCode = 1;
+}

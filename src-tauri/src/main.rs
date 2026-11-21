@@ -161,54 +161,99 @@ async fn open_job(lab: State<'_, Lab>, client: i64, job: i64) -> Result<()> {
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn initialize(app: tauri::AppHandle, action: String) -> Result<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let lock = app.state::<Mutex<()>>();
+        let _guard = lock.lock().map_err(|e| e.to_string())?;
+        if app.try_state::<Lab>().is_some() {
+            return Ok("ready".into());
+        }
+        let base = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+        fs::create_dir_all(&base).map_err(|e| e.to_string())?;
+        let guard = Dir::pin_app_data(&base)?;
+        let existing = base
+            .join("workspace-v4.sqlite3")
+            .try_exists()
+            .map_err(|e| e.to_string())?;
+        let mut source = None;
+        if !existing {
+            source = upgrade::legacy(&base)?;
+            let choice = if source.is_some() { "legacy" } else { "new" };
+            match action.as_str() {
+                "probe" => return Ok(choice.into()),
+                "restore" => {
+                    source = rfd::FileDialog::new()
+                        .set_title("Elegir respaldo de Creative Workspace")
+                        .set_directory(&base)
+                        .add_filter("Respaldo", &["sqlite3", "sqlite", "db"])
+                        .pick_file();
+                    if source.is_none() {
+                        return Ok(choice.into());
+                    }
+                }
+                "continue" => (),
+                _ => return Err("Acción inválida".into()),
+            }
+        }
+        let db = upgrade::prepare(&base, source.as_deref())?;
+        let arena = guard.child("Laboratorio", true)?;
+        if store::clients(&store::connect(&db)?)?.is_empty() {
+            arena.child("Estudio Demo", true)?;
+        }
+        app.manage(guard);
+        app.manage(Lab {
+            arena: arena.path,
+            db,
+            scan: Mutex::new(()),
+        });
+        Ok("ready".into())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn update_state(
+    lab: State<'_, Lab>,
+    client: i64,
+    job: i64,
+    field: String,
+    value: String,
+) -> Result<()> {
+    let db = store::connect(&lab.db)?;
+    store::update_state(&db, client, job, &field, &value)
+}
+#[tauri::command]
+async fn check_folder(lab: State<'_, Lab>, client: i64, job: i64) -> Result<()> {
+    inspect_folder(&lab, client, job)
+}
+fn inspect_folder(lab: &Lab, client: i64, job: i64) -> Result<()> {
+    let db = store::connect(&lab.db)?;
+    delivery::require_job(&db, client, job)?;
+    let (root, day, folder, _) = store::location(&db, job)?;
+    let state = folder
+        .as_ref()
+        .map(|f| fsops::availability(&lab.arena, &[&root, &day, f]))
+        .unwrap_or("unlinked");
+    db.execute(
+        "UPDATE jobs SET availability=?,checked_at=? WHERE client_id=? AND id=?",
+        rusqlite::params![state, chrono::Utc::now().to_rfc3339(), client, job],
+    )
+    .map_err(store::err)?;
+    Ok(())
+}
+
 fn main() {
     tauri::Builder::default()
-        .setup(|app| {
-            let base = app.path().app_local_data_dir()?;
-            fs::create_dir_all(&base)?;
-            let base_guard = Dir::pin_app_data(&base).map_err(std::io::Error::other)?;
-            let arena = base_guard
-                .child("Laboratorio", true)
-                .map_err(std::io::Error::other)?;
-            // One empty option for the first workspace. Other roots are created in the picker.
-            let fresh = !base.join("workspace-v3.sqlite3").try_exists()?;
-            let selected = match upgrade::startup(&base) {
-                Ok(selected) => selected,
-                Err(message) => {
-                    rfd::MessageDialog::new()
-                        .set_title("No se pudo preparar la base")
-                        .set_description(message)
-                        .set_level(rfd::MessageLevel::Error)
-                        .show();
-                    None
-                }
-            };
-            let Some(db) = selected else {
-                app.handle().exit(0);
-                return Ok(());
-            };
-            if fresh
-                && store::clients(&store::connect(&db).map_err(std::io::Error::other)?)
-                    .map_err(std::io::Error::other)?
-                    .is_empty()
-            {
-                arena
-                    .child("Estudio Demo", true)
-                    .map_err(std::io::Error::other)?;
-            }
-            app.manage(base_guard);
-            app.manage(Lab {
-                arena: arena.path,
-                db,
-                scan: Mutex::new(()),
-            });
-            Ok(())
-        })
+        .manage(Mutex::new(()))
         .invoke_handler(tauri::generate_handler![
             delivery::job_detail,
             delivery::record_delivery,
             delivery::verify_delivery,
-            delivery::set_policy,
+            initialize,
+            update_state,
+            check_folder,
             delivery::open_delivery,
             recovery::add_revision,
             recovery::open_revision,

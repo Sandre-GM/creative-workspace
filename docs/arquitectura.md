@@ -35,3 +35,7 @@ En el primer arranque, upgrade.rs permite elegir el origen. VACUUM INTO genera u
 ## Límites del acceso externo
 
 Los enlaces se guardan en SQLite local y pueden ser privados. La aplicación no guarda credenciales de proveedores ni solicita acceso a sus APIs. El comando de apertura recibe IDs, consulta la entrega en su cliente y valida otra vez el esquema HTTPS y los componentes de autenticación antes de delegar la apertura a Windows. Los permisos del destinatario y los materiales disponibles se comprueban manualmente.
+
+## Esquema 4 y activación en 0.3.2
+
+El arranque, la política de conservación, la lectura común de indicadores y el tratamiento de registros anteriores se describen en el [informe de 0.3.2](poc-0.3.2.md).

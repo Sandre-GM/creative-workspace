@@ -26,7 +26,7 @@ fn revision(job: i64) -> Draft {
 fn migrates_v1_once_without_touching_folders() {
     let temp = tempfile::TempDir::new().unwrap();
     let path = temp.path().join("v1.sqlite3");
-    let db = store::connect(&path).unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(include_str!("../sql/schema.sql")).unwrap();
     db.execute_batch("INSERT INTO clients VALUES(13,'Demo','Demo'); INSERT INTO jobs VALUES(48,13,'11-20-26','Antes','ready',''),(49,13,'11-20-26','Pendiente','error','sin acceso')").unwrap();
     drop(db);
