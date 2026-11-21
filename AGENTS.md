@@ -31,3 +31,7 @@ La PoC 0.3 se desarrolla para Windows 11. Antes de tocar rutas, lee docs/arquite
 ## Arranque y estados desde 0.3.2
 
 Monta el espacio de trabajo solo después de confirmar la inicialización y leer los clientes. Para migrar, usa una instantánea verificada y activa el destino sin reemplazar bases existentes. Las conexiones operativas deben fallar si desaparece la base activa. Conserva las marcas históricas incluso cuando se resuelva una decisión contradictoria. En lista y ficha usa la misma proyección de encargos de SQLite. Tras cambiar la interfaz ejecuta también `node tests/ui-smoke.cjs` después de compilar.
+
+## Organización desde 0.3.3
+
+Conserva folder_title como nombre físico previsto y folder como asignación histórica. Las operaciones administrativas solo escriben SQLite. Comprueba las relaciones dentro de la transacción de retirada. Conserva posiciones, título, texto original y fecha de los elementos de scope. Usa scope_history para leer tanto vínculos históricos como incorporaciones posteriores. Los filtros se ejercitan con varios cientos de encargos ficticios.

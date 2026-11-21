@@ -26,9 +26,11 @@ impl Lab {
             return Ok(());
         }
         let (client_id, title): (i64, String) = tx
-            .query_row("SELECT client_id,name FROM jobs WHERE id=?", [job], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
+            .query_row(
+                "SELECT client_id,folder_title FROM jobs WHERE id=? AND lifecycle='current'",
+                [job],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .map_err(store::err)?;
         let mut q = tx
             .prepare("SELECT folder FROM jobs WHERE client_id=? AND day=? AND folder IS NOT NULL")

@@ -12,12 +12,12 @@ export const retentionLabels = {
   review: "Revisar para futura limpieza",
   conflict: "Decisiones previas por resolver",
 };
-const deliveryLabels = {
+export const deliveryLabels = {
   none: "Sin entregar",
   delivered: "Entregado",
   verified: "Verificado",
 };
-const availabilityLabels = {
+export const availabilityLabels = {
   unchecked: "Por comprobar",
   available: "Disponible",
   missing: "Ruta no encontrada",
@@ -25,6 +25,12 @@ const availabilityLabels = {
   unlinked: "Sin carpeta",
 };
 export type Job = {
+  lifecycle: "current" | "archived" | "removed";
+  priority: number | null;
+  admin_notes: string;
+  link_id: number | null;
+  scopes: string;
+  unverified: boolean;
   id: number;
   day: string;
   name: string;

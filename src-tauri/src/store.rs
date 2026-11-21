@@ -22,6 +22,12 @@ pub struct Job {
     pub availability: String,
     pub checked_at: Option<String>,
     pub delivery: String,
+    pub lifecycle: String,
+    pub priority: Option<i64>,
+    pub admin_notes: String,
+    pub scopes: String,
+    pub link_id: Option<i64>,
+    pub unverified: bool,
 }
 
 pub fn connect(path: &Path) -> Result<Connection> {
@@ -43,7 +49,7 @@ pub fn init(path: &Path) -> Result<()> {
     let version: i64 = tx
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(err)?;
-    if version > 4 {
+    if version > 5 {
         return Err("Versión de base de datos más reciente.".into());
     }
     if version == 0 {
@@ -60,6 +66,10 @@ pub fn init(path: &Path) -> Result<()> {
     }
     if version < 4 {
         tx.execute_batch(include_str!("../sql/v4.sql"))
+            .map_err(err)?;
+    }
+    if version < 5 {
+        tx.execute_batch(include_str!("../sql/v5.sql"))
             .map_err(err)?;
     }
     tx.commit().map_err(err)
@@ -94,7 +104,10 @@ pub fn jobs(db: &Connection, client: i64) -> Result<Vec<Job>> {
     let mut q = db
         .prepare(
             "SELECT j.id,day,name,status,detail,folder,production,retention,availability,checked_at,
-            COALESCE((SELECT CASE WHEN v.delivery_id IS NULL THEN 'delivered' ELSE 'verified' END FROM deliveries d LEFT JOIN verifications v ON d.id=v.delivery_id WHERE d.client_id=j.client_id AND d.job_id=j.id ORDER BY d.delivered_on DESC,d.id DESC LIMIT 1),'none')
+            COALESCE((SELECT CASE WHEN v.delivery_id IS NULL THEN 'delivered' ELSE 'verified' END FROM deliveries d LEFT JOIN verifications v ON d.id=v.delivery_id WHERE d.client_id=j.client_id AND d.job_id=j.id ORDER BY d.delivered_on DESC,d.id DESC LIMIT 1),'none'),lifecycle,priority,admin_notes,
+            COALESCE((SELECT group_concat(DISTINCT scope_id) FROM scope_items WHERE client_id=j.client_id AND job_id=j.id),''),
+            (SELECT id FROM deliveries WHERE client_id=j.client_id AND job_id=j.id AND url IS NOT NULL ORDER BY delivered_on DESC,id DESC LIMIT 1),
+            EXISTS(SELECT 1 FROM deliveries d LEFT JOIN verifications v ON d.id=v.delivery_id WHERE d.client_id=j.client_id AND d.job_id=j.id AND v.delivery_id IS NULL)
             FROM jobs j WHERE j.client_id=? ORDER BY j.id DESC",
         )
         .map_err(err)?;
@@ -112,6 +125,12 @@ pub fn jobs(db: &Connection, client: i64) -> Result<Vec<Job>> {
                 availability: r.get(8)?,
                 checked_at: r.get(9)?,
                 delivery: r.get(10)?,
+                lifecycle: r.get(11)?,
+                priority: r.get(12)?,
+                admin_notes: r.get(13)?,
+                scopes: r.get(14)?,
+                link_id: r.get(15)?,
+                unverified: r.get(16)?,
             })
         })
         .map_err(err)?;

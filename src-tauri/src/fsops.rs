@@ -9,6 +9,10 @@ const REPARSE: u32 = 0x400;
 const BACKUP_SEMANTICS: u32 = 0x02000000;
 const OPEN_REPARSE_POINT: u32 = 0x00200000;
 
+pub fn input_name(value: &str) -> Result<&str> {
+    // Normalize pasted outer spaces only at the point of user input.
+    name(value.trim_matches(|c: char| c.is_whitespace() && !c.is_control()))
+}
 pub fn name(value: &str) -> Result<&str> {
     if value.encode_utf16().count() > 72 {
         return Err("Máximo 72 unidades UTF-16 para la carpeta.".into());
@@ -32,16 +36,23 @@ fn component(value: &str) -> Result<&str> {
             ]
             .contains(&n)
         });
-    if value.is_empty()
-        || value.encode_utf16().count() > 255
-        || value.trim() != value
-        || value.ends_with('.')
-        || device
-        || value
-            .chars()
-            .any(|c| c.is_control() || r#"<>:"/\|?*~"#.contains(c))
+    if value.is_empty() {
+        return Err("Escribe un nombre de carpeta.".into());
+    }
+    if value.encode_utf16().count() > 255 {
+        return Err("Acorta el nombre de la carpeta.".into());
+    }
+    if value.trim() != value || value.ends_with('.') {
+        return Err("Quita espacios exteriores o el punto final del nombre.".into());
+    }
+    if device {
+        return Err("Windows reserva ese nombre para un dispositivo. Elige otro.".into());
+    }
+    if let Some(ch) = value
+        .chars()
+        .find(|c| c.is_control() || r#"<>:"/\|?*~"#.contains(*c))
     {
-        return Err("Nombre de carpeta inválido para el laboratorio de Windows.".into());
+        return Err(format!("Quita el carácter {ch:?} del nombre de carpeta."));
     }
     Ok(value)
 }

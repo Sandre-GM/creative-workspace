@@ -39,3 +39,7 @@ Los enlaces se guardan en SQLite local y pueden ser privados. La aplicación no 
 ## Esquema 4 y activación en 0.3.2
 
 El arranque, la política de conservación, la lectura común de indicadores y el tratamiento de registros anteriores se describen en el [informe de 0.3.2](poc-0.3.2.md).
+
+## Esquema 5
+
+La migración usa una copia nueva. Se introduce un ciclo administrativo independiente de la producción y se separa el nombre de registro de la propuesta de nombre físico. Las filas de scope anteriores retienen identidad y la vista scope_history incorpora procedencia y fecha de las altas posteriores. La tabla scope_additions da identidad a los reintentos de altas manuales. La vista de trabajo usa el resumen de cada encargo y renderiza páginas de 24. [Reglas de filtrado y validación](poc-0.3.3.md).

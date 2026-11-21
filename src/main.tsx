@@ -1,18 +1,17 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
-import { formatSize, statusLabel } from "./presentation";
+import { JobBrowser } from "./JobBrowser";
+import { JobAdmin } from "./JobAdmin";
 import "./style.css";
 import { JobDetail } from "./JobDetail";
 import { Scopes } from "./Scopes";
 
 import { Startup, type Client } from "./Startup";
 import { Badges, type Job } from "./JobState";
-type Scan = { bytes: number; files: number; skipped: number };
-
 function ClientView({ client }: { client: Client }) {
   const [detail, setDetail] = useState<number | null>(null);
-  const [query, setQuery] = useState("");
+
   const [tab, setTab] = useState<"jobs" | "scopes">("jobs");
   const [jobs, setJobs] = useState<Job[]>([]);
   const [name, setName] = useState("");
@@ -20,8 +19,6 @@ function ClientView({ client }: { client: Client }) {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
-  const [scan, setScan] = useState<number | null>(null);
-  const [sizes, setSizes] = useState<Record<number, Scan>>({});
   const refresh = async () =>
     setJobs(await invoke<Job[]>("jobs", { client: client.id }));
   useEffect(() => {
@@ -50,23 +47,6 @@ function ClientView({ client }: { client: Client }) {
       setBusy(false);
     }
   }
-  async function measure(job: number) {
-    setScan(job);
-    setError("");
-    try {
-      const s = await invoke<Scan>("scan_job", { client: client.id, job });
-      setSizes((old) => ({ ...old, [job]: s }));
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setScan(null);
-    }
-  }
-  const fold = (s: string) =>
-    s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-  const visibleJobs = jobs.filter((j) =>
-    fold(j.name + " " + j.day + " #" + j.id).includes(fold(query.trim())),
-  );
   const selected = jobs.find((j) => j.id === detail);
   return (
     <>
@@ -90,12 +70,20 @@ function ClientView({ client }: { client: Client }) {
             {selected.name}
           </h1>
           <Badges job={selected} />
-          <JobDetail
+          <JobAdmin
             key={selected.id}
+            job={selected}
             client={client.id}
-            record={selected}
             refresh={refresh}
           />
+          {selected.lifecycle !== "removed" && (
+            <JobDetail
+              key={selected.id}
+              client={client.id}
+              record={selected}
+              refresh={refresh}
+            />
+          )}
         </main>
       )}
       <main hidden={!!selected}>
@@ -157,83 +145,15 @@ function ClientView({ client }: { client: Client }) {
             !error &&
             !jobs.length && <p>Aún no hay encargos en este espacio.</p>
           )}
-          <label>
-            Buscar encargos por nombre, fecha o ID
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </label>
-          {query && !visibleJobs.length && (
-            <p>Sin coincidencias en este cliente.</p>
-          )}
-          <div className="jobgrid">
-            {visibleJobs.map((j) => (
-              <article key={j.id}>
-                <div className="flex justify-between gap-3">
-                  <strong>{j.name}</strong>
-                  {["pending", "error"].includes(j.status) && (
-                    <small>{statusLabel(j.status)}</small>
-                  )}
-                </div>
-                <Badges job={j} />
-                <p className="path">
-                  #{j.id} · {j.day}
-                  {j.folder ? " / " + j.folder : ""}
-                </p>
-                {j.detail && <p className="error">{j.detail}</p>}
-                <div className="flex flex-wrap gap-2">
-                  {j.status === "ready" ? (
-                    <>
-                      <button
-                        className="secondary"
-                        onClick={() => {
-                          setError("");
-                          invoke("open_job", {
-                            client: client.id,
-                            job: j.id,
-                          }).catch((e) => setError(String(e)));
-                        }}
-                      >
-                        Abrir carpeta
-                      </button>
-                      <button
-                        className="secondary"
-                        disabled={scan !== null}
-                        onClick={() => void measure(j.id)}
-                      >
-                        {scan === j.id ? "Midiendo…" : "Medir tamaño"}
-                      </button>
-                    </>
-                  ) : (
-                    j.status !== "none" && (
-                      <button
-                        disabled={busy}
-                        onClick={() =>
-                          void change("retry_job", {
-                            client: client.id,
-                            job: j.id,
-                          })
-                        }
-                      >
-                        Reintentar carpeta
-                      </button>
-                    )
-                  )}
-                </div>
-                {sizes[j.id] && (
-                  <p aria-live="polite">
-                    {formatSize(sizes[j.id].bytes)} · {sizes[j.id].files}{" "}
-                    archivos · {sizes[j.id].skipped} omitidos
-                  </p>
-                )}
-                <button id={"job-" + j.id} onClick={() => setDetail(j.id)}>
-                  Ver ficha →
-                </button>
-              </article>
-            ))}
-          </div>
+          <JobBrowser
+            jobs={jobs}
+            client={client.id}
+            open={setDetail}
+            onError={setError}
+            retry={(job) =>
+              void change("retry_job", { client: client.id, job })
+            }
+          />
         </div>
         <div hidden={tab !== "scopes"}>
           <Scopes client={client.id} jobs={jobs} refreshJobs={refresh} />
@@ -315,7 +235,7 @@ function App({ initial }: { initial: Client[] }) {
         >
           + Nuevo espacio
         </button>
-        <footer>Laboratorio local · PoC 0.3.2</footer>
+        <footer>Laboratorio local · PoC 0.3.3</footer>
       </aside>
       <section>
         {error && (

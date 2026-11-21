@@ -28,4 +28,4 @@ El ejecutable se genera en `src-tauri/target/release/creative-workspace.exe`. Pa
 
 Los datos del usuario residen en el directorio local de la aplicación, fuera de la copia de Git. El identificador `org.creativeworkspace.poc` permite abrir la base existente. Para probar una instalación o migración, usa los datos ficticios del laboratorio.
 
-La primera ejecución de la 0.3.2 permite migrar los datos locales o restaurar una copia previa. Consulta el procedimiento en el [README](../README.md).
+La primera ejecución de la 0.3.3 permite migrar los datos locales o restaurar una copia previa. Consulta el procedimiento en el [README](../README.md).

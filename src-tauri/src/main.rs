@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod admin;
 mod delivery;
 mod fsops;
 mod provision;
@@ -122,7 +123,7 @@ async fn register_job(lab: State<'_, Lab>, client: i64, name: String) -> Result<
         &store::connect(&lab.db)?,
         client,
         &day,
-        fsops::name(&name)?,
+        fsops::input_name(&name)?,
         true,
     )?;
     lab.provision(id)?;
@@ -173,7 +174,7 @@ async fn initialize(app: tauri::AppHandle, action: String) -> Result<String> {
         fs::create_dir_all(&base).map_err(|e| e.to_string())?;
         let guard = Dir::pin_app_data(&base)?;
         let existing = base
-            .join("workspace-v4.sqlite3")
+            .join("workspace-v5.sqlite3")
             .try_exists()
             .map_err(|e| e.to_string())?;
         let mut source = None;
@@ -251,6 +252,10 @@ fn main() {
             delivery::job_detail,
             delivery::record_delivery,
             delivery::verify_delivery,
+            admin::edit_job,
+            admin::retire_job,
+            scopes::append_scope,
+            scopes::new_scope_job,
             initialize,
             update_state,
             check_folder,

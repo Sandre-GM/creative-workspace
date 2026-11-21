@@ -1,7 +1,7 @@
 export interface Draft {
   title: string;
   priority: number | null;
-  kind: "new" | "revision";
+  kind: "new" | "revision" | "linked";
   job: number | null;
   folder: boolean;
 }

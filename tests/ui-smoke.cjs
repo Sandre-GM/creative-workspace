@@ -31,6 +31,12 @@ function fixture() {
   const job = {
     id: 1,
     name: "Portada de otoño",
+    lifecycle: "current",
+    scopes: "",
+    priority: null,
+    admin_notes: "",
+    link_id: null,
+    unverified: false,
     day: "11-20-26",
     folder: "Portada",
     detail: "",
@@ -50,7 +56,7 @@ function fixture() {
         case "clients":
           return [{ id: 1, name: "Estudio ficticio", root: "Demo" }];
         case "jobs":
-          return [{ ...job }];
+          return [{...job},...Array.from({length:599},(_,i)=>({...job,id:i+2,name:"Estudio "+(i+2),production:"pending",delivery:"none"}))];
         case "list_scopes":
           return [];
         case "job_detail":
@@ -106,6 +112,11 @@ async function exercise() {
     await button("Reintentar");
     await wait(() => find("button", "Ver ficha"));
     fit();
+    if(document.querySelectorAll(".jobcard").length!==24)throw Error("La página supera el límite");
+    await button("Siguiente");await wait(()=>find(".jobhead","Estudio 25"));
+    await button("Ver lista compacta");await wait(()=>find(".compactjobs","Estudio 25"));fit();
+    await button("Anterior");await wait(()=>find(".jobhead","Portada"));
+    await button("Ver tarjetas");await wait(()=>find(".jobgrid","Portada"));
     const input = document.querySelector("input[type=search]"),
       range = document.createRange();
     range.selectNodeContents(input.parentElement.firstChild);
@@ -144,7 +155,7 @@ async function exercise() {
     await wait(
       () =>
         find(".badges", "En espera") &&
-        find(".badges", "Verificado") &&
+        find(".pill", "Verificado") &&
         find(".badges", "Ruta no encontrada"),
     );
     fit();

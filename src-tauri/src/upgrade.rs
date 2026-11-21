@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 
 /// Build and validate a separate database, then atomically expose it.
 pub fn prepare(base: &Path, source: Option<&Path>) -> Result<PathBuf> {
-    let dest = base.join("workspace-v4.sqlite3");
+    let dest = base.join("workspace-v5.sqlite3");
     if dest.try_exists().map_err(|e| e.to_string())? {
         let db = readonly(&dest)?;
-        if version(&db)? != 4 {
+        if version(&db)? != 5 {
             return Err("La base activa tiene una versión inesperada.".into());
         }
         validate(&db)?;
@@ -20,7 +20,7 @@ pub fn prepare(base: &Path, source: Option<&Path>) -> Result<PathBuf> {
     if let Some(source) = source {
         let db = readonly(source)?;
         let v = version(&db)?;
-        if !(1..=4).contains(&v) {
+        if !(1..=5).contains(&v) {
             return Err("Selecciona un respaldo de Creative Workspace compatible.".into());
         }
         let backup = tempfile::Builder::new()
@@ -43,6 +43,8 @@ pub fn prepare(base: &Path, source: Option<&Path>) -> Result<PathBuf> {
             ("deliveries", 3),
             ("revisions", 3),
             ("verifications", 3),
+            ("scope_origins", 5),
+            ("scope_additions", 5),
         ] {
             if v >= min {
                 counts.push((table, count(&snapshot, table)?));
@@ -91,7 +93,11 @@ fn validate(db: &Connection) -> Result<()> {
     Ok(())
 }
 pub fn legacy(base: &Path) -> Result<Option<PathBuf>> {
-    for name in ["workspace-v3.sqlite3", "workspace.sqlite3"] {
+    for name in [
+        "workspace-v4.sqlite3",
+        "workspace-v3.sqlite3",
+        "workspace.sqlite3",
+    ] {
         let path = base.join(name);
         if path.try_exists().map_err(|e| e.to_string())? {
             return Ok(Some(path));

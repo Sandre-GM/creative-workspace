@@ -206,7 +206,7 @@ fn invalid_restore_never_activates_partial_database() {
     let wrong = temp.path().join("otra.sqlite3");
     fs::write(&wrong, b"ficticio").unwrap();
     assert!(upgrade::prepare(temp.path(), Some(&wrong)).is_err());
-    assert!(!temp.path().join("workspace-v4.sqlite3").exists());
+    assert!(!temp.path().join("workspace-v5.sqlite3").exists());
     assert_eq!(fs::read(&wrong).unwrap(), b"ficticio");
 }
 #[test]
@@ -331,7 +331,7 @@ fn locked_import_can_retry_without_activating_empty_spaces() {
     let db = store::connect(&old).unwrap();
     db.execute_batch("BEGIN EXCLUSIVE").unwrap();
     assert!(upgrade::prepare(temp.path(), Some(&old)).is_err());
-    assert!(!temp.path().join("workspace-v4.sqlite3").exists());
+    assert!(!temp.path().join("workspace-v5.sqlite3").exists());
     db.execute_batch("ROLLBACK").unwrap();
     let path = upgrade::prepare(temp.path(), Some(&old)).unwrap();
     assert_eq!(
@@ -369,4 +369,127 @@ fn folder_check_is_persisted_without_recreating_missing_folder_or_database() {
     let absent = lab.db.with_extension("absent");
     assert!(store::connect(&absent).is_err());
     assert!(!absent.exists());
+}
+
+#[test]
+fn v4_upgrade_preserves_paths_links_and_recoverable_records() {
+    let temp = tempfile::tempdir().unwrap();
+    let old = temp.path().join("workspace-v4.sqlite3");
+    legacy(&old);
+    let db = store::connect(&old).unwrap();
+    db.execute_batch(include_str!("../sql/v3.sql")).unwrap();
+    db.execute_batch(include_str!("../sql/v4.sql")).unwrap();
+    let mut first = input(1);
+    first.url = Some("https://example.invalid/previa".into());
+    let id = delivery::record(&db, 1, 5, &first).unwrap();
+    let latest = delivery::record(&db, 1, 5, &input(2)).unwrap();
+    delivery::verify(&db, 1, 5, latest, "").unwrap();
+    drop(db);
+    let bytes = fs::read(&old).unwrap();
+    assert_eq!(upgrade::legacy(temp.path()).unwrap(), Some(old.clone()));
+    let path = upgrade::prepare(temp.path(), Some(&old)).unwrap();
+    let mut db = store::connect(&path).unwrap();
+    let row = store::jobs(&db, 1).unwrap().remove(0);
+    assert!(row.unverified);
+    assert_eq!(row.delivery, "verified");
+    assert_eq!(row.link_id, Some(id));
+    assert_eq!(row.scopes, "8");
+    assert!(admin::change(&mut db, 1, 5, "removed").is_err());
+    admin::change(&mut db, 1, 5, "archived").unwrap();
+    admin::change(&mut db, 1, 5, "current").unwrap();
+    assert_eq!(
+        delivery::registered_url(&db, 1, 5, id).unwrap(),
+        "https://example.invalid/previa"
+    );
+    assert_eq!(fs::read(&old).unwrap(), bytes);
+    assert_eq!(upgrade::prepare(temp.path(), None).unwrap(), path);
+}
+#[test]
+fn administrative_edit_and_retirement_preserve_original_folder() {
+    let (_t, lab, c) = tests::fixture();
+    let mut db = store::connect(&lab.db).unwrap();
+    assert!(fsops::name("nuevo encargo ").is_err());
+    for typed in ["nuevo encargo", " nuevo encargo ", "nuevo encargo\u{a0}"] {
+        assert_eq!(fsops::input_name(typed).unwrap(), "nuevo encargo");
+    }
+    assert!(fsops::input_name(" ../nuevo encargo ").is_err());
+    let id = job(&db, c, fsops::input_name("nuevo encargo ").unwrap());
+    admin::edit(&db, c, id, "Nombre administrativo: A", Some(2), "Muestra").unwrap();
+    lab.provision(id).unwrap();
+    let folder = lab.folders(id).unwrap()[3].path.clone();
+    assert_eq!(folder.file_name().unwrap(), "nuevo encargo");
+    let file = folder.join("testigo");
+    fs::write(&file, b"muestra").unwrap();
+    for state in ["archived", "current", "removed", "current"] {
+        admin::change(&mut db, c, id, state).unwrap();
+        assert_eq!(store::jobs(&db, c).unwrap()[0].lifecycle, state);
+    }
+    assert!(admin::edit(&db, c + 1, id, "Otro", None, "").is_err());
+    assert_eq!(fs::read(file).unwrap(), b"muestra");
+    let row = store::jobs(&store::connect(&lab.db).unwrap(), c)
+        .unwrap()
+        .remove(0);
+    assert_eq!(row.priority, Some(2));
+    assert_eq!(row.admin_notes, "Muestra");
+}
+#[test]
+fn scope_additions_preserve_history_isolation_and_retry_identity() {
+    let (_t, lab, c) = tests::fixture();
+    let mut db = store::connect(&lab.db).unwrap();
+    let old = job(&db, c, "Antiguo");
+    let token = "00000000-0000-0000-0000-000000000001";
+    let items = [scopes::Draft {
+        title: "Otra vista".into(),
+        priority: None,
+        kind: "linked".into(),
+        job: Some(old),
+        folder: false,
+    }];
+    let (scope, folders) = scopes::save(
+        &mut db,
+        c,
+        token,
+        "Texto original",
+        &items,
+        chrono::Local::now(),
+    )
+    .unwrap();
+    assert!(folders.is_empty());
+    let j = job(&db, c, "Otro");
+    scopes::append(&mut db, c, scope, j, true).unwrap();
+    assert!(scopes::append(&mut db, c, scope, j, false).is_err());
+    let new = scopes::Addition {
+        name: "Nuevo".into(),
+        folder: false,
+        token: token.into(),
+    };
+    let new_id = scopes::create_in_scope(&mut db, c, scope, &new).unwrap();
+    assert_eq!(
+        scopes::create_in_scope(&mut db, c, scope, &new).unwrap(),
+        new_id
+    );
+    let other = store::add_client(&db, "Cliente B", "Demo2").unwrap();
+    assert!(scopes::create_in_scope(&mut db, other, scope, &new).is_err());
+    assert!(store::jobs(&db, other).unwrap().is_empty());
+    assert_eq!(
+        scopes::save(
+            &mut db,
+            c,
+            token,
+            "Texto original",
+            &items,
+            chrono::Local::now()
+        )
+        .unwrap()
+        .0,
+        scope
+    );
+    let history = scopes::list(&db, c).unwrap().remove(0);
+    assert_eq!(history.original, "Texto original");
+    assert_eq!(history.items.len(), 3);
+    assert_eq!(history.items[0].kind, "linked");
+    assert!(history.items[1].added_at.is_some());
+    assert_eq!(history.items[2].kind, "new");
+    let rev = delivery::detail(&lab, c, j).unwrap().revisions.remove(0);
+    assert_eq!(Some(rev.created), history.items[1].added_at);
 }

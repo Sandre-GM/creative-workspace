@@ -148,7 +148,7 @@ export function JobDetail({
       {data ? (
         <fieldset disabled={busy}>
           <div className="actions">
-            {record.folder && (
+            {record.folder && record.availability === "available" && (
               <button
                 className="secondary"
                 onClick={() => void act(() => command("open_job"))}
@@ -230,7 +230,7 @@ export function JobDetail({
                     ? "Reintentar comprobación"
                     : "Actualizar disponibilidad"}
                 </button>
-                {record.folder && (
+                {record.folder && record.availability === "available" && (
                   <button
                     className="secondary"
                     onClick={() =>
