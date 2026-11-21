@@ -32,6 +32,9 @@ function fixture() {
     id: 1,
     name: "Portada de otoño",
     lifecycle: "current",
+    current_revision: null,
+    historical_delivery: null,
+    close_rule: "verified",
     scopes: "",
     priority: null,
     admin_notes: "",
@@ -56,9 +59,38 @@ function fixture() {
         case "clients":
           return [{ id: 1, name: "Estudio ficticio", root: "Demo" }];
         case "jobs":
-          return [{...job},...Array.from({length:599},(_,i)=>({...job,id:i+2,name:"Estudio "+(i+2),production:"pending",delivery:"none"}))];
+          return [
+            { ...job },
+            ...Array.from({ length: 599 }, (_, i) => ({
+              ...job,
+              id: i + 2,
+              name: "Estudio " + (i + 2),
+              production: "pending",
+              delivery: "none",
+              lifecycle: "current",
+            })),
+          ];
         case "list_scopes":
-          return [];
+          return [
+            {
+              id: 7,
+              created: new Date().toISOString(),
+              original: "Brief ficticio",
+              items: [
+                {
+                  title: "Ajuste",
+                  priority: 1,
+                  kind: "linked",
+                  job: 1,
+                  job_name: job.name,
+                  added_at: null,
+                },
+              ],
+            },
+          ];
+        case "retire_job":
+          job.lifecycle = args.target;
+          return;
         case "job_detail":
           return {
             policy: {},
@@ -110,13 +142,25 @@ async function exercise() {
   };
   try {
     await button("Reintentar");
-    await wait(() => find("button", "Ver ficha"));
+    await wait(() => find("button", "Portada de otoño"));
     fit();
-    if(document.querySelectorAll(".jobcard").length!==24)throw Error("La página supera el límite");
-    await button("Siguiente");await wait(()=>find(".jobhead","Estudio 25"));
-    await button("Ver lista compacta");await wait(()=>find(".compactjobs","Estudio 25"));fit();
-    await button("Anterior");await wait(()=>find(".jobhead","Portada"));
-    await button("Ver tarjetas");await wait(()=>find(".jobgrid","Portada"));
+    if (document.querySelectorAll(".jobcard").length !== 24)
+      throw Error("La página supera el límite");
+    await button("Siguiente");
+    await wait(() => find(".jobtitle", "Estudio 25"));
+    await button("Ver lista compacta");
+    await wait(() => find(".compactjobs", "Estudio 25"));
+    fit();
+    await button("Estudio 25");
+    await wait(() => find("button", "Revisiones"));
+    await button("Volver a encargos");
+    await wait(() => find(".compactjobs", "Estudio 25"));
+    if (!find("p", "Página 2 de"))
+      throw Error("La navegación perdió la página");
+    await button("Anterior");
+    await wait(() => find(".jobtitle", "Portada"));
+    await button("Ver tarjetas");
+    await wait(() => find(".jobgrid", "Portada"));
     const input = document.querySelector("input[type=search]"),
       range = document.createRange();
     range.selectNodeContents(input.parentElement.firstChild);
@@ -124,7 +168,7 @@ async function exercise() {
       input.getBoundingClientRect().top < range.getBoundingClientRect().bottom
     )
       throw Error("Buscador superpuesto");
-    await button("Ver ficha");
+    await button("Portada de otoño");
     await wait(() => find("button", "Revisiones"));
     fit();
     const select = find("label", "Estado de producción").querySelector(
@@ -159,6 +203,44 @@ async function exercise() {
         find(".badges", "Ruta no encontrada"),
     );
     fit();
+    const pick = find("label", "Scope del encargo").querySelector("select");
+    if (pick.value !== "7") throw Error("Falta sugerencia del día");
+    const cards = [...document.querySelectorAll(".jobcard")]
+      .slice(0, 2)
+      .map((e) => e.getBoundingClientRect());
+    if (
+      cards[0].top === cards[1].top &&
+      Math.abs(cards[0].height - cards[1].height) > 1
+    )
+      throw Error("Alturas distintas");
+    await button("Scopes");
+    (await wait(() => find("summary", "Scope #7"))).click();
+    const scopeTitle = await wait(() =>
+      find("button", "Portada de otoño (#1)"),
+    );
+    scopeTitle.focus();
+    scopeTitle.click();
+    await button("Volver a scopes");
+    await wait(() => document.activeElement === scopeTitle);
+    await button("Encargos");
+    await button("Portada de otoño");
+    (await wait(() => find("summary", "Más acciones"))).click();
+    await button("Mover a papelera");
+    await wait(() => find("button", "Confirmar traslado"));
+    await button("Cancelar");
+    await button("Mover a papelera");
+    await button("Confirmar traslado");
+    await wait(() => find("button", "Deshacer"));
+    await button("Deshacer");
+    await wait(() => find("button", "Editar"));
+    (await wait(() => find("summary", "Más acciones"))).click();
+    await button("Archivar");
+    await wait(() => find("button", "Restaurar registro"));
+    await button("Volver a encargos");
+    await button("Archivados");
+    await wait(() => find(".jobtitle", "Portada"));
+    await button("Restaurar");
+    await wait(() => !find(".jobtitle", "Portada"));
     document.title =
       "PASS " + innerWidth + "x" + innerHeight + " DPR " + devicePixelRatio;
   } catch (e) {

@@ -182,12 +182,18 @@ fn eligible(db: &Connection, client: i64, scope: i64, job: i64) -> Result<()> {
     }
     Ok(())
 }
+#[derive(Deserialize)]
+pub struct RevisionBrief {
+    pub title: String,
+    pub priority: Option<i64>,
+}
 pub fn append(
     db: &mut Connection,
     client: i64,
     scope: i64,
     job: i64,
     revision: bool,
+    changes: Option<RevisionBrief>,
 ) -> Result<()> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -198,6 +204,7 @@ pub fn append(
         scope,
         job,
         if revision { "revision" } else { "linked" },
+        changes.as_ref(),
     )?;
     tx.commit().map_err(store::err)
 }
@@ -208,12 +215,38 @@ pub async fn append_scope(
     scope: i64,
     job: i64,
     revision: bool,
+    changes: Option<RevisionBrief>,
 ) -> Result<()> {
-    append(&mut store::connect(&lab.db)?, client, scope, job, revision)
+    append(
+        &mut store::connect(&lab.db)?,
+        client,
+        scope,
+        job,
+        revision,
+        changes,
+    )
 }
 
-fn append_row(tx: &Connection, client: i64, scope: i64, job: i64, kind: &str) -> Result<()> {
+fn append_row(
+    tx: &Connection,
+    client: i64,
+    scope: i64,
+    job: i64,
+    kind: &str,
+    brief: Option<&RevisionBrief>,
+) -> Result<()> {
     eligible(tx, client, scope, job)?;
+    let title = brief.map(|b| b.title.trim());
+    let priority = brief.and_then(|b| b.priority);
+    if title.is_some_and(|s| {
+        kind != "revision"
+            || s.is_empty()
+            || s.chars().count() > 240
+            || s.chars().any(char::is_control)
+    }) || priority.is_some_and(|p| !(1..=99).contains(&p))
+    {
+        return Err("Revisa las instrucciones y la prioridad del ajuste.".into());
+    }
     let pos: i64 = tx
         .query_row(
             "SELECT coalesce(max(position)+1,0) FROM scope_items WHERE scope_id=?",
@@ -222,7 +255,7 @@ fn append_row(tx: &Connection, client: i64, scope: i64, job: i64, kind: &str) ->
         )
         .map_err(store::err)?;
     let now = chrono::Local::now().to_rfc3339();
-    tx.execute("INSERT INTO scope_items(client_id,scope_id,position,job_id,kind,title,priority) SELECT client_id,?1,?2,id,?3,name,priority FROM jobs WHERE id=?4 AND client_id=?5",params![scope,pos,if kind=="revision"{"revision"}else{"new"},job,client]).map_err(store::err)?;
+    tx.execute("INSERT INTO scope_items(client_id,scope_id,position,job_id,kind,title,priority) SELECT client_id,?1,?2,id,?3,coalesce(?6,name),coalesce(?7,priority) FROM jobs WHERE id=?4 AND client_id=?5",params![scope,pos,if kind=="revision"{"revision"}else{"new"},job,client,title,priority]).map_err(store::err)?;
     tx.execute(
         "INSERT INTO scope_origins VALUES(?,?,?,?)",
         params![scope, pos, kind == "linked", now],
@@ -275,7 +308,7 @@ pub fn create_in_scope(
         title,
         input.folder,
     )?;
-    append_row(&tx, client, scope, job, "new")?;
+    append_row(&tx, client, scope, job, "new", None)?;
     tx.execute(
         "INSERT INTO scope_additions VALUES(?,?,?,?,?,?)",
         params![client, scope, input.token, job, title, input.folder],

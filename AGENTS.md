@@ -35,3 +35,7 @@ Monta el espacio de trabajo solo después de confirmar la inicialización y leer
 ## Organización desde 0.3.3
 
 Conserva folder_title como nombre físico previsto y folder como asignación histórica. Las operaciones administrativas solo escriben SQLite. Comprueba las relaciones dentro de la transacción de retirada. Conserva posiciones, título, texto original y fecha de los elementos de scope. Usa scope_history para leer tanto vínculos históricos como incorporaciones posteriores. Los filtros se ejercitan con varios cientos de encargos ficticios.
+
+## Ciclo de trabajo desde 0.3.4
+
+Toda alta de revisión pasa por el disparador de SQLite que reactiva la producción dentro de la misma transacción. Calcula la entrega con el ID de la revisión vigente (NULL para el original). Mantén separados el acceso al último enlace histórico, la verificación y la conservación. Conserva los vínculos al mover a papelera. Al cambiar el flujo ejecuta las regresiones del esquema v5 y el recorrido compilado desde Scopes, incluido el retorno del foco.

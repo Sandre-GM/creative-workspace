@@ -43,3 +43,7 @@ El arranque, la política de conservación, la lectura común de indicadores y e
 ## Esquema 5
 
 La migración usa una copia nueva. Se introduce un ciclo administrativo independiente de la producción y se separa el nombre de registro de la propuesta de nombre físico. Las filas de scope anteriores retienen identidad y la vista scope_history incorpora procedencia y fecha de las altas posteriores. La tabla scope_additions da identidad a los reintentos de altas manuales. La vista de trabajo usa el resumen de cada encargo y renderiza páginas de 24. [Reglas de filtrado y validación](poc-0.3.3.md).
+
+## Esquema 6 y cierre
+
+job_cycles determina la revisión vigente por el mayor ID del encargo dentro del cliente. El INSERT de una revisión restablece producción y aplica la prioridad del elemento de scope cuando se especifica. close_rule almacena el requisito administrativo por encargo. El cierre se deriva con la producción y las entregas del ciclo; no tiene columna persistida. La migración no aplica retroactivamente la reactivación ni reasigna entregas sin revisión. La ruta alternativa de una revisión puede vincularse una vez desde el selector nativo, con los mismos controles de directorio que el alta. [Decisiones y aceptación](poc-0.3.4.md).

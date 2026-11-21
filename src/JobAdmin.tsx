@@ -14,6 +14,8 @@ export function JobAdmin({
     [name, setName] = useState(job.name),
     [priority, setPriority] = useState(""),
     [notes, setNotes] = useState("");
+  const [confirm, setConfirm] = useState(false),
+    [undo, setUndo] = useState(false);
   const [busy, setBusy] = useState(false),
     [msg, setMsg] = useState(""),
     [error, setError] = useState("");
@@ -25,6 +27,8 @@ export function JobAdmin({
       await invoke(command, { client, job: job.id, ...args });
       await refresh();
       setEdit(false);
+      setConfirm(false);
+      setUndo(args.target === "removed");
       setMsg("Registro actualizado.");
     } catch (e) {
       setError(String(e));
@@ -33,8 +37,7 @@ export function JobAdmin({
     }
   }
   return (
-    <details>
-      <summary>Administrar registro</summary>
+    <div className="recordAdmin">
       <fieldset disabled={busy}>
         <p>
           {job.priority ? "Prioridad " + job.priority : "Sin prioridad"} ·{" "}
@@ -56,27 +59,43 @@ export function JobAdmin({
                 setEdit(!edit);
               }}
             >
-              {edit ? "Cancelar edición" : "Editar registro"}
+              {edit ? "Cancelar edición" : "✎ Editar"}
             </button>
-            <button
-              className="secondary"
-              onClick={() => void save("retire_job", { target: "archived" })}
-            >
-              Archivar
-            </button>
-            <button
-              className="secondary"
-              onClick={() => void save("retire_job", { target: "removed" })}
-            >
-              Retirar por error
-            </button>
+            <details>
+              <summary>Más acciones</summary>
+              <button
+                className="secondary"
+                onClick={() => void save("retire_job", { target: "archived" })}
+              >
+                Archivar
+              </button>
+              <button className="secondary" onClick={() => setConfirm(true)}>
+                Mover a papelera
+              </button>
+            </details>
           </div>
         ) : (
           <button
             onClick={() => void save("retire_job", { target: "current" })}
           >
-            Restaurar registro
+            {undo ? "Deshacer · Restaurar registro" : "Restaurar registro"}
           </button>
+        )}
+        {confirm && job.lifecycle === "current" && (
+          <div role="group" aria-label="Confirmar traslado a papelera">
+            <p>
+              ¿Mover «{job.name}» a la papelera? Sus scopes, revisiones,
+              entregas y carpetas se conservan. Puedes restaurarlo después.
+            </p>
+            <button
+              onClick={() => void save("retire_job", { target: "removed" })}
+            >
+              Confirmar traslado
+            </button>{" "}
+            <button className="secondary" onClick={() => setConfirm(false)}>
+              Cancelar
+            </button>
+          </div>
         )}
         {edit && job.lifecycle === "current" && (
           <form
@@ -127,6 +146,6 @@ export function JobAdmin({
           {error}
         </p>
       )}
-    </details>
+    </div>
   );
 }

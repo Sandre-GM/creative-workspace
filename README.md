@@ -1,26 +1,28 @@
-# Creative Workspace · PoC 0.3.3
+# Creative Workspace · PoC 0.3.4
 
 Aplicación local para Windows x64. Cada cliente tiene su espacio, scopes, encargos, revisiones, entregas y decisiones de conservación. La etiqueta estable publicada es `v0.2.0`. El desarrollo de esta versión corresponde a `dev/poc-0.3`. Licencia [MIT](LICENSE).
 
-## Primer inicio de 0.3.3
+## Primer inicio de 0.3.4
 
 Cierra la versión anterior, extrae el ZIP y abre `bin/CreativeWorkspace.exe`. Requiere Windows x64 y WebView2. [Instalación desde el código](docs/instalacion.md).
 
 Selecciona **Continuar con mis espacios** para importar los registros anteriores detectados automáticamente. En un equipo nuevo aparece **Empezar**. **Elegir un respaldo anterior** sirve para recuperar voluntariamente una copia de Creative Workspace. Si aparece un error, cierra cualquier otra instancia que esté usando los datos y pulsa **Reintentar**.
 
-La aplicación conserva la base anterior y crea un respaldo consistente `respaldo-*.sqlite3` antes de migrar una copia. La base activa de esta versión es `workspace-v5.sqlite3` en el directorio local de `org.creativeworkspace.poc`. El respaldo cubre registros administrativos. Los materiales permanecen en sus carpetas. Las versiones anteriores y la nueva dejan de compartir cambios después de la migración.
+La aplicación conserva la base anterior y crea un respaldo consistente `respaldo-*.sqlite3` antes de migrar una copia. La base activa de esta versión es `workspace-v6.sqlite3` en el directorio local de `org.creativeworkspace.poc`. El respaldo cubre registros administrativos. Los materiales permanecen en sus carpetas. Las versiones anteriores y la nueva dejan de compartir cambios después de la migración.
 
 ## Organización de encargos
 
-**Activos** reúne trabajos con producción, entrega o verificación pendiente. **Finalizados** muestra los vigentes con producción finalizada y todas sus entregas verificadas. **Todos** incluye archivados y retirados. Puedes combinar filtros, buscar por nombre, fecha o ID y recorrer páginas de 24 tarjetas o filas.
+**Por atender** y **Cerrados** se calculan para el ciclo vigente. Una revisión nueva inicia en Pendiente. La entrega de una revisión anterior sigue en el historial. En **Entregas → Criterio de cierre** elige qué requiere ese encargo después de finalizar producción. La opción inicial exige entrega y verificación. Todos los medios admiten entrega sin URL.
 
-En **Ver ficha → Administrar registro** puedes editar el nombre, prioridad y notas, archivar o restaurar. **Retirar por error** comprueba los vínculos históricos. Un registro relacionado admite archivo. Para recuperarlo abre **Todos**, filtra por **Registro** y usa **Restaurar registro**.
+El título abre la ficha desde tarjetas, lista y scopes. En el encabezado puedes cambiar producción. **Editar** modifica los datos administrativos. **Más acciones** permite archivar o mover a papelera con confirmación. Ambas vistas tienen restauración y conservan las relaciones.
+
+Al registrar un encargo, el selector de scope propone el único scope de hoy. Con varios, elige explícitamente. También puedes registrar el trabajo independientemente o crear un scope con instrucciones originales. [Informe de 0.3.4 y aceptación](docs/poc-0.3.4.md).
 
 Desde **Scopes históricos**, despliega un scope y pulsa **Añadir encargo** para crear un trabajo o vincular uno existente. La fecha de incorporación queda junto al elemento y el texto original se conserva. [Informe, pruebas y aceptación de 0.3.3](docs/poc-0.3.3.md).
 
 ## Entregas y recuperación
 
-1. Desde **Encargos**, busca por nombre, fecha o ID. Abre **Ver ficha**.
+1. Desde **Encargos**, busca por nombre, fecha o ID. Selecciona su título.
 2. **Trabajo finalizado** describe el encargo. El medio, la fecha y las observaciones describen cada entrega. Puedes asignarla al encargo original o a una revisión concreta. Todos los medios admiten enlace opcional, incluido el trabajo freelance.
 3. **Verificar manualmente** permite anotar los materiales comprobados y confirmar su disponibilidad. La aplicación conserva la fecha de esa confirmación. Abrir un enlace o marcar el trabajo como finalizado deja pendiente la comprobación.
 4. En **Archivos**, elige **Conservar archivos**, **Proteger permanentemente** o **Revisar para futura limpieza**. Si hay varias marcas históricas, se muestran juntas hasta que decidas. Son decisiones administrativas del encargo y no ejecutan operaciones de disco. La protección es una marca de aplicación, no un cambio en permisos NTFS.

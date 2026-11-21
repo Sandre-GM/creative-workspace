@@ -80,3 +80,35 @@ test("retirados y archivados recuperables en Todos, acceso incierto no equivale 
     3,
   );
 });
+
+test("Cierre por ciclo admite producción, entrega directa y verificación", () => {
+  const row = {
+    ...base,
+    production: "finished",
+    delivery: "none",
+    unverified: false,
+  };
+  const closed = (r) =>
+    selectJobs([r], { ...defaults, view: "closed" }).length === 1;
+  assert.ok(!closed(row));
+  assert.ok(closed({ ...row, close_rule: "production" }));
+  assert.ok(!closed({ ...row, delivery: "delivered", unverified: true }));
+  assert.ok(
+    closed({
+      ...row,
+      close_rule: "delivered",
+      delivery: "delivered",
+      unverified: true,
+    }),
+  );
+  assert.ok(closed({ ...row, delivery: "verified" }));
+  assert.ok(
+    !closed({ ...row, production: "pending", historical_delivery: "verified" }),
+  );
+  for (const view of ["archived", "removed"])
+    assert.equal(
+      selectJobs([{ ...row, lifecycle: view }, row], { ...defaults, view })
+        .length,
+      1,
+    );
+});

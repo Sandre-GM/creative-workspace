@@ -43,11 +43,13 @@ export function JobBrowser({
   client,
   open,
   retry,
+  restore,
   onError,
 }: {
   jobs: Job[];
   client: number;
   open: (id: number) => void;
+  restore: (id: number) => void;
   retry: (id: number) => void;
   onError: (s: string) => void;
 }) {
@@ -77,9 +79,11 @@ export function JobBrowser({
     <div>
       <div className="actions">
         {[
-          ["active", "Activos"],
-          ["closed", "Finalizados"],
+          ["active", "Por atender"],
+          ["closed", "Cerrados"],
           ["all", "Todos"],
+          ["archived", "Archivados"],
+          ["removed", "Papelera"],
         ].map(([v, l]) => (
           <button
             key={v}
@@ -201,10 +205,23 @@ export function JobBrowser({
       </p>
       <div className={compact ? "compactjobs" : "jobgrid"}>
         {items.map((j) => (
-          <article key={j.id} className="jobcard">
+          <article
+            key={j.id}
+            className="jobcard"
+            data-production={j.production}
+          >
             <div className="jobhead">
-              <strong>{j.name}</strong>
+              <button
+                id={"job-" + j.id}
+                className="jobtitle"
+                onClick={() => open(j.id)}
+              >
+                {j.name}
+              </button>
               <span className="pill" data-tone={j.delivery}>
+                {j.current_revision
+                  ? "Rev. #" + j.current_revision + " · "
+                  : ""}
                 {deliveryLabels[j.delivery]}
               </span>
             </div>
@@ -216,7 +233,9 @@ export function JobBrowser({
                 : ""}
             </p>
             <div className="badges">
-              <span data-tone={j.production}>Producción · {productionLabels[j.production]}</span>
+              <span data-tone={j.production}>
+                Producción · {productionLabels[j.production]}
+              </span>
               <span data-tone={j.availability}>
                 Archivos · {folderLabel(j)}
               </span>
@@ -238,9 +257,11 @@ export function JobBrowser({
             </div>
             {j.detail && <small>{j.detail}</small>}
             <div className="actions jobactions">
-              <button id={"job-" + j.id} onClick={() => open(j.id)}>
-                Ver ficha
-              </button>
+              {j.lifecycle !== "current" && (
+                <button className="secondary" onClick={() => restore(j.id)}>
+                  Restaurar
+                </button>
+              )}
               {j.folder && j.availability === "available" && (
                 <button
                   className="secondary"

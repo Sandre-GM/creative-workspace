@@ -18,8 +18,14 @@ export function selectJobs(jobs: Job[], f: Filters) {
   const query = fold(f.query.trim());
   return jobs.filter((j) => {
     const done =
-      j.production === "finished" && j.delivery === "verified" && !j.unverified;
-    if (
+      j.production === "finished" &&
+      (j.close_rule === "production" ||
+        (j.close_rule === "delivered"
+          ? j.delivery !== "none"
+          : j.delivery === "verified" && !j.unverified));
+    if (f.view === "archived" || f.view === "removed") {
+      if (j.lifecycle !== f.view) return false;
+    } else if (
       f.view !== "all" &&
       (j.lifecycle !== "current" || (f.view === "closed" ? !done : done))
     )

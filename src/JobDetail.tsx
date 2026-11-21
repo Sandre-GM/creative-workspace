@@ -60,7 +60,7 @@ export function JobDetail({
   refresh: () => Promise<void>;
 }) {
   const job = record.id;
-  const [tab, setTab] = useState("Resumen");
+  const [tab, setTab] = useState("Revisiones");
   const [form, setForm] = useState("");
   const [message, setMessage] = useState("");
   const [checking, setChecking] = useState(false);
@@ -147,7 +147,48 @@ export function JobDetail({
       </p>
       {data ? (
         <fieldset disabled={busy}>
+          <div className="cycleHeader">
+            {" "}
+            <label>
+              Estado de producción
+              <select
+                value={record.production}
+                onChange={(e) => update("production", e.target.value)}
+              >
+                {Object.entries(productionLabels).map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <span>
+              {record.current_revision
+                ? "Revisión vigente #" + record.current_revision
+                : "Encargo original"}
+            </span>
+            {record.historical_delivery && (
+              <span>
+                Entrega anterior ·{" "}
+                {record.historical_delivery === "verified"
+                  ? "Verificada"
+                  : "Entregada"}
+              </span>
+            )}
+          </div>
           <div className="actions">
+            {data.revisions[0]?.folder && data.revisions[0].accessible && (
+              <button
+                className="secondary"
+                onClick={() =>
+                  void act(() =>
+                    command("open_revision", { id: data.revisions[0].id }),
+                  )
+                }
+              >
+                Abrir carpeta de revisión vigente
+              </button>
+            )}
             {record.folder && record.availability === "available" && (
               <button
                 className="secondary"
@@ -172,7 +213,7 @@ export function JobDetail({
             role="group"
             aria-label="Secciones del encargo"
           >
-            {["Resumen", "Revisiones", "Entregas", "Archivos"].map((t) => (
+            {["Revisiones", "Entregas", "Archivos"].map((t) => (
               <button
                 key={t}
                 aria-pressed={tab === t}
@@ -193,27 +234,6 @@ export function JobDetail({
               </button>
             ))}
           </div>
-          {tab === "Resumen" && (
-            <article>
-              <label>
-                Estado de producción
-                <select
-                  value={record.production}
-                  onChange={(e) => update("production", e.target.value)}
-                >
-                  {Object.entries(productionLabels).map(([v, l]) => (
-                    <option key={v} value={v}>
-                      {l}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <p>
-                Última entrega · {data.deliveries[0]?.date ?? "Sin entregar"}
-              </p>
-              <p>Conservación · {retentionLabels[record.retention]}</p>
-            </article>
-          )}
           {tab === "Archivos" && (
             <article>
               <h3>Carpeta de trabajo</h3>
@@ -357,6 +377,18 @@ export function JobDetail({
                       No hay copia local accesible en la ruta de esta revisión.
                     </p>
                   )}
+                  {!r.folder && (
+                    <button
+                      className="secondary"
+                      onClick={() =>
+                        void act(() =>
+                          command("link_revision_folder", { id: r.id }),
+                        )
+                      }
+                    >
+                      Vincular carpeta existente
+                    </button>
+                  )}
                   {r.accessible && (
                     <button
                       className="secondary"
@@ -377,6 +409,7 @@ export function JobDetail({
                 <button
                   aria-expanded={form === "delivery"}
                   onClick={() => {
+                    setRevision(record.current_revision?.toString() ?? "");
                     setForm(form ? "" : "delivery");
                     setConfirm(null);
                   }}

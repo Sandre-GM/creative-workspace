@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { manualItem, parseScope, type Draft } from "./scopeParser";
 
@@ -19,7 +19,12 @@ type Entry = {
   job_name: string;
   added_at: string | null;
 };
-type Scope = { id: number; created: string; original: string; items: Entry[] };
+export type Scope = {
+  id: number;
+  created: string;
+  original: string;
+  items: Entry[];
+};
 const row = (draft: Draft): Row => ({
   ...draft,
   key: crypto.randomUUID(),
@@ -32,9 +37,13 @@ export function Scopes({
   client,
   jobs,
   refreshJobs,
+  history,
+  openJob,
 }: {
   client: number;
   jobs: Job[];
+  history: Scope[];
+  openJob: (job: number) => void;
   refreshJobs: () => Promise<void>;
 }) {
   const [newTitle, setNewTitle] = useState(""),
@@ -43,19 +52,16 @@ export function Scopes({
   const [adding, setAdding] = useState<number | null>(null),
     [linked, setLinked] = useState(""),
     [withRevision, setWithRevision] = useState(false);
+  const [brief, setBrief] = useState(""),
+    [rank, setRank] = useState("");
   const [original, setOriginal] = useState("");
   const [replacePreview, setReplacePreview] = useState(false);
   const [rows, setRows] = useState<Row[]>([]);
-  const [history, setHistory] = useState<Scope[]>([]);
+
   const [busy, setBusy] = useState(false);
   const [token, setToken] = useState(() => crypto.randomUUID());
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const refresh = async () =>
-    setHistory(await invoke<Scope[]>("list_scopes", { client }));
-  useEffect(() => {
-    refresh().catch((e) => setError(String(e)));
-  }, [client]);
   function edit(key: string, patch: Partial<Row>) {
     setRows((all) => all.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   }
@@ -96,7 +102,7 @@ export function Scopes({
       setMessage(
         ["Scope #" + result.id + " guardado.", ...result.warnings].join(" "),
       );
-      await Promise.all([refresh(), refreshJobs()]);
+      await refreshJobs();
     } catch (e) {
       setError(String(e));
     } finally {
@@ -313,7 +319,10 @@ export function Scopes({
                     ? " · Incorporado " +
                       new Date(it.added_at).toLocaleString("es-MX")
                     : ""}{" "}
-                  · {it.job_name} (#{it.job})
+                  ·{" "}
+                  <button className="jobtitle" onClick={() => openJob(it.job)}>
+                    {it.job_name} (#{it.job})
+                  </button>
                   {jobs.find((j) => j.id === it.job)?.availability ===
                     "available" && (
                     <button
@@ -336,6 +345,8 @@ export function Scopes({
                 setAdding(adding === s.id ? null : s.id);
                 setLinked("");
                 setWithRevision(false);
+                setBrief("");
+                setRank("");
                 setNewTitle("");
                 setAddToken(crypto.randomUUID());
               }}
@@ -370,9 +381,15 @@ export function Scopes({
                         scope: s.id,
                         job: Number(linked),
                         revision: withRevision,
+                        changes: withRevision
+                          ? {
+                              title: brief,
+                              priority: rank ? Number(rank) : null,
+                            }
+                          : null,
                       });
                     }
-                    await Promise.all([refresh(), refreshJobs()]);
+                    await refreshJobs();
                     setAdding(null);
                     setMessage(
                       ["Encargo incorporado al scope.", ...warnings].join(" "),
@@ -435,6 +452,29 @@ export function Scopes({
                     />{" "}
                     Registrar revisión asociada
                   </label>
+                )}
+                {linked !== "new" && withRevision && (
+                  <>
+                    <label>
+                      Instrucciones del ajuste
+                      <input
+                        required
+                        maxLength={240}
+                        value={brief}
+                        onChange={(e) => setBrief(e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      Prioridad del ajuste
+                      <input
+                        type="number"
+                        min="1"
+                        max="99"
+                        value={rank}
+                        onChange={(e) => setRank(e.target.value)}
+                      />
+                    </label>
+                  </>
                 )}
                 <button disabled={busy}>Guardar incorporación</button>
               </form>

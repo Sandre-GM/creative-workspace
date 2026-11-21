@@ -25,6 +25,9 @@ export const availabilityLabels = {
   unlinked: "Sin carpeta",
 };
 export type Job = {
+  current_revision: number | null;
+  close_rule: "verified" | "delivered" | "production";
+  historical_delivery: "verified" | "delivered" | null;
   lifecycle: "current" | "archived" | "removed";
   priority: number | null;
   admin_notes: string;

@@ -460,8 +460,19 @@ fn scope_additions_preserve_history_isolation_and_retry_identity() {
     .unwrap();
     assert!(folders.is_empty());
     let j = job(&db, c, "Otro");
-    scopes::append(&mut db, c, scope, j, true).unwrap();
-    assert!(scopes::append(&mut db, c, scope, j, false).is_err());
+    scopes::append(
+        &mut db,
+        c,
+        scope,
+        j,
+        true,
+        Some(scopes::RevisionBrief {
+            title: "Ajustar portada".into(),
+            priority: Some(3),
+        }),
+    )
+    .unwrap();
+    assert!(scopes::append(&mut db, c, scope, j, false, None).is_err());
     let new = scopes::Addition {
         name: "Nuevo".into(),
         folder: false,
@@ -495,6 +506,8 @@ fn scope_additions_preserve_history_isolation_and_retry_identity() {
     assert!(history.items[1].added_at.is_some());
     assert_eq!(history.items[2].kind, "new");
     let rev = delivery::detail(&lab, c, j).unwrap().revisions.remove(0);
+    assert_eq!(rev.title, "Ajustar portada");
+    assert_eq!(history.items[1].priority, Some(3));
     assert_eq!(Some(rev.created), history.items[1].added_at);
 }
 

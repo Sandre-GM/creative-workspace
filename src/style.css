@@ -53,3 +53,15 @@ input[type=search]{margin-bottom:14px;max-width:48rem}.badges{display:flex;gap:6
 .jobgrid .jobhead .pill{flex-shrink:0}.compactjobs .jobhead{min-width:0}
 .badges [data-tone=active]{background:#e2e9ef;color:#344b61}
 .badges [data-tone=review],.badges [data-tone=waiting]{background:#f0e7d3;color:#614e27}
+
+.jobtitle{background:transparent;color:#573640;padding:2px 0;text-align:left;font-weight:700;overflow-wrap:anywhere}.jobtitle:hover{text-decoration:underline}
+.jobcard{--production:#74716e}.jobcard[data-production=active]{--production:#446d92}.jobcard[data-production=review]{--production:#795496}.jobcard[data-production=waiting]{--production:#916820}.jobcard[data-production=finished]{--production:#457451}
+.jobgrid .jobcard{border-top:4px solid var(--production)}.compactjobs .jobcard{border-left:4px solid var(--production)}
+.badges [data-tone=review]{color:#54396d;background:#eee5f4}
+.cycleHeader{display:flex;align-items:center;flex-wrap:wrap;gap:12px}.cycleHeader label{margin:0}.cycleHeader select{display:inline-block;width:auto;margin-left:8px}
+.recordAdmin summary{padding:8px;cursor:pointer}.recordAdmin .actions{align-items:start}
+
+@media(min-width:1101px){
+.compactjobs .jobcard{grid-template-columns:minmax(130px,1.3fr) minmax(95px,.8fr) minmax(95px,.8fr) minmax(190px,1.4fr) minmax(130px,1fr)}
+.compactjobs .jobhead{display:contents}.compactjobs .jobhead .jobtitle{grid-column:1;grid-row:1}.compactjobs .jobhead .pill{grid-column:3;grid-row:1;justify-self:start;white-space:normal}.compactjobs .jobcard>.path{grid-column:2;grid-row:1}.compactjobs .jobcard>.badges{grid-column:4;grid-row:1}.compactjobs .jobactions{grid-column:5;grid-row:1}
+}
