@@ -2,6 +2,12 @@
 
 Aplicación local para Windows 11 con espacios de cliente, encargos y scopes históricos. Esta versión continúa la PoC 0.1 y mantiene su identificador de aplicación, su directorio Laboratorio y su base SQLite.
 
+## Repositorio y versiones
+
+La etiqueta `v0.2.0` identifica la versión estable. `main` contiene la base estable y `dev/poc-0.3` es la rama para el siguiente ciclo. El código se distribuye con la [licencia MIT](LICENSE).
+
+Para ejecutar desde una copia de Git, sigue la [instalación para Windows](docs/instalacion.md). Para usar el ejecutable ya compilado, sigue el procedimiento del ZIP de distribución.
+
 ## Probar la entrega
 
 Cierra la PoC 0.1 y extrae el ZIP en una carpeta nueva. En el paquete de entrega, abre bin/CreativeWorkspace.exe. El ejecutable x64 incluye el frontend y requiere WebView2. Al iniciar, migra los registros 0.1 existentes en una transacción. Para conservar una copia que también abra con 0.1, puedes copiar workspace.sqlite3 con ambas versiones cerradas antes del primer inicio. Su ubicación habitual es %LOCALAPPDATA%/org.creativeworkspace.poc/. Las pruebas automatizadas usan bases independientes.

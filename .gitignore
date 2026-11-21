@@ -1,11 +1,64 @@
+# Dependencias, compilaciones y cachés locales
 node_modules/
 dist/
 target/
 src-tauri/gen/
-.env*
-*.sqlite*
+/bin/
+/artifacts/
+/coverage/
+.vite/
+*.tsbuildinfo
+*.exe
+*.msi
+*.pdb
+
+# Bases locales y archivos auxiliares de SQLite
+*.sqlite
+*.sqlite3
 *.db
+*.db3
+*.sqlite-*
+*.sqlite3-*
+*.db-*
+*.db3-*
+*-journal
+*-shm
+*-wal
+/Laboratorio/
+/client-data/
+/private/
+/backups/
+
+# Credenciales y configuración personal
+.env
+.env.*
+!.env.example
+.npmrc
+.netrc
+_netrc
+.aws/
+.ssh/
+credentials.json
+credentials.toml
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+
+# Temporales, respaldos, registros y estado del editor
 *.log
+*.tmp
+*.temp
+*.bak
+*.swp
+*~
+__pycache__/
+.vs/
+.idea/
+.vscode/
 .DS_Store
 Thumbs.db
+Desktop.ini
 

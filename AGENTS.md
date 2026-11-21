@@ -1,5 +1,11 @@
 # Trabajo en Creative Workspace
 
+## Flujo de colaboración
+
+- Parte de la etiqueta `v0.2.0` para reproducir la entrega. Desarrolla la PoC 0.3 sobre `dev/poc-0.3` y conserva los commits anteriores.
+- Revisa `git status` y `git diff --cached` antes de confirmar. Usa únicamente datos ficticios en ejemplos y pruebas. Comprueba especialmente los enlaces, adjuntos, archivos nuevos y lockfiles; los patrones de exclusión solo cubren nombres conocidos.
+- Incluye en la descripción de cada cambio las pruebas ejecutadas, el efecto en bases previas y cualquier validación pendiente de Windows. La instalación reproducible está en [docs/instalacion.md](docs/instalacion.md).
+
 La PoC 0.2 se desarrolla para Windows 11. Antes de tocar rutas, lee docs/arquitectura.md y ejecuta los casos de docs/validacion-windows.md.
 
 - React presenta datos y llama a comandos por ID. Rust valida las entradas y decide las rutas. Los comandos nuevos no deben aceptar rutas absolutas suministradas por la interfaz.
