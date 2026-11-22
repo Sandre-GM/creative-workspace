@@ -2,9 +2,11 @@
 mod admin;
 mod delivery;
 mod fsops;
+mod inventory;
 mod provision;
 mod recovery;
 mod scopes;
+mod storage_scan;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -174,7 +176,7 @@ async fn initialize(app: tauri::AppHandle, action: String) -> Result<String> {
         fs::create_dir_all(&base).map_err(|e| e.to_string())?;
         let guard = Dir::pin_app_data(&base)?;
         let existing = base
-            .join("workspace-v6.sqlite3")
+            .join("workspace-v7.sqlite3")
             .try_exists()
             .map_err(|e| e.to_string())?;
         let mut source = None;
@@ -248,6 +250,7 @@ fn inspect_folder(lab: &Lab, client: i64, job: i64) -> Result<()> {
 fn main() {
     tauri::Builder::default()
         .manage(Mutex::new(()))
+        .manage(inventory::Scans::default())
         .invoke_handler(tauri::generate_handler![
             delivery::job_detail,
             delivery::record_delivery,
@@ -256,6 +259,11 @@ fn main() {
             admin::retire_job,
             scopes::append_scope,
             scopes::new_scope_job,
+            inventory::storage_list,
+            inventory::storage_scan,
+            inventory::storage_cancel,
+            inventory::storage_protect,
+            inventory::storage_open,
             initialize,
             update_state,
             check_folder,

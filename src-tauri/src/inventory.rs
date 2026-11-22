@@ -1,0 +1,486 @@
+#[path = "inventory_eligibility.rs"]
+mod eligibility;
+#[cfg(test)]
+#[path = "tests_inventory.rs"]
+mod tests;
+use crate::{
+    fsops::{self, Dir, Result},
+    recovery,
+    storage_scan::{self, checkpoint, Measure},
+    store::{self, err},
+    Lab,
+};
+use rusqlite::{params, Connection};
+use serde::Serialize;
+use std::{
+    collections::{BTreeSet, HashMap},
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+};
+use tauri::{Manager, State};
+
+#[derive(Default)]
+pub struct Scans(Mutex<HashMap<i64, Arc<AtomicBool>>>);
+fn root(db: &Connection, client: i64) -> Result<String> {
+    let root: String = db
+        .query_row("SELECT root FROM clients WHERE id=?", [client], |r| {
+            r.get(0)
+        })
+        .map_err(err)?;
+    Ok(fsops::root_name(&root)?.into())
+}
+fn date(path: &str) -> bool {
+    path.len() == 8 && chrono::NaiveDate::parse_from_str(path, "%m-%d-%y").is_ok()
+}
+fn relative(path: &str) -> Result<String> {
+    let norm = path.replace('/', "\\");
+    for part in norm.split('\\') {
+        fsops::component(part)?;
+    }
+    Ok(norm)
+}
+#[derive(Clone, Serialize)]
+pub struct Claim {
+    day: String,
+    job: i64,
+    name: String,
+    revision: Option<i64>,
+    link: Option<i64>,
+    #[serde(skip)]
+    path: String,
+    #[serde(skip)]
+    current: Option<i64>,
+    #[serde(skip)]
+    production: String,
+    #[serde(skip)]
+    retention: String,
+    #[serde(skip)]
+    delivery: String,
+    #[serde(skip)]
+    rule: String,
+    #[serde(skip)]
+    unverified: bool,
+    #[serde(skip)]
+    verified: Option<i64>,
+    #[serde(skip)]
+    lifecycle: String,
+}
+fn claims(db: &Connection, client: i64) -> Result<Vec<Claim>> {
+    let jobs = store::jobs(db, client)?;
+    let mut revisions = db
+        .prepare("SELECT id,relative_folder FROM revisions WHERE client_id=? AND job_id=?")
+        .map_err(err)?;
+    let mut verify=db.prepare("SELECT v.verified_at FROM deliveries d LEFT JOIN verifications v ON v.delivery_id=d.id WHERE d.client_id=? AND d.job_id=? AND d.revision_id IS ? ORDER BY delivered_on DESC,d.id DESC LIMIT 1").map_err(err)?;
+    let mut claims = Vec::new();
+    for j in jobs {
+        let original = j
+            .folder
+            .as_ref()
+            .map(|f| {
+                fsops::component(&j.day)?;
+                fsops::component(f)?;
+                Ok::<_, String>(format!("{}\\{}", j.day, f))
+            })
+            .transpose()?;
+        let verified = verify
+            .query_map(params![client, j.id, j.current_revision], |r| {
+                r.get::<_, Option<String>>(0)
+            })
+            .map_err(err)?
+            .next()
+            .transpose()
+            .map_err(err)?
+            .flatten()
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+            .map(|t| t.timestamp_millis());
+        let base = Claim {
+            day: j.day,
+            job: j.id,
+            name: j.name,
+            revision: None,
+            link: j.link_id,
+            path: String::new(),
+            current: j.current_revision,
+            production: j.production,
+            retention: j.retention,
+            delivery: j.delivery,
+            rule: j.close_rule,
+            unverified: j.unverified,
+            verified,
+            lifecycle: j.lifecycle,
+        };
+        if let Some(path) = &original {
+            claims.push(Claim {
+                path: path.clone(),
+                ..base.clone()
+            });
+        }
+        for r in revisions
+            .query_map(params![client, j.id], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?))
+            })
+            .map_err(err)?
+        {
+            let (id, folder) = r.map_err(err)?;
+            if let Some(path) = folder.or_else(|| original.clone()) {
+                claims.push(Claim {
+                    path: relative(&path)?,
+                    revision: Some(id),
+                    ..base.clone()
+                });
+            }
+        }
+    }
+    Ok(claims)
+}
+#[derive(Serialize)]
+pub struct Row {
+    absolute: String,
+    origin: Option<String>,
+    id: i64,
+    path: String,
+    kind: &'static str,
+    checked: String,
+    state: String,
+    risk: String,
+    bytes: Option<i64>,
+    files: Option<i64>,
+    measured: Option<String>,
+    skipped: i64,
+    protected: bool,
+    retired: Option<String>,
+    claims: Vec<Claim>,
+    eligible: bool,
+    reason: String,
+    #[serde(skip)]
+    newest: Option<i64>,
+}
+fn beneath(a: &str, b: &str) -> bool {
+    a.strip_prefix(b).is_some_and(|tail| tail.starts_with('\\'))
+}
+fn list(db: &Connection, client: i64) -> Result<Vec<Row>> {
+    let claims = claims(db, client)?;
+    let mut stmt=db.prepare("SELECT id,relative,checked,state,risk,bytes,files,measured,skipped,permanent,newest,retired_at FROM storage_paths WHERE client_id=? ORDER BY relative").map_err(err)?;
+    let mut rows: Vec<_> = stmt
+        .query_map([client], |r| {
+            Ok(Row {
+                absolute: String::new(),
+                origin: None,
+                id: r.get(0)?,
+                path: r.get(1)?,
+                kind: "Desconocida",
+                checked: r.get(2)?,
+                state: r.get(3)?,
+                risk: r.get(4)?,
+                bytes: r.get(5)?,
+                files: r.get(6)?,
+                measured: r.get(7)?,
+                skipped: r.get(8)?,
+                protected: r.get(9)?,
+                newest: r.get(10)?,
+                retired: r.get(11)?,
+                claims: vec![],
+                eligible: false,
+                reason: String::new(),
+            })
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(err)?;
+    let mut aliases = HashMap::new();
+    for row in &rows {
+        *aliases.entry(row.path.to_lowercase()).or_insert(0usize) += 1;
+    }
+    let protected: Vec<_> = rows
+        .iter()
+        .filter(|r| r.protected)
+        .map(|r| r.path.to_lowercase())
+        .collect();
+    let owned: Vec<_> = claims.iter().map(|c| c.path.to_lowercase()).collect();
+    for row in &mut rows {
+        let p = row.path.to_lowercase();
+        row.claims = claims
+            .iter()
+            .filter(|c| c.path.to_lowercase() == p)
+            .cloned()
+            .collect();
+        row.origin = row
+            .path
+            .split('\\')
+            .next()
+            .filter(|p| date(p))
+            .map(str::to_owned)
+            .or_else(|| row.claims.first().map(|c| c.day.clone()));
+        row.kind = if date(&row.path) {
+            "Fecha"
+        } else if row.protected {
+            "Recurso permanente"
+        } else if row.claims.iter().any(|c| c.revision.is_none()) {
+            "Encargo"
+        } else if !row.claims.is_empty() {
+            "Revisión"
+        } else {
+            "Desconocida"
+        };
+        let shared = aliases[&p] > 1
+            || protected
+                .iter()
+                .chain(owned.iter())
+                .any(|q| beneath(q, &p) || beneath(&p, q));
+        let reason = eligibility::evaluate(row, shared);
+        row.eligible = reason.is_empty();
+        row.reason = if row.eligible {
+            "Ciclo entregado y verificado, política de revisión y medición completa.".into()
+        } else {
+            reason.into()
+        };
+    }
+    Ok(rows)
+}
+fn discover(
+    dir: &Dir,
+    parent: &str,
+    paths: &mut BTreeSet<String>,
+    cancel: &AtomicBool,
+    roots: &storage_scan::SyncRoots,
+) -> Result<()> {
+    for item in fs::read_dir(&dir.path).map_err(|e| e.to_string())? {
+        checkpoint(cancel)?;
+        let item = item.map_err(|e| e.to_string())?;
+        let meta = fs::symlink_metadata(item.path()).map_err(|e| e.to_string())?;
+        if !meta.is_dir() && !meta.file_type().is_symlink() {
+            continue;
+        }
+        let name = item
+            .file_name()
+            .into_string()
+            .map_err(|_| "Nombre de carpeta no representable.")?;
+        let path = if parent.is_empty() {
+            name.clone()
+        } else {
+            format!("{parent}\\{name}")
+        };
+        paths.insert(path);
+        if parent.is_empty()
+            && !roots.contains(&item.path())
+            && date(&name)
+            && !storage_scan::unsafe_attrs(std::os::windows::fs::MetadataExt::file_attributes(
+                &meta,
+            ))
+        {
+            if let Ok(child) = dir.child(&name, false) {
+                discover(&child, &name, paths, cancel, roots)?;
+            }
+        }
+    }
+    Ok(())
+}
+fn observe(
+    lab: &Lab,
+    root: &str,
+    path: &str,
+    cancel: &AtomicBool,
+    roots: &storage_scan::SyncRoots,
+) -> Result<Measure> {
+    relative(path)?;
+    let held = recovery::pins(lab, root, Path::new(path))?;
+    let dir = held.last().unwrap();
+    storage_scan::safe_ancestors(&dir.path, roots)?;
+    for ancestor in &held[1..] {
+        storage_scan::check_markers(&ancestor.path)?;
+    }
+    storage_scan::measure(dir, cancel, roots)
+}
+fn scan(lab: &Lab, client: i64, cancel: &AtomicBool) -> Result<()> {
+    match storage_scan::SyncRoots::read() {
+        Ok(roots) => scan_with_roots(lab, client, cancel, &roots, None),
+        Err(_) => scan_with_roots(
+            lab,
+            client,
+            cancel,
+            &storage_scan::SyncRoots::default(),
+            Some("Windows no permitió comprobar todas las raíces sincronizadas."),
+        ),
+    }
+}
+fn scan_with_roots(
+    lab: &Lab,
+    client: i64,
+    cancel: &AtomicBool,
+    roots: &storage_scan::SyncRoots,
+    uncertain: Option<&str>,
+) -> Result<()> {
+    let mut db = store::connect(&lab.db)?;
+    let root = root(&db, client)?;
+    let mut paths = BTreeSet::new();
+    for c in claims(&db, client)? {
+        paths.insert(c.path);
+    }
+    for p in db
+        .prepare("SELECT relative FROM storage_paths WHERE client_id=?")
+        .map_err(err)?
+        .query_map([client], |r| r.get(0))
+        .map_err(err)?
+    {
+        paths.insert(p.map_err(err)?);
+    }
+    let discovery = (|| {
+        let arena = Dir::pin(&lab.arena)?;
+        let dir = arena.child(&root, false)?;
+        storage_scan::safe_ancestors(&dir.path, roots)?;
+        discover(&dir, "", &mut paths, cancel, roots)
+    })();
+    checkpoint(cancel)?;
+    // A missing root still yields historical rows. Incomplete discovery can never yield candidates.
+    let discovery_issue = discovery.err();
+    if paths.is_empty() {
+        if let Some(e) = discovery_issue.as_ref() {
+            return Err(format!("Raíz sin acceso: {e}"));
+        }
+    }
+
+    let mut updates = Vec::new();
+    for p in paths {
+        checkpoint(cancel)?;
+        let checked = chrono::Utc::now().to_rfc3339();
+        let result = observe(lab, &root, &p, cancel, roots);
+        checkpoint(cancel)?;
+        let mut parts = vec![root.as_str()];
+        parts.extend(p.split('\\'));
+        let (state, risk, m) = match result {
+            Ok(mut m) if discovery_issue.is_some() => {
+                m.skipped += 1;
+                (
+                    "Parcial",
+                    format!(
+                        "Inventario incompleto: {}",
+                        discovery_issue.as_deref().unwrap_or_default()
+                    ),
+                    Some(m),
+                )
+            }
+            Ok(m) if m.skipped == 0 && uncertain.is_some() => (
+                "Requiere revisión",
+                uncertain.unwrap_or_default().into(),
+                Some(m),
+            ),
+            Ok(m) if m.skipped == 0 => ("Disponible", String::new(), Some(m)),
+            Ok(m) => ("Parcial", m.risk.clone(), Some(m)),
+            Err(e) => {
+                let state = if fsops::availability(&lab.arena, &parts) == "missing" {
+                    "Ruta no encontrada"
+                } else {
+                    "Inaccesible"
+                };
+                (state, e, None)
+            }
+        };
+        updates.push((p, checked, state, risk, m));
+    }
+    let tx = db.transaction().map_err(err)?;
+    for (p, time, state, risk, m) in updates {
+        checkpoint(cancel)?;
+        tx.execute("INSERT INTO storage_paths(client_id,relative,checked,state,risk,bytes,files,measured,newest,skipped) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
+ ON CONFLICT(client_id,relative) DO UPDATE SET checked=excluded.checked,state=excluded.state,risk=excluded.risk,bytes=COALESCE(excluded.bytes,bytes),files=COALESCE(excluded.files,files),measured=COALESCE(excluded.measured,measured),newest=COALESCE(excluded.newest,newest),skipped=CASE WHEN excluded.measured IS NULL THEN storage_paths.skipped ELSE excluded.skipped END",
+ params![client,p,time,state,risk,m.as_ref().map(|m|m.bytes),m.as_ref().map(|m|m.files),m.as_ref().map(|_|&time),m.as_ref().map(|m|m.newest),m.as_ref().map_or(0,|m|m.skipped)]).map_err(err)?;
+    }
+    checkpoint(cancel)?;
+    tx.commit().map_err(err)
+}
+fn view(lab: &Lab, db: &Connection, client: i64) -> Result<Vec<Row>> {
+    let tx = db.unchecked_transaction().map_err(err)?;
+    let base = lab.arena.join(root(&tx, client)?);
+    let mut rows = list(&tx, client)?;
+    tx.commit().map_err(err)?;
+    for r in &mut rows {
+        r.absolute = base.join(&r.path).to_string_lossy().into_owned();
+    }
+    Ok(rows)
+}
+#[tauri::command]
+pub async fn storage_list(lab: State<'_, Lab>, client: i64) -> Result<Vec<Row>> {
+    view(&lab, &store::connect(&lab.db)?, client)
+}
+#[tauri::command]
+pub async fn storage_scan(app: tauri::AppHandle, client: i64) -> Result<Vec<Row>> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let scans = app.state::<Scans>();
+        let mut active = scans.0.lock().map_err(|e| e.to_string())?;
+        if active.contains_key(&client) {
+            return Err("Análisis ya en curso.".into());
+        }
+        active.insert(client, cancel.clone());
+    }
+    let worker = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let lab = worker.state::<Lab>();
+        let _guard = lab
+            .scan
+            .try_lock()
+            .map_err(|_| "Hay otro análisis en curso.")?;
+        scan(&lab, client, &cancel)?;
+        view(&lab, &store::connect(&lab.db)?, client)
+    })
+    .await;
+    app.state::<Scans>()
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .remove(&client);
+    result.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub fn storage_cancel(scans: State<'_, Scans>, client: i64) -> Result<()> {
+    if let Some(c) = scans.0.lock().map_err(|e| e.to_string())?.get(&client) {
+        c.store(true, Ordering::Release);
+    }
+    Ok(())
+}
+#[tauri::command]
+pub async fn storage_protect(
+    lab: State<'_, Lab>,
+    client: i64,
+    id: i64,
+    protected: bool,
+) -> Result<Vec<Row>> {
+    let db = store::connect(&lab.db)?;
+    if db
+        .execute(
+            "UPDATE storage_paths SET permanent=? WHERE client_id=? AND id=?",
+            params![protected, client, id],
+        )
+        .map_err(err)?
+        != 1
+    {
+        return Err("Carpeta desconocida.".into());
+    }
+    view(&lab, &db, client)
+}
+#[tauri::command]
+pub async fn storage_open(lab: State<'_, Lab>, client: i64, id: i64) -> Result<()> {
+    let db = store::connect(&lab.db)?;
+    let rel: String = db
+        .query_row(
+            "SELECT relative FROM storage_paths WHERE client_id=? AND id=?",
+            params![client, id],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    relative(&rel)?;
+    let pins = recovery::pins(&lab, &root(&db, client)?, Path::new(&rel))?;
+    let path = &pins.last().unwrap().path;
+    storage_scan::safe_ancestors(path, &storage_scan::SyncRoots::read().unwrap_or_default())?;
+    std::process::Command::new(
+        PathBuf::from(std::env::var_os("SystemRoot").ok_or("Falta SystemRoot")?)
+            .join("explorer.exe"),
+    )
+    .arg(path)
+    .spawn()
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}

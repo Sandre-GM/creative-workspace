@@ -19,7 +19,7 @@ pub fn name(value: &str) -> Result<&str> {
     }
     component(value)
 }
-fn component(value: &str) -> Result<&str> {
+pub(crate) fn component(value: &str) -> Result<&str> {
     let stem = value
         .split('.')
         .next()
@@ -77,6 +77,9 @@ pub struct Dir {
     _handle: fs::File,
 }
 impl Dir {
+    pub(crate) fn handle(&self) -> &fs::File {
+        &self._handle
+    }
     pub fn pin(path: &Path) -> Result<Self> {
         Self::open(path, 1).map_err(|e| e.to_string())
     }

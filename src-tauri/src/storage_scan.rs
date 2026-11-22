@@ -1,0 +1,287 @@
+//! Metadata-only measurements. No function in this module creates or moves files.
+use crate::fsops::{Dir, Result};
+use std::{
+    collections::hash_map::DefaultHasher,
+    fs,
+    hash::{Hash, Hasher},
+    io,
+    os::windows::{
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+    },
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+};
+
+pub fn checkpoint(cancel: &AtomicBool) -> Result<()> {
+    if cancel.load(Ordering::Acquire) {
+        Err("Análisis cancelado. Se conserva el inventario anterior.".into())
+    } else {
+        Ok(())
+    }
+}
+pub fn unsafe_attrs(attrs: u32) -> bool {
+    attrs & (0x400 | 0x1000 | 0x40000 | 0x400000 | 0x80000 | 0x100000) != 0
+}
+pub fn cloud_path(path: &Path) -> bool {
+    let names = [
+        "onedrive",
+        "dropbox",
+        "google drive",
+        "icloud drive",
+        "iclouddrive",
+        "googledrive",
+    ];
+    path.components().any(|part| {
+        let name = part.as_os_str().to_string_lossy().to_lowercase();
+        names
+            .iter()
+            .any(|n| name == *n || name.starts_with(&format!("{n} - ")))
+    })
+}
+#[derive(Default)]
+pub struct SyncRoots(Vec<std::path::PathBuf>);
+impl SyncRoots {
+    pub fn read() -> Result<Self> {
+        use winreg::{enums::HKEY_LOCAL_MACHINE, RegKey};
+        let machine = RegKey::predef(HKEY_LOCAL_MACHINE);
+        let key = machine
+            .open_subkey(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager")
+            .map_err(|_| "No se pudo consultar el registro de sincronización de Windows.")?;
+        let mut roots: Vec<_> = ["OneDrive", "OneDriveCommercial", "OneDriveConsumer"]
+            .into_iter()
+            .filter_map(std::env::var_os)
+            .map(std::path::PathBuf::from)
+            .collect();
+        for name in key.enum_keys() {
+            let provider = key
+                .open_subkey(name.map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+            let users = match provider.open_subkey("UserSyncRoots") {
+                Ok(key) => key,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.to_string()),
+            };
+            for value in users.enum_values() {
+                let (name, _) = value.map_err(|e| e.to_string())?;
+                let dir: String = users.get_value(name).map_err(|e| e.to_string())?;
+                let path = std::path::PathBuf::from(dir);
+                if !path.is_absolute() {
+                    return Err("Raíz sincronizada sin resolver.".into());
+                }
+                roots.push(path);
+            }
+        }
+        Ok(Self(roots.into_iter().map(|p| fold(&p)).collect()))
+    }
+    pub fn contains(&self, path: &Path) -> bool {
+        let path = fold(path);
+        self.0.iter().any(|r| path.starts_with(r))
+    }
+}
+fn fold(p: &Path) -> std::path::PathBuf {
+    std::path::PathBuf::from(
+        p.to_string_lossy()
+            .trim_start_matches(r"\\?\")
+            .to_uppercase(),
+    )
+}
+
+const MARKERS: [&str; 4] = [".dropbox", ".dropbox.cache", ".stfolder", ".sync"];
+pub fn check_markers(path: &Path) -> Result<()> {
+    for marker in MARKERS {
+        match fs::symlink_metadata(path.join(marker)) {
+            Ok(_) => return Err("Marcador de sincronización en la ruta.".into()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Ok(())
+}
+pub fn safe_ancestors(path: &Path, roots: &SyncRoots) -> Result<()> {
+    if cloud_path(path) || roots.contains(path) {
+        return Err("Ubicación sincronizada.".into());
+    }
+    for p in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
+        let meta = fs::symlink_metadata(p).map_err(|e| e.to_string())?;
+        if unsafe_attrs(meta.file_attributes()) {
+            return Err("Punto de reanálisis o almacenamiento remoto.".into());
+        }
+    }
+    Ok(())
+}
+#[derive(Default, PartialEq)]
+pub struct Measure {
+    pub bytes: i64,
+    pub files: i64,
+    pub skipped: i64,
+    pub newest: i64,
+    pub risk: String,
+    fingerprint: u64,
+}
+impl Measure {
+    fn skip(&mut self, why: &str) {
+        self.skipped += 1;
+        if self.risk.is_empty() {
+            self.risk = why.into();
+        }
+    }
+    fn stamp(&mut self, path: &Path, meta: &fs::Metadata, identity: (u32, u64)) {
+        let time = meta.last_write_time();
+        self.newest = self
+            .newest
+            .max((time.max(meta.creation_time()) / 10_000) as i64 - 11644473600000);
+        let mut h = DefaultHasher::new();
+        (path, time, meta.len(), identity, meta.file_attributes()).hash(&mut h);
+        self.fingerprint ^= h.finish();
+    }
+}
+fn identity(file: &fs::File) -> io::Result<((u32, u64), u32)> {
+    let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
+    // The handle stays owned by file, and Win32 initializes the entire output on success.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let info = unsafe { info.assume_init() };
+    Ok((
+        (
+            info.dwVolumeSerialNumber,
+            (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+        ),
+        info.nNumberOfLinks,
+    ))
+}
+fn visit(
+    dir: &Dir,
+    depth: u32,
+    cancel: &AtomicBool,
+    roots: &SyncRoots,
+    m: &mut Measure,
+) -> Result<()> {
+    checkpoint(cancel)?;
+    let meta = fs::symlink_metadata(&dir.path).map_err(|e| e.to_string())?;
+    if unsafe_attrs(meta.file_attributes()) || cloud_path(&dir.path) || roots.contains(&dir.path) {
+        m.skip("Carpeta sincronizada o especial.");
+        return Ok(());
+    }
+    m.stamp(
+        &dir.path,
+        &meta,
+        identity(dir.handle()).map_err(|e| e.to_string())?.0,
+    );
+    for item in fs::read_dir(&dir.path).map_err(|e| e.to_string())? {
+        checkpoint(cancel)?;
+        let Ok(entry) = item else {
+            m.skip("Entrada inaccesible.");
+            continue;
+        };
+        let filename = entry.file_name();
+        if filename
+            .to_str()
+            .is_none_or(|n| crate::fsops::component(n).is_err())
+        {
+            m.skip("Nombre de entrada no admitido.");
+            continue;
+        }
+        let path = entry.path();
+        if MARKERS
+            .iter()
+            .any(|m| entry.file_name().eq_ignore_ascii_case(*m))
+        {
+            m.skip("Marcador de sincronización.");
+            continue;
+        }
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            m.skip("Entrada renombrada o inaccesible.");
+            continue;
+        };
+        if unsafe_attrs(meta.file_attributes()) || cloud_path(&path) {
+            m.skip("Enlace, marcador remoto o sincronización.");
+            continue;
+        }
+        if meta.is_dir() {
+            if depth >= 64 {
+                m.skip("Límite de profundidad.");
+                continue;
+            }
+            match Dir::pin(&path).and_then(|d| visit(&d, depth + 1, cancel, roots, m)) {
+                Ok(()) => (),
+                Err(_) => {
+                    checkpoint(cancel)?;
+                    m.skip("Subcarpeta inaccesible.");
+                }
+            }
+        } else if meta.is_file() {
+            // Request read sharing checks, without reading the content or recalling remote data.
+            let file = fs::OpenOptions::new()
+                .access_mode(0x81)
+                .custom_flags(0x00200000 | 0x00100000)
+                .share_mode(1)
+                .open(&path);
+            let Ok((current, (id, links))) = file.and_then(|f| Ok((f.metadata()?, identity(&f)?)))
+            else {
+                m.skip("Archivo bloqueado o inaccesible.");
+                continue;
+            };
+            if !current.is_file() || unsafe_attrs(current.file_attributes()) || links != 1 {
+                m.skip("Archivo compartido, especial o cambiado.");
+                continue;
+            }
+            m.stamp(&path, &current, id);
+            m.bytes = m
+                .bytes
+                .checked_add(i64::try_from(current.len()).map_err(|_| "Tamaño fuera de rango")?)
+                .ok_or("Tamaño fuera de rango")?;
+            m.files += 1;
+        } else {
+            m.skip("Tipo de entrada desconocido.");
+        }
+    }
+    Ok(())
+}
+pub fn measure(dir: &Dir, cancel: &AtomicBool, roots: &SyncRoots) -> Result<Measure> {
+    compare_passes(|| {
+        let mut m = Measure::default();
+        visit(dir, 0, cancel, roots, &mut m)?;
+        Ok(m)
+    })
+}
+fn compare_passes(mut pass: impl FnMut() -> Result<Measure>) -> Result<Measure> {
+    let first = pass()?;
+    if first.skipped == 0 {
+        let mut second = pass()?;
+        if first != second {
+            second.skip("El contenido cambió durante el análisis.");
+            return Ok(second);
+        }
+    }
+    Ok(first)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn concurrent_change_or_interruption_between_passes() {
+        let mut count = 0;
+        let m = compare_passes(|| {
+            count += 1;
+            Ok(Measure {
+                fingerprint: count,
+                ..Default::default()
+            })
+        })
+        .unwrap();
+        assert_eq!(m.skipped, 1);
+        assert!(m.risk.contains("cambió"));
+        let cancel = AtomicBool::new(false);
+        assert!(compare_passes(|| {
+            checkpoint(&cancel)?;
+            cancel.store(true, Ordering::Release);
+            Ok(Measure::default())
+        })
+        .is_err());
+    }
+}

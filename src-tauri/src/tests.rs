@@ -133,6 +133,7 @@ fn junction_is_never_followed() {
     fs::write(outside.join("ignored"), [7; 16]).unwrap();
     let paths = lab.folders(job).unwrap();
     let junction = paths[3].path.join("Link");
+    drop(paths);
     let result = Command::new("cmd.exe")
         .args(["/d", "/c", "mklink", "/J"])
         .arg(&junction)
@@ -140,6 +141,14 @@ fn junction_is_never_followed() {
         .status()
         .unwrap();
     assert!(result.success());
+    let paths = lab.folders(job).unwrap();
+    let report = storage_scan::measure(
+        &paths[3],
+        &std::sync::atomic::AtomicBool::new(false),
+        &storage_scan::SyncRoots::default(),
+    )
+    .unwrap();
+    assert_eq!((report.files, report.bytes, report.skipped), (0, 0, 1));
     let size = fsops::measure(&paths[3]).unwrap();
     assert_eq!((size.bytes, size.files, size.skipped), (0, 0, 1));
     assert!(paths[3].child("Link", true).is_err());
