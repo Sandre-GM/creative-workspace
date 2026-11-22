@@ -2,7 +2,10 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { manualItem, parseScope, type Draft } from "./scopeParser";
 
+import { productionLabels } from "./JobState";
+
 type Job = {
+  production: keyof typeof productionLabels;
   id: number;
   name: string;
   day: string;
@@ -46,6 +49,9 @@ export function Scopes({
   openJob: (job: number) => void;
   refreshJobs: () => Promise<void>;
 }) {
+  const productionByJob = new Map(
+    jobs.map((j) => [j.id, productionLabels[j.production]]),
+  );
   const [newTitle, setNewTitle] = useState(""),
     [newFolder, setNewFolder] = useState(true),
     [addToken, setAddToken] = useState(() => crypto.randomUUID());
@@ -310,11 +316,19 @@ export function Scopes({
                 <li key={i}>
                   <strong>{it.title}</strong> ·{" "}
                   {it.priority ? "P" + it.priority : "Sin prioridad"} ·{" "}
-                  {it.kind === "revision"
-                    ? "Revisión"
-                    : it.kind === "linked"
-                      ? "Vinculado"
-                      : "Nuevo"}
+                  <span
+                    className="pill"
+                    data-tone={it.kind === "revision" ? "delivered" : undefined}
+                  >
+                    {it.kind === "revision"
+                      ? "Revisión"
+                      : it.kind === "linked"
+                        ? "Vinculado"
+                        : "Nuevo"}
+                  </span>{" "}
+                  <span className="pill">
+                    {productionByJob.get(it.job) ?? "Sin estado disponible"}
+                  </span>
                   {it.added_at
                     ? " · Incorporado " +
                       new Date(it.added_at).toLocaleString("es-MX")

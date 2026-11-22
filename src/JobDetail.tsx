@@ -121,7 +121,9 @@ export function JobDetail({
   function update(field: string, value: string) {
     void act(
       () => command("update_state", { field, value }),
-      "Cambio guardado.",
+      field === "retention"
+        ? "Política de conservación guardada."
+        : "Cambio guardado.",
     );
   }
   async function check() {
@@ -248,7 +250,7 @@ export function JobDetail({
                 <button onClick={() => void check()}>
                   {record.availability === "unknown"
                     ? "Reintentar comprobación"
-                    : "Actualizar disponibilidad"}
+                    : "Comprobar carpeta"}
                 </button>
                 {record.folder && record.availability === "available" && (
                   <button
@@ -290,7 +292,7 @@ export function JobDetail({
                 </p>
               )}
               <label>
-                Conservación
+                Política de conservación
                 <select
                   value={record.retention}
                   onChange={(e) => update("retention", e.target.value)}

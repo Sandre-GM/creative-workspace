@@ -56,6 +56,29 @@ function fixture() {
         case "initialize":
           if (!attempt++) throw Error("Bloqueo ficticio");
           return "ready";
+        case "storage_list":
+          return [];
+        case "storage_cancel":
+          return;
+        case "storage_scan":
+          return [
+            {
+              id: 1,
+              path: "11-20-26/Portada",
+              kind: "Encargo",
+              state: "Disponible",
+              risk: "",
+              checked: "2026-01-02T12:00:00Z",
+              measured: "2026-01-02T12:00:00Z",
+              bytes: 4096,
+              files: 1,
+              skipped: 0,
+              claims: [{ job: 1, name: job.name, revision: null, link: null }],
+              protected: false,
+              eligible: true,
+              reason: "Entrega confirmada.",
+            },
+          ];
         case "clients":
           return [{ id: 1, name: "Estudio ficticio", root: "Demo" }];
         case "jobs":
@@ -193,7 +216,7 @@ async function exercise() {
     await button("Confirmar disponibilidad");
     await wait(() => find(".badges", "Verificado"));
     await button("Archivos");
-    await button("Actualizar disponibilidad");
+    await button("Comprobar carpeta");
     await wait(() => find(".badges", "Ruta no encontrada"));
     await button("Volver a encargos");
     await wait(
@@ -241,6 +264,23 @@ async function exercise() {
     await wait(() => find(".jobtitle", "Portada"));
     await button("Restaurar");
     await wait(() => !find(".jobtitle", "Portada"));
+    await button("Archivos");
+    await wait(
+      () =>
+        find("button", "Analizar carpetas") &&
+        !find("button", "Analizar carpetas").disabled,
+    );
+    await button("Analizar carpetas");
+    (await wait(() => find("summary", "11-20-26/Portada"))).click();
+    (await wait(() => find("label", "Incluir en simulación")))
+      .querySelector("input")
+      .click();
+    await wait(() => find("summary", "Vista previa · 1 carpetas"));
+    if (!find("dl", "Liberado0 B"))
+      throw Error("La simulación indicó espacio liberado");
+    fit();
+    await button("Quitar de la selección");
+    await wait(() => !find("summary", "Vista previa · 1 carpetas"));
     document.title =
       "PASS " + innerWidth + "x" + innerHeight + " DPR " + devicePixelRatio;
   } catch (e) {

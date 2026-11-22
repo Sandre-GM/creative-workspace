@@ -1,14 +1,20 @@
-# Creative Workspace · PoC 0.3.4
+# Creative Workspace · PoC 0.4.0
 
 Aplicación local para Windows x64. Cada cliente tiene su espacio, scopes, encargos, revisiones, entregas y decisiones de conservación. La etiqueta estable publicada es `v0.2.0`. El desarrollo de esta versión corresponde a `dev/poc-0.3`. Licencia [MIT](LICENSE).
 
-## Primer inicio de 0.3.4
+## Primer inicio de 0.4.0
 
 Cierra la versión anterior, extrae el ZIP y abre `bin/CreativeWorkspace.exe`. Requiere Windows x64 y WebView2. [Instalación desde el código](docs/instalacion.md).
 
 Selecciona **Continuar con mis espacios** para importar los registros anteriores detectados automáticamente. En un equipo nuevo aparece **Empezar**. **Elegir un respaldo anterior** sirve para recuperar voluntariamente una copia de Creative Workspace. Si aparece un error, cierra cualquier otra instancia que esté usando los datos y pulsa **Reintentar**.
 
-La aplicación conserva la base anterior y crea un respaldo consistente `respaldo-*.sqlite3` antes de migrar una copia. La base activa de esta versión es `workspace-v6.sqlite3` en el directorio local de `org.creativeworkspace.poc`. El respaldo cubre registros administrativos. Los materiales permanecen en sus carpetas. Las versiones anteriores y la nueva dejan de compartir cambios después de la migración.
+La aplicación conserva la base anterior y crea un respaldo consistente `respaldo-*.sqlite3` antes de migrar una copia. La base activa de esta versión es `workspace-v7.sqlite3` en el directorio local de `org.creativeworkspace.poc`. El respaldo cubre registros administrativos. Los materiales permanecen en sus carpetas. Las versiones anteriores y la nueva dejan de compartir cambios después de la migración.
+
+## Archivos y almacenamiento
+
+Entra en un cliente, abre **Archivos** y pulsa **Analizar carpetas**. Despliega una fila para ver la ruta, su última medición, los encargos y las revisiones que la usan. **Proteger recurso** guarda la decisión en SQLite. **Incluir en simulación** muestra cuánto suman las carpetas elegidas. La cifra de espacio liberado permanece en **0 B**. Cada carpeta de encargo se evalúa por separado dentro de su fecha.
+
+Si falta una carpeta, la fila conserva la ruta y la medición anterior. El título del encargo abre su historial. **Abrir entrega histórica** abre el enlace registrado para recuperar manualmente los materiales. [Condiciones de elegibilidad y pruebas de la 0.4.0](docs/poc-0.4.0.md).
 
 ## Organización de encargos
 

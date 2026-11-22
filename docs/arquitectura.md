@@ -47,3 +47,7 @@ La migración usa una copia nueva. Se introduce un ciclo administrativo independ
 ## Esquema 6 y cierre
 
 job_cycles determina la revisión vigente por el mayor ID del encargo dentro del cliente. El INSERT de una revisión restablece producción y aplica la prioridad del elemento de scope cuando se especifica. close_rule almacena el requisito administrativo por encargo. El cierre se deriva con la producción y las entregas del ciclo; no tiene columna persistida. La migración no aplica retroactivamente la reactivación ni reasigna entregas sin revisión. La ruta alternativa de una revisión puede vincularse una vez desde el selector nativo, con los mismos controles de directorio que el alta. [Decisiones y aceptación](poc-0.3.4.md).
+
+## Esquema 7 y análisis de almacenamiento
+
+La tabla storage_paths identifica una ruta relativa dentro de un cliente. Conserva la medición, la comprobación más reciente y la protección persistente del recurso. El campo retired_at admite una futura retirada documentada. Ningún comando de esta versión lo establece. Las relaciones con encargos y revisiones se consultan en las tablas originales, incluidos los encargos archivados. inventory.rs reúne esas relaciones y coordina el trabajo en segundo plano. storage_scan.rs recorre metadatos con handles de lectura. inventory_eligibility.rs calcula la candidatura a partir de la medición y el ciclo vigente. La simulación de React suma únicamente las hojas seleccionadas. [Reglas, limitaciones y aceptación](poc-0.4.0.md).

@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
+import { Storage } from "./Storage";
 import { JobBrowser } from "./JobBrowser";
 import { JobAdmin } from "./JobAdmin";
 import "./style.css";
@@ -13,7 +14,7 @@ import { Badges, type Job } from "./JobState";
 function ClientView({ client }: { client: Client }) {
   const [detail, setDetail] = useState<number | null>(null);
 
-  const [tab, setTab] = useState<"jobs" | "scopes">("jobs");
+  const [tab, setTab] = useState<"jobs" | "scopes" | "storage">("jobs");
   const [jobs, setJobs] = useState<Job[]>([]);
   const [scopes, setScopes] = useState<Scope[]>([]),
     [selection, setSelection] = useState<string | null>(null),
@@ -103,7 +104,12 @@ function ClientView({ client }: { client: Client }) {
               setDetail(null);
             }}
           >
-            ← Volver a {tab === "scopes" ? "scopes" : "encargos"}
+            ← Volver a{" "}
+            {tab === "scopes"
+              ? "scopes"
+              : tab === "storage"
+                ? "archivos"
+                : "encargos"}
           </button>
           <div className="context detailContext">
             {client.name} · #{selected.id} · {selected.day}
@@ -145,7 +151,16 @@ function ClientView({ client }: { client: Client }) {
           >
             Scopes
           </button>
+          <button
+            className={tab === "storage" ? "" : "secondary"}
+            onClick={() => setTab("storage")}
+          >
+            Archivos
+          </button>
         </div>
+        {tab === "storage" && !selected && (
+          <Storage client={client.id} root={client.root} openJob={openJob} />
+        )}
         <div hidden={tab !== "jobs"}>
           <form
             onSubmit={(e) => {
@@ -342,7 +357,7 @@ function App({ initial }: { initial: Client[] }) {
         >
           + Nuevo espacio
         </button>
-        <footer>Laboratorio local · PoC 0.3.4</footer>
+        <footer>Laboratorio local · PoC 0.4.0</footer>
       </aside>
       <section>
         {error && (

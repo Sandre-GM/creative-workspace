@@ -39,3 +39,7 @@ Conserva folder_title como nombre físico previsto y folder como asignación his
 ## Ciclo de trabajo desde 0.3.4
 
 Toda alta de revisión pasa por el disparador de SQLite que reactiva la producción dentro de la misma transacción. Calcula la entrega con el ID de la revisión vigente (NULL para el original). Mantén separados el acceso al último enlace histórico, la verificación y la conservación. Conserva los vínculos al mover a papelera. Al cambiar el flujo ejecuta las regresiones del esquema v5 y el recorrido compilado desde Scopes, incluido el retorno del foco.
+
+## Inventario desde 0.4.0
+
+Mantén el análisis limitado a las carpetas ficticias del laboratorio. Usa identificadores para los comandos de apertura y protección. Guarda las mediciones por cliente y ruta en una transacción al terminar el recorrido. Una cancelación conserva la instantánea previa. Prueba cualquier cambio al evaluador con una fecha que mezcle varios ciclos y con un archivo compartido entre carpetas. Las pruebas de entradas especiales usan recursos sintéticos. Documenta por separado los casos que dependan de permisos de Windows.
