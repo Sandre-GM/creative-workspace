@@ -13,7 +13,7 @@ fn job(lab: &Lab, c: i64, title: &str, n: usize) -> (i64, PathBuf) {
     fs::write(path.join("pieza.bin"), vec![7; n]).unwrap();
     (id, path)
 }
-fn verified(db: &Connection, c: i64, j: i64) {
+pub(super) fn verified(db: &Connection, c: i64, j: i64) {
     store::update_state(db, c, j, "production", "finished").unwrap();
     store::update_state(db, c, j, "retention", "review").unwrap();
     db.execute("INSERT INTO deliveries(client_id,job_id,delivered_on,medium,notes,token,url) VALUES (?,?,'2026-01-01','Entrega directa','','demo','https://example.invalid/archivo')",params![c,j]).unwrap();
@@ -252,4 +252,39 @@ fn native_inventory_uses_host_provider_permissions_and_reads_only_metadata() {
         other => panic!("Estado inesperado: {other}, {}", row.risk),
     }
     assert_eq!(fs::read(path.join("pieza.bin")).unwrap(), vec![7; 31]);
+}
+#[test]
+fn v7_backup_preserves_protected_inventory_and_observations() {
+    let tmp = tempfile::tempdir().unwrap();
+    let old = tmp.path().join("workspace-v7.sqlite3");
+    let db = Connection::open(&old).unwrap();
+    for schema in [
+        include_str!("../sql/schema.sql"),
+        include_str!("../sql/v2.sql"),
+        include_str!("../sql/v3.sql"),
+        include_str!("../sql/v4.sql"),
+        include_str!("../sql/v5.sql"),
+        include_str!("../sql/v6.sql"),
+        include_str!("../sql/v7.sql"),
+    ] {
+        db.execute_batch(schema).unwrap()
+    }
+    let c = store::add_client(&db, "Bruma", "Demo").unwrap();
+    let j = store::insert_job(&db, c, "11-20-26", "Cartel", false).unwrap();
+    verified(&db, c, j);
+    db.execute("INSERT INTO storage_paths(client_id,relative,checked,state,risk,bytes,permanent) VALUES (?,'Origen','2026-01-01','Disponible','',75,1)",[c]).unwrap();
+    drop(db);
+    let before = fs::read(&old).unwrap();
+    assert_eq!(
+        crate::upgrade::legacy(tmp.path()).unwrap(),
+        Some(old.clone())
+    );
+    let dest = crate::upgrade::prepare(tmp.path(), Some(&old)).unwrap();
+    assert_eq!(crate::upgrade::prepare(tmp.path(), None).unwrap(), dest);
+    let db = store::connect(&dest).unwrap();
+    let r = list(&db, c).unwrap().remove(0);
+    assert!(r.protected);
+    assert_eq!(r.bytes, Some(75));
+    assert_eq!(store::jobs(&db, c).unwrap()[0].delivery, "verified");
+    assert_eq!(fs::read(&old).unwrap(), before);
 }

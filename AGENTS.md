@@ -43,3 +43,7 @@ Toda alta de revisión pasa por el disparador de SQLite que reactiva la producci
 ## Inventario desde 0.4.0
 
 Mantén el análisis limitado a las carpetas ficticias del laboratorio. Usa identificadores para los comandos de apertura y protección. Guarda las mediciones por cliente y ruta en una transacción al terminar el recorrido. Una cancelación conserva la instantánea previa. Prueba cualquier cambio al evaluador con una fecha que mezcle varios ciclos y con un archivo compartido entre carpetas. Las pruebas de entradas especiales usan recursos sintéticos. Documenta por separado los casos que dependan de permisos de Windows.
+
+## PoC 0.4.1
+
+Trabaja en dev/poc-0.4. El total lógico procede del recorrido de la raíz y la evidencia SHA-256 pertenece a una observación concreta. Conserva los bloqueos nativos incluso si la interfaz envía IDs manipulados. La prueba de Papelera crea su propio origen ficticio. Nunca le agregues un argumento de ruta ni la expongas mediante IPC. Antes de habilitar un ejecutor, demuestra el aislamiento del laboratorio, la revalidación durante el traslado y los resultados parciales y de reinicio. Consulta docs/poc-0.4.1.md.

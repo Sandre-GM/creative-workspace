@@ -51,3 +51,7 @@ job_cycles determina la revisión vigente por el mayor ID del encargo dentro del
 ## Esquema 7 y análisis de almacenamiento
 
 La tabla storage_paths identifica una ruta relativa dentro de un cliente. Conserva la medición, la comprobación más reciente y la protección persistente del recurso. El campo retired_at admite una futura retirada documentada. Ningún comando de esta versión lo establece. Las relaciones con encargos y revisiones se consultan en las tablas originales, incluidos los encargos archivados. inventory.rs reúne esas relaciones y coordina el trabajo en segundo plano. storage_scan.rs recorre metadatos con handles de lectura. inventory_eligibility.rs calcula la candidatura a partir de la medición y el ciclo vigente. La simulación de React suma únicamente las hojas seleccionadas. [Reglas, limitaciones y aceptación](poc-0.4.0.md).
+
+## Esquema 8 y revisión supervisada
+
+La transacción del inventario guarda el total por cliente y la huella de cada carpeta analizada para revisión. El total se mide desde la raíz con independencia de las filas de inventario. cleanup.rs vuelve a resolver el cliente, la ruta, los vínculos y el ciclo en SQLite. Registra el resultado por carpeta. El prototipo del adaptador Shell se compila solo con las pruebas. [Seguridad, procedimiento y límites](poc-0.4.1.md).

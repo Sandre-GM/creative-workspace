@@ -153,3 +153,22 @@ fn junction_is_never_followed() {
     assert_eq!((size.bytes, size.files, size.skipped), (0, 0, 1));
     assert!(paths[3].child("Link", true).is_err());
 }
+
+#[test]
+#[ignore = "requires Windows permission to create a temporary directory symlink"]
+fn inventory_skips_directory_symlink() {
+    let tmp = tempfile::tempdir().unwrap();
+    let local = tmp.path().join("local");
+    let other = tmp.path().join("outside");
+    fs::create_dir(&local).unwrap();
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("testigo"), b"fuera").unwrap();
+    std::os::windows::fs::symlink_dir(&other, local.join("enlace")).unwrap();
+    let m = storage_scan::measure(
+        &Dir::pin(&local).unwrap(),
+        &std::sync::atomic::AtomicBool::new(false),
+        &storage_scan::SyncRoots::default(),
+    )
+    .unwrap();
+    assert_eq!((m.files, m.bytes, m.skipped), (0, 0, 1));
+}

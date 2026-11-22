@@ -1,5 +1,7 @@
-//! Metadata-only measurements. No function in this module creates or moves files.
+//! Inventory metadata and optional content evidence for reviewed folders. No function in this module creates or moves files.
 use crate::fsops::{Dir, Result};
+use sha2::{Digest, Sha256};
+use std::io::Read;
 use std::{
     collections::hash_map::DefaultHasher,
     fs,
@@ -121,6 +123,7 @@ pub struct Measure {
     pub newest: i64,
     pub risk: String,
     fingerprint: u64,
+    pub digest: Option<String>,
 }
 impl Measure {
     fn skip(&mut self, why: &str) {
@@ -154,12 +157,43 @@ fn identity(file: &fs::File) -> io::Result<((u32, u64), u32)> {
         info.nNumberOfLinks,
     ))
 }
+fn confirm_location(file: &fs::File, expected: &Path) -> Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
+    let mut buffer = vec![0u16; 32768];
+    // The pinned handle stays open; the returned length excludes the terminating NUL on success.
+    let length = unsafe {
+        GetFinalPathNameByHandleW(
+            file.as_raw_handle(),
+            buffer.as_mut_ptr(),
+            buffer.len() as u32,
+            0,
+        )
+    } as usize;
+    if length == 0 || length >= buffer.len() {
+        return Err("No se pudo resolver la ubicación física.".into());
+    }
+    let real =
+        String::from_utf16(&buffer[..length]).map_err(|_| "Ruta física no representable.")?;
+    let expected = expected
+        .to_str()
+        .ok_or("Ruta no representable.")?
+        .trim_start_matches(r"\\?\");
+    if !real
+        .strip_prefix(r"\\?\")
+        .is_some_and(|p| p.eq_ignore_ascii_case(expected))
+        || fs::canonicalize(expected).map_err(|e| e.to_string())? != Path::new(&real)
+    {
+        return Err("La ruta física del objeto no coincide con su ubicación registrada.".into());
+    }
+    Ok(())
+}
 fn visit(
     dir: &Dir,
     depth: u32,
     cancel: &AtomicBool,
     roots: &SyncRoots,
     m: &mut Measure,
+    mut hashes: Option<&mut Vec<[u8; 32]>>,
 ) -> Result<()> {
     checkpoint(cancel)?;
     let meta = fs::symlink_metadata(&dir.path).map_err(|e| e.to_string())?;
@@ -172,6 +206,16 @@ fn visit(
         &meta,
         identity(dir.handle()).map_err(|e| e.to_string())?.0,
     );
+    if let Some(h) = hashes.as_deref_mut() {
+        confirm_location(dir.handle(), &dir.path)?;
+        let mut sha = Sha256::new();
+        sha.update(format!(
+            "dir:{:?}:{:?}",
+            dir.path,
+            identity(dir.handle()).map_err(|e| e.to_string())?.0
+        ));
+        h.push(sha.finalize().into());
+    }
     for item in fs::read_dir(&dir.path).map_err(|e| e.to_string())? {
         checkpoint(cancel)?;
         let Ok(entry) = item else {
@@ -207,7 +251,9 @@ fn visit(
                 m.skip("Límite de profundidad.");
                 continue;
             }
-            match Dir::pin(&path).and_then(|d| visit(&d, depth + 1, cancel, roots, m)) {
+            match Dir::pin(&path)
+                .and_then(|d| visit(&d, depth + 1, cancel, roots, m, hashes.as_deref_mut()))
+            {
                 Ok(()) => (),
                 Err(_) => {
                     checkpoint(cancel)?;
@@ -217,18 +263,40 @@ fn visit(
         } else if meta.is_file() {
             // Request read sharing checks, without reading the content or recalling remote data.
             let file = fs::OpenOptions::new()
-                .access_mode(0x81)
+                .access_mode(if hashes.is_some() { 0x80000000 } else { 0x81 })
                 .custom_flags(0x00200000 | 0x00100000)
                 .share_mode(1)
                 .open(&path);
-            let Ok((current, (id, links))) = file.and_then(|f| Ok((f.metadata()?, identity(&f)?)))
-            else {
+            let Ok((mut file, current, (id, links))) = file.and_then(|f| {
+                let meta = f.metadata()?;
+                let id = identity(&f)?;
+                Ok((f, meta, id))
+            }) else {
                 m.skip("Archivo bloqueado o inaccesible.");
                 continue;
             };
             if !current.is_file() || unsafe_attrs(current.file_attributes()) || links != 1 {
                 m.skip("Archivo compartido, especial o cambiado.");
                 continue;
+            }
+            if let Some(h) = hashes.as_deref_mut() {
+                confirm_location(&file, &path)?;
+                let mut sha = Sha256::new();
+                sha.update(format!(
+                    "file:{path:?}:{id:?}:{}:{}:",
+                    current.last_write_time(),
+                    current.len()
+                ));
+                let mut buffer = [0u8; 65536];
+                loop {
+                    checkpoint(cancel)?;
+                    let n = file.read(&mut buffer).map_err(|e| e.to_string())?;
+                    if n == 0 {
+                        break;
+                    }
+                    sha.update(&buffer[..n]);
+                }
+                h.push(sha.finalize().into());
             }
             m.stamp(&path, &current, id);
             m.bytes = m
@@ -245,7 +313,28 @@ fn visit(
 pub fn measure(dir: &Dir, cancel: &AtomicBool, roots: &SyncRoots) -> Result<Measure> {
     compare_passes(|| {
         let mut m = Measure::default();
-        visit(dir, 0, cancel, roots, &mut m)?;
+        visit(dir, 0, cancel, roots, &mut m, None)?;
+        Ok(m)
+    })
+}
+pub fn evidence(dir: &Dir, cancel: &AtomicBool, roots: &SyncRoots) -> Result<Measure> {
+    compare_passes(|| {
+        let mut m = Measure::default();
+        let mut entries = Vec::new();
+        visit(dir, 0, cancel, roots, &mut m, Some(&mut entries))?;
+        entries.sort_unstable();
+        let mut sha = Sha256::new();
+        for entry in entries {
+            sha.update(entry);
+        }
+        if m.skipped == 0 {
+            m.digest = Some(
+                sha.finalize()
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect(),
+            );
+        }
         Ok(m)
     })
 }

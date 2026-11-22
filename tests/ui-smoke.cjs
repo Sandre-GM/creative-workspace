@@ -56,6 +56,8 @@ function fixture() {
         case "initialize":
           if (!attempt++) throw Error("Bloqueo ficticio");
           return "ready";
+        case "storage_summary":
+          return { total: 4096, warning: "", history: [] };
         case "storage_list":
           return [];
         case "storage_cancel":
@@ -271,7 +273,7 @@ async function exercise() {
         !find("button", "Analizar carpetas").disabled,
     );
     await button("Analizar carpetas");
-    (await wait(() => find("summary", "11-20-26/Portada"))).click();
+    (await wait(() => find("summary", "11-20-26 › Portada"))).click();
     (await wait(() => find("label", "Incluir en simulación")))
       .querySelector("input")
       .click();
@@ -279,6 +281,12 @@ async function exercise() {
     if (!find("dl", "Liberado0 B"))
       throw Error("La simulación indicó espacio liberado");
     fit();
+    await button("Revisar selección");
+    await wait(() => document.querySelector("dialog[open]"));
+    if (!find("button", "Enviar a Papelera")?.disabled)
+      throw Error("Traslado disponible sin validación nativa");
+    await button("Cancelar");
+    await wait(() => !document.querySelector("dialog[open]"));
     await button("Quitar de la selección");
     await wait(() => !find("summary", "Vista previa · 1 carpetas"));
     document.title =

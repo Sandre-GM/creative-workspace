@@ -1,3 +1,5 @@
+#[path = "cleanup.rs"]
+pub(crate) mod cleanup;
 #[path = "inventory_eligibility.rs"]
 mod eligibility;
 #[cfg(test)]
@@ -231,7 +233,12 @@ fn list(db: &Connection, client: i64) -> Result<Vec<Row>> {
                 .iter()
                 .chain(owned.iter())
                 .any(|q| beneath(q, &p) || beneath(&p, q));
-        let reason = eligibility::evaluate(row, shared);
+        let inherited = protected.iter().any(|q| beneath(&p, q));
+        let reason = if inherited {
+            "Protección heredada de la carpeta contenedora."
+        } else {
+            eligibility::evaluate(row, shared)
+        };
         row.eligible = reason.is_empty();
         row.reason = if row.eligible {
             "Ciclo entregado y verificado, política de revisión y medición completa.".into()
@@ -285,6 +292,7 @@ fn observe(
     path: &str,
     cancel: &AtomicBool,
     roots: &storage_scan::SyncRoots,
+    content: bool,
 ) -> Result<Measure> {
     relative(path)?;
     let held = recovery::pins(lab, root, Path::new(path))?;
@@ -293,7 +301,11 @@ fn observe(
     for ancestor in &held[1..] {
         storage_scan::check_markers(&ancestor.path)?;
     }
-    storage_scan::measure(dir, cancel, roots)
+    if content {
+        storage_scan::evidence(dir, cancel, roots)
+    } else {
+        storage_scan::measure(dir, cancel, roots)
+    }
 }
 fn scan(lab: &Lab, client: i64, cancel: &AtomicBool) -> Result<()> {
     match storage_scan::SyncRoots::read() {
@@ -317,7 +329,11 @@ fn scan_with_roots(
     let mut db = store::connect(&lab.db)?;
     let root = root(&db, client)?;
     let mut paths = BTreeSet::new();
+    let mut evidence_paths = BTreeSet::new();
     for c in claims(&db, client)? {
+        if c.retention == "review" && c.production == "finished" && c.verified.is_some() {
+            evidence_paths.insert(c.path.to_lowercase());
+        }
         paths.insert(c.path);
     }
     for p in db
@@ -328,26 +344,29 @@ fn scan_with_roots(
     {
         paths.insert(p.map_err(err)?);
     }
+    let mut total = None;
     let discovery = (|| {
         let arena = Dir::pin(&lab.arena)?;
         let dir = arena.child(&root, false)?;
         storage_scan::safe_ancestors(&dir.path, roots)?;
+        total = Some(storage_scan::measure(&dir, cancel, roots)?);
         discover(&dir, "", &mut paths, cancel, roots)
     })();
     checkpoint(cancel)?;
     // A missing root still yields historical rows. Incomplete discovery can never yield candidates.
     let discovery_issue = discovery.err();
-    if paths.is_empty() {
-        if let Some(e) = discovery_issue.as_ref() {
-            return Err(format!("Raíz sin acceso: {e}"));
-        }
-    }
-
     let mut updates = Vec::new();
     for p in paths {
         checkpoint(cancel)?;
         let checked = chrono::Utc::now().to_rfc3339();
-        let result = observe(lab, &root, &p, cancel, roots);
+        let result = observe(
+            lab,
+            &root,
+            &p,
+            cancel,
+            roots,
+            evidence_paths.contains(&p.to_lowercase()) && uncertain.is_none(),
+        );
         checkpoint(cancel)?;
         let mut parts = vec![root.as_str()];
         parts.extend(p.split('\\'));
@@ -382,11 +401,31 @@ fn scan_with_roots(
         updates.push((p, checked, state, risk, m));
     }
     let tx = db.transaction().map_err(err)?;
+    let warning = discovery_issue
+        .as_deref()
+        .or(uncertain)
+        .or_else(|| {
+            total
+                .as_ref()
+                .filter(|m| m.skipped > 0)
+                .map(|m| m.risk.as_str())
+        })
+        .unwrap_or("");
+    tx.execute(
+        "INSERT OR REPLACE INTO storage_totals VALUES (?,?,?,?)",
+        params![
+            client,
+            total.as_ref().map(|m| m.bytes),
+            chrono::Utc::now().to_rfc3339(),
+            warning
+        ],
+    )
+    .map_err(err)?;
     for (p, time, state, risk, m) in updates {
         checkpoint(cancel)?;
-        tx.execute("INSERT INTO storage_paths(client_id,relative,checked,state,risk,bytes,files,measured,newest,skipped) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
- ON CONFLICT(client_id,relative) DO UPDATE SET checked=excluded.checked,state=excluded.state,risk=excluded.risk,bytes=COALESCE(excluded.bytes,bytes),files=COALESCE(excluded.files,files),measured=COALESCE(excluded.measured,measured),newest=COALESCE(excluded.newest,newest),skipped=CASE WHEN excluded.measured IS NULL THEN storage_paths.skipped ELSE excluded.skipped END",
- params![client,p,time,state,risk,m.as_ref().map(|m|m.bytes),m.as_ref().map(|m|m.files),m.as_ref().map(|_|&time),m.as_ref().map(|m|m.newest),m.as_ref().map_or(0,|m|m.skipped)]).map_err(err)?;
+        tx.execute("INSERT INTO storage_paths(client_id,relative,checked,state,risk,bytes,files,measured,newest,skipped,digest) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
+ ON CONFLICT(client_id,relative) DO UPDATE SET digest=excluded.digest,checked=excluded.checked,state=excluded.state,risk=excluded.risk,bytes=COALESCE(excluded.bytes,bytes),files=COALESCE(excluded.files,files),measured=COALESCE(excluded.measured,measured),newest=COALESCE(excluded.newest,newest),skipped=CASE WHEN excluded.measured IS NULL THEN storage_paths.skipped ELSE excluded.skipped END",
+ params![client,p,time,state,risk,m.as_ref().map(|m|m.bytes),m.as_ref().map(|m|m.files),m.as_ref().map(|_|&time),m.as_ref().map(|m|m.newest),m.as_ref().map_or(0,|m|m.skipped),m.as_ref().and_then(|m|m.digest.as_deref())]).map_err(err)?;
     }
     checkpoint(cancel)?;
     tx.commit().map_err(err)
@@ -483,4 +522,55 @@ pub async fn storage_open(lab: State<'_, Lab>, client: i64, id: i64) -> Result<(
     .spawn()
     .map(|_| ())
     .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn storage_children(
+    app: tauri::AppHandle,
+    client: i64,
+    id: i64,
+    parts: Vec<String>,
+) -> Result<Vec<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let lab = app.state::<Lab>();
+        let db = store::connect(&lab.db)?;
+        let base: String = db
+            .query_row(
+                "SELECT relative FROM storage_paths WHERE client_id=? AND id=?",
+                params![client, id],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        if parts.len() > 64 {
+            return Err("Límite de profundidad.".into());
+        }
+        let mut path = PathBuf::from(relative(&base)?);
+        for part in parts {
+            path.push(fsops::component(&part)?);
+        }
+        let held = recovery::pins(&lab, &root(&db, client)?, &path)?;
+        let dir = &held.last().unwrap().path;
+        let roots = storage_scan::SyncRoots::read()?;
+        storage_scan::safe_ancestors(dir, &roots)?;
+        for d in &held[1..] {
+            storage_scan::check_markers(&d.path)?;
+        }
+        let mut names = Vec::new();
+        for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let meta = fs::symlink_metadata(entry.path()).map_err(|e| e.to_string())?;
+            if meta.is_dir() {
+                names.push(
+                    entry
+                        .file_name()
+                        .into_string()
+                        .map_err(|_| "Nombre no legible.")?,
+                );
+            }
+        }
+        names.sort();
+        Ok(names)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { formatSize } from "./presentation";
 type Claim = {
@@ -6,6 +6,11 @@ type Claim = {
   name: string;
   revision: number | null;
   link: number | null;
+};
+type Summary = {
+  total: number | null;
+  warning: string;
+  history: { path: string; started: string; result: string; detail: string }[];
 };
 type Row = {
   id: number;
@@ -30,6 +35,52 @@ const originKey = (day: string | null) =>
   day ? day.slice(6) + day.slice(0, 2) + day.slice(3, 5) : "";
 const time = (value: string | null) =>
   value ? new Date(value).toLocaleString("es-MX") : "Sin medición";
+function Subfolders({
+  client,
+  id,
+  parts = [],
+}: {
+  client: number;
+  id: number;
+  parts?: string[];
+}) {
+  const [items, setItems] = useState<string[] | null>(null),
+    [error, setError] = useState(""),
+    [busy, setBusy] = useState(false);
+  async function expand() {
+    if (busy || items) return;
+    setBusy(true);
+    setError("");
+    try {
+      setItems(
+        await invoke<string[]>("storage_children", { client, id, parts }),
+      );
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <details
+      onToggle={(e) => {
+        if (e.currentTarget.open) void expand();
+      }}
+    >
+      <summary>{parts[parts.length - 1] ?? "Ver subcarpetas"}</summary>
+      {busy && <small>Leyendo…</small>}
+      {error && <small role="alert">{error}</small>}
+      {items?.length === 0 && <small>Sin subcarpetas.</small>}
+      <ul>
+        {items?.map((name) => (
+          <li key={name}>
+            <Subfolders client={client} id={id} parts={[...parts, name]} />
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
 export function Storage({
   client,
   root,
@@ -49,12 +100,18 @@ export function Storage({
     [sort, setSort] = useState("size"),
     [mode, setMode] = useState("all"),
     [limit, setLimit] = useState(40);
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const loadSummary = () => invoke<Summary>("storage_summary", { client });
   useEffect(() => {
     let mounted = true;
     setBusy(true);
-    invoke<Row[]>("storage_list", { client })
-      .then((r) => {
-        if (mounted) setRows(r);
+    Promise.all([invoke<Row[]>("storage_list", { client }), loadSummary()])
+      .then(([r, summary]) => {
+        if (mounted) {
+          setRows(r);
+          setSummary(summary);
+        }
       })
       .catch((e) => {
         if (mounted) setError(String(e));
@@ -77,6 +134,7 @@ export function Storage({
     setMessage("Analizando las carpetas del espacio…");
     try {
       setRows(await invoke<Row[]>("storage_scan", { client }));
+      setSummary(await loadSummary());
       setFresh(true);
       setMessage("Inventario actualizado.");
     } catch (e) {
@@ -140,6 +198,25 @@ export function Storage({
   return (
     <div>
       <h2>Archivos y almacenamiento</h2>
+      <dl className="storageSummary">
+        {[
+          [
+            "Total lógico analizado",
+            summary?.total == null ? "Sin medición" : formatSize(summary.total),
+          ],
+          ["Espacio candidato", formatSize(sum(candidates))],
+          ["Seleccionado", formatSize(sum(chosen))],
+          ["Liberado", "0 B"],
+        ].map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {summary?.warning && (
+        <p role="status">Análisis con limitaciones · {summary.warning}</p>
+      )}
       <div className="actions">
         <button disabled={busy} onClick={() => void run()}>
           Analizar carpetas
@@ -163,21 +240,9 @@ export function Storage({
       )}
       <h3>Simulación de limpieza</h3>
       <p>
-        Estimación basada en los tamaños lógicos de la última medición. La
-        simulación conserva los archivos en su ubicación.
+        La selección usa tamaños lógicos. El espacio físico asignado depende del volumen. Enviado a Papelera en esta versión: 0 B.
       </p>
-      <dl className="storageSummary">
-        {[
-          ["Espacio candidato", formatSize(sum(candidates))],
-          ["Seleccionado", formatSize(sum(chosen))],
-          ["Liberado", "0 B"],
-        ].map(([label, value]) => (
-          <div key={label}>
-            <dt>{label}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-      </dl>
+
       {!fresh && rows.length > 0 && (
         <p>Actualiza el análisis para seleccionar carpetas.</p>
       )}
@@ -204,9 +269,85 @@ export function Storage({
             Los archivos pueden cambiar después del análisis. El espacio físico
             recuperable puede diferir de la suma indicada.
           </p>
+          <button disabled={busy} onClick={() => dialog.current?.showModal()}>
+            Revisar selección
+          </button>
         </details>
       )}
-      <div className="filtergrid">
+      <dialog ref={dialog} aria-labelledby="review-heading">
+        <h2 id="review-heading">Revisar carpetas seleccionadas</h2>
+        {chosen.map((r) => (
+          <article key={r.id}>
+            <strong>{r.claims[0]?.name}</strong>
+            <p>{r.absolute}</p>
+            <p>
+              Fecha de origen · {r.origin} · {formatSize(r.bytes ?? 0)} ·{" "}
+              {r.files} archivos
+            </p>
+            <p>Último análisis · {time(r.checked)}</p>
+            <p>
+              Producción finalizada · Entrega verificada · Política de revisión
+            </p>
+          </article>
+        ))}
+        <p>
+          La comprobación compara el contenido actual con la huella del
+          análisis. El traslado a Papelera está bloqueado en esta compilación.
+        </p>
+        <div className="actions">
+          <button
+            autoFocus
+            className="secondary"
+            onClick={() => dialog.current?.close()}
+          >
+            Cancelar
+          </button>
+          <button
+            disabled={busy || !fresh || !chosen.length}
+            onClick={async () => {
+              dialog.current?.close();
+              setBusy(true);
+              setError("");
+              try {
+                const results = await invoke<string[]>("cleanup_review", {
+                  client,
+                  selection: chosen.map(({ id, checked }) => ({ id, checked })),
+                });
+                setMessage(results.join(" · "));
+                setSummary(await loadSummary());
+              } catch (e) {
+                failure(e);
+              } finally {
+                select([]);
+                setFresh(false);
+                setBusy(false);
+              }
+            }}
+          >
+            Comprobar selección
+          </button>
+          <button disabled>Enviar a Papelera</button>
+        </div>
+      </dialog>
+      <details>
+        <summary>Historial de limpieza</summary>
+        {summary?.history.length ? (
+          summary.history.map((e, i) => (
+            <p key={i}>
+              {time(e.started)} · {e.path} · {e.result} · {e.detail}
+            </p>
+          ))
+        ) : (
+          <p>Sin operaciones registradas.</p>
+        )}
+        <button
+          className="secondary"
+          onClick={() => invoke("open_recycle_bin").catch(failure)}
+        >
+          Abrir Papelera de Windows
+        </button>
+      </details>
+      <div className="filtergrid storageFilters">
         <label>
           Buscar carpeta o encargo
           <input
@@ -255,7 +396,7 @@ export function Storage({
         <article className="inventoryRow" key={r.id}>
           <details>
             <summary>
-              <strong>{r.path}</strong>
+              <strong>{r.path.split(/[\\/]/).join(" › ")}</strong>
               <span>
                 {r.kind} · {r.state}
                 {r.eligible ? " · Candidata" : ""}
@@ -290,6 +431,9 @@ export function Storage({
               {r.eligible ? "Candidata" : "Fuera de la selección"} · {r.reason}{" "}
               {r.risk}
             </p>
+            {r.state === "Disponible" && (
+              <Subfolders key={r.checked} client={client} id={r.id} />
+            )}
             {r.claims.map((c) => (
               <div className="actions" key={c.job + "-" + c.revision}>
                 <button className="jobtitle" onClick={() => openJob(c.job)}>
@@ -332,7 +476,7 @@ export function Storage({
               >
                 {r.protected
                   ? "Quitar protección del inventario"
-                  : "Proteger recurso"}
+                  : "Proteger carpeta y descendientes"}
               </button>
               {r.eligible && (
                 <label>

@@ -5,6 +5,8 @@ mod fsops;
 mod inventory;
 mod provision;
 mod recovery;
+#[cfg(test)]
+mod recycle_probe;
 mod scopes;
 mod storage_scan;
 mod store;
@@ -176,7 +178,7 @@ async fn initialize(app: tauri::AppHandle, action: String) -> Result<String> {
         fs::create_dir_all(&base).map_err(|e| e.to_string())?;
         let guard = Dir::pin_app_data(&base)?;
         let existing = base
-            .join("workspace-v7.sqlite3")
+            .join("workspace-v8.sqlite3")
             .try_exists()
             .map_err(|e| e.to_string())?;
         let mut source = None;
@@ -259,6 +261,10 @@ fn main() {
             admin::retire_job,
             scopes::append_scope,
             scopes::new_scope_job,
+            inventory::cleanup::storage_summary,
+            inventory::cleanup::cleanup_review,
+            inventory::cleanup::open_recycle_bin,
+            inventory::storage_children,
             inventory::storage_list,
             inventory::storage_scan,
             inventory::storage_cancel,
