@@ -444,6 +444,42 @@ fn view(lab: &Lab, db: &Connection, client: i64) -> Result<Vec<Row>> {
     }
     Ok(rows)
 }
+#[derive(Serialize)]
+pub struct Assessment {
+    path: String,
+    state: String,
+    reason: String,
+    risk: String,
+    eligible: bool,
+}
+
+fn job_assessments(db: &Connection, client: i64, job: i64) -> Result<Vec<Assessment>> {
+    let tx = db.unchecked_transaction().map_err(err)?;
+    crate::delivery::require_job(&tx, client, job)?;
+    let rows = list(&tx, client)?;
+    tx.commit().map_err(err)?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| row.claims.iter().any(|claim| claim.job == job))
+        .map(|row| Assessment {
+            path: row.path,
+            state: row.state,
+            reason: row.reason,
+            risk: row.risk,
+            eligible: row.eligible,
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub async fn storage_assessment(
+    lab: State<'_, Lab>,
+    client: i64,
+    job: i64,
+) -> Result<Vec<Assessment>> {
+    job_assessments(&store::connect(&lab.db)?, client, job)
+}
+
 #[tauri::command]
 pub async fn storage_list(lab: State<'_, Lab>, client: i64) -> Result<Vec<Row>> {
     view(&lab, &store::connect(&lab.db)?, client)

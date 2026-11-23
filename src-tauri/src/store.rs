@@ -31,6 +31,8 @@ pub struct Job {
     pub scopes: String,
     pub link_id: Option<i64>,
     pub unverified: bool,
+    pub source_id: Option<i64>,
+    pub relation_kind: Option<String>,
 }
 
 pub fn connect(path: &Path) -> Result<Connection> {
@@ -52,7 +54,7 @@ pub fn init(path: &Path) -> Result<()> {
     let version: i64 = tx
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(err)?;
-    if version > 9 {
+    if version > 10 {
         return Err("Versión de base de datos más reciente.".into());
     }
     if version == 0 {
@@ -89,6 +91,10 @@ pub fn init(path: &Path) -> Result<()> {
     }
     if version < 9 {
         tx.execute_batch(include_str!("../sql/v9.sql"))
+            .map_err(err)?;
+    }
+    if version < 10 {
+        tx.execute_batch(include_str!("../sql/v10.sql"))
             .map_err(err)?;
     }
     tx.commit().map_err(err)
@@ -129,7 +135,7 @@ pub fn jobs(db: &Connection, client: i64) -> Result<Vec<Job>> {
             EXISTS(SELECT 1 FROM deliveries d LEFT JOIN verifications v ON d.id=v.delivery_id WHERE d.client_id=j.client_id AND d.job_id=j.id AND d.revision_id IS j.current_revision AND v.delivery_id IS NULL),
             j.current_revision,j.close_rule,
             (SELECT CASE WHEN v.delivery_id IS NULL THEN 'delivered' ELSE 'verified' END FROM deliveries d LEFT JOIN verifications v ON v.delivery_id=d.id WHERE d.client_id=j.client_id AND d.job_id=j.id AND d.revision_id IS NOT j.current_revision ORDER BY d.delivered_on DESC,d.id DESC LIMIT 1)
-            FROM job_cycles j WHERE j.client_id=? ORDER BY j.id DESC",
+            , rel.source_id, rel.kind FROM job_cycles j LEFT JOIN job_relations rel ON rel.job_id=j.id AND rel.client_id=j.client_id WHERE j.client_id=? ORDER BY j.id DESC",
         )
         .map_err(err)?;
     let rows = q
@@ -155,6 +161,8 @@ pub fn jobs(db: &Connection, client: i64) -> Result<Vec<Job>> {
                 current_revision: r.get(17)?,
                 close_rule: r.get(18)?,
                 historical_delivery: r.get(19)?,
+                source_id: r.get(20)?,
+                relation_kind: r.get(21)?,
             })
         })
         .map_err(err)?;

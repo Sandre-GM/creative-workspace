@@ -335,3 +335,129 @@ fn v8_history_migrates_once_without_inventing_a_transfer() {
     assert!(list(&db, c).unwrap()[0].retired.is_none());
     assert_eq!(bytes, fs::read(old).unwrap());
 }
+
+#[test]
+fn four_marked_jobs_two_eligible_folders_with_two_historical_cycles() {
+    let (_temp, lab, c) = fixture();
+    let db = store::connect(&lab.db).unwrap();
+    for name in ["Folleto", "Tarjeta", "Portada", "Guía"] {
+        let (id, _) = job(&lab, c, name, 4);
+        verified(&db, c, id);
+        if matches!(name, "Portada" | "Guía") {
+            let rev = crate::recovery::add(&lab, c, id, "Corrección histórica", None).unwrap();
+            store::update_state(&db, c, id, "production", "finished").unwrap();
+            db.execute("INSERT INTO deliveries(client_id,job_id,revision_id,delivered_on,medium,notes,token) VALUES (?,?,?,'2026-01-02','Otro','','segunda')",params![c,id,rev]).unwrap();
+            crate::delivery::verify(&db, c, id, db.last_insert_rowid(), "Muestra").unwrap();
+        }
+    }
+    fixture_scan(&lab, c, &AtomicBool::new(false)).unwrap();
+    assert_eq!(
+        store::jobs(&db, c)
+            .unwrap()
+            .iter()
+            .filter(|j| j.retention == "review")
+            .count(),
+        4
+    );
+    let rows = list(&db, c).unwrap();
+    assert_eq!(rows.iter().filter(|r| r.eligible).count(), 2);
+    let blocked: Vec<_> = rows.iter().filter(|r| r.claims.len() == 2).collect();
+    assert_eq!(blocked.len(), 2);
+    let id = blocked[0].claims[0].job;
+    let explanation = job_assessments(&db, c, id).unwrap();
+    assert_eq!(explanation.len(), 1);
+    assert_eq!(explanation[0].reason, blocked[0].reason);
+    assert!(job_assessments(&db, c + 1, id).is_err());
+    assert!(blocked
+        .iter()
+        .all(|r| !r.eligible && r.reason.contains("misma ruta")));
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r.eligible)
+            .map(|r| r.bytes.unwrap())
+            .sum::<i64>(),
+        8
+    );
+}
+
+#[test]
+fn closed_source_and_later_adjustment_have_independent_deliveries_and_eligibility() {
+    let (_tmp, lab, c) = fixture();
+    let mut db = store::connect(&lab.db).unwrap();
+    let day = chrono::Local::now();
+    let draft = |kind: &str, source| crate::scopes::Draft {
+        title: "Pieza editorial".into(),
+        priority: Some(2),
+        kind: kind.into(),
+        job: source,
+        folder: true,
+    };
+    let (_, created) = crate::scopes::save(
+        &mut db,
+        c,
+        "00000000-0000-0000-0000-000000000001",
+        "Original",
+        &[draft("new", None)],
+        day - chrono::Duration::days(1),
+    )
+    .unwrap();
+    let original = created[0];
+    lab.provision(original).unwrap();
+    for status in ["active", "review", "waiting", "active"] {
+        store::update_state(&db, c, original, "production", status).unwrap();
+    }
+    verified(&db, c, original);
+    let token = "00000000-0000-0000-0000-000000000002";
+    let (scope, created) = crate::scopes::save(
+        &mut db,
+        c,
+        token,
+        "Nueva solicitud",
+        &[draft("adjustment", Some(original))],
+        day,
+    )
+    .unwrap();
+    let adjustment = created[0];
+    lab.provision(adjustment).unwrap();
+    assert_ne!(
+        lab.folders(original).unwrap()[2].path,
+        lab.folders(adjustment).unwrap()[2].path
+    );
+    assert_eq!(
+        crate::scopes::save(
+            &mut db,
+            c,
+            token,
+            "Nueva solicitud",
+            &[draft("adjustment", Some(original))],
+            day
+        )
+        .unwrap(),
+        (scope, vec![])
+    );
+    let jobs = store::jobs(&db, c).unwrap();
+    assert_eq!(jobs[0].source_id, Some(original));
+    assert_eq!(jobs[0].delivery, "none");
+    assert_eq!(jobs[1].delivery, "verified");
+    assert_eq!(jobs[1].production, "finished");
+    assert!(jobs[1].link_id.is_some());
+    assert!(jobs.iter().all(|j| j.current_revision.is_none()));
+    let history = crate::scopes::list(&db, c).unwrap();
+    assert_eq!(history[0].items[0].job, adjustment);
+    assert_eq!(history[0].items[0].kind, "adjustment");
+    fixture_scan(&lab, c, &AtomicBool::new(false)).unwrap();
+    assert_eq!(
+        list(&db, c).unwrap().iter().filter(|r| r.eligible).count(),
+        1
+    );
+    verified(&db, c, adjustment);
+    fixture_scan(&lab, c, &AtomicBool::new(false)).unwrap();
+    drop(db);
+    let db = store::connect(&lab.db).unwrap();
+    assert_eq!(
+        list(&db, c).unwrap().iter().filter(|r| r.eligible).count(),
+        2
+    );
+    let jobs = store::jobs(&db, c).unwrap();
+    assert_ne!(jobs[0].link_id, jobs[1].link_id);
+}

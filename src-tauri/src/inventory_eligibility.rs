@@ -10,6 +10,15 @@ pub(super) fn evaluate(row: &Row, shared: bool) -> &'static str {
     if row.kind == "Fecha" {
         return "Contenedor de fecha. Evalúa sus encargos por separado.";
     }
+    if row.state == "Ruta no encontrada" {
+        return "La ruta registrada no se encontró en el último análisis.";
+    }
+    if row.state == "Inaccesible" {
+        return "No se pudo acceder a la carpeta en el último análisis.";
+    }
+    if row.state == "Parcial" {
+        return "La medición quedó incompleta. Consulta los elementos omitidos y repite el análisis.";
+    }
     if row.state != "Disponible" {
         return "Disponibilidad o medición sin confirmar.";
     }
@@ -41,7 +50,7 @@ pub(super) fn evaluate(row: &Row, shared: bool) -> &'static str {
         return "Falta la verificación manual requerida.";
     }
     if row.claims.len() > 1 {
-        return "La carpeta conserva materiales de varios ciclos. Revisar su contenido compartido.";
+        return "La misma ruta está vinculada al original o a varias revisiones históricas. Revisar los materiales de cada ciclo.";
     }
     let Some(verified) = c.verified else {
         return "Sin fecha de verificación para comparar los archivos.";

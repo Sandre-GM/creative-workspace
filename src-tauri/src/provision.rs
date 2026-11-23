@@ -38,12 +38,33 @@ impl Lab {
         let names = q
             .query_map(params![client_id, day], |r| r.get::<_, String>(0))
             .map_err(store::err)?;
-        let reserved = names
+        let mut reserved = names
             .map(|n| n.map(|s| s.to_uppercase()))
             .collect::<rusqlite::Result<std::collections::HashSet<_>>>()
             .map_err(store::err)?;
         drop(q);
+        // A missing historical revision directory still reserves its original location.
+        let mut revisions = tx.prepare("SELECT relative_folder FROM revisions WHERE client_id=? AND relative_folder IS NOT NULL").map_err(store::err)?;
+        let mut reserved_day = false;
+        for row in revisions
+            .query_map([client_id], |r| r.get::<_, String>(0))
+            .map_err(store::err)?
+        {
+            let path = row.map_err(store::err)?;
+            let mut parts = path.split(['\\', '/']);
+            if parts.next() == Some(day.as_str()) {
+                let Some(first) = parts.next() else {
+                    reserved_day = true;
+                    continue;
+                };
+                reserved.insert(first.to_uppercase());
+            }
+        }
+        drop(revisions);
         let result = (|| -> Result<String> {
+            if reserved_day {
+                return Err("La carpeta de fecha pertenece a una revisión histórica.".into());
+            }
             fsops::name(&title)?;
             let arena = Dir::pin(&self.arena)?;
             let client = arena.child(&root, false)?;

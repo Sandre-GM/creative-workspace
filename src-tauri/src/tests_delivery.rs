@@ -206,7 +206,7 @@ fn invalid_restore_never_activates_partial_database() {
     let wrong = temp.path().join("otra.sqlite3");
     fs::write(&wrong, b"ficticio").unwrap();
     assert!(upgrade::prepare(temp.path(), Some(&wrong)).is_err());
-    assert!(!temp.path().join("workspace-v9.sqlite3").exists());
+    assert!(!temp.path().join("workspace-v10.sqlite3").exists());
     assert_eq!(fs::read(&wrong).unwrap(), b"ficticio");
 }
 #[test]
@@ -333,7 +333,7 @@ fn locked_import_can_retry_without_activating_empty_spaces() {
     let db = store::connect(&old).unwrap();
     db.execute_batch("BEGIN EXCLUSIVE").unwrap();
     assert!(upgrade::prepare(temp.path(), Some(&old)).is_err());
-    assert!(!temp.path().join("workspace-v9.sqlite3").exists());
+    assert!(!temp.path().join("workspace-v10.sqlite3").exists());
     db.execute_batch("ROLLBACK").unwrap();
     let path = upgrade::prepare(temp.path(), Some(&old)).unwrap();
     assert_eq!(
@@ -474,17 +474,18 @@ fn scope_additions_preserve_history_isolation_and_retry_identity() {
     .unwrap();
     assert!(scopes::append(&mut db, c, scope, j, false, None).is_err());
     let new = scopes::Addition {
+        relation: None,
         name: "Nuevo".into(),
         folder: false,
         token: token.into(),
     };
-    let new_id = scopes::create_in_scope(&mut db, c, scope, &new).unwrap();
+    let new_id = scopes::create_in_scope(&mut db, c, Some(scope), &new).unwrap();
     assert_eq!(
-        scopes::create_in_scope(&mut db, c, scope, &new).unwrap(),
+        scopes::create_in_scope(&mut db, c, Some(scope), &new).unwrap(),
         new_id
     );
     let other = store::add_client(&db, "Cliente B", "Demo2").unwrap();
-    assert!(scopes::create_in_scope(&mut db, other, scope, &new).is_err());
+    assert!(scopes::create_in_scope(&mut db, other, Some(scope), &new).is_err());
     assert!(store::jobs(&db, other).unwrap().is_empty());
     assert_eq!(
         scopes::save(

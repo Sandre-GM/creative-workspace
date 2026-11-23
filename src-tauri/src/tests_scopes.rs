@@ -255,3 +255,124 @@ fn mixed_scope_returns_warning_for_missing_revision_without_recreating_it() {
         1
     );
 }
+
+#[test]
+fn based_on_is_repeatable_and_rejects_cycles_and_cross_client_references() {
+    let (_tmp, lab, c) = tests::fixture();
+    let mut db = store::connect(&lab.db).unwrap();
+    let source = store::insert_job(&db, c, "11-20-26", "Original", false).unwrap();
+    let mut input = scopes::Addition {
+        name: "Ilustración".into(),
+        token: A.into(),
+        folder: true,
+        relation: Some(scopes::Relation {
+            source,
+            kind: "adjustment".into(),
+        }),
+    };
+    assert!(scopes::create_in_scope(&mut db, c, None, &input).is_err());
+    input.relation.as_mut().unwrap().kind = "based_on".into();
+    let other = store::add_client(&db, "Otro", "Otro").unwrap();
+    assert!(scopes::create_in_scope(&mut db, other, None, &input).is_err());
+    let id = scopes::create_in_scope(&mut db, c, None, &input).unwrap();
+    assert_eq!(
+        scopes::create_in_scope(&mut db, c, None, &input).unwrap(),
+        id
+    );
+    assert!(db
+        .execute(
+            "INSERT INTO job_relations VALUES (?,?,?,'based_on')",
+            params![c, source, id]
+        )
+        .is_err());
+    assert!(db
+        .execute(
+            "UPDATE job_relations SET source_id=job_id WHERE job_id=?",
+            [id]
+        )
+        .is_err());
+    assert_eq!(store::jobs(&db, c).unwrap().len(), 2);
+    assert!(store::jobs(&db, other).unwrap().is_empty());
+}
+
+#[test]
+fn new_folder_respects_missing_historical_revision_path() {
+    let (_tmp, lab, c) = tests::fixture();
+    let db = store::connect(&lab.db).unwrap();
+    let old = store::insert_job(&db, c, "11-19-26", "Anterior", false).unwrap();
+    db.execute("INSERT INTO revisions(client_id,job_id,title,created,relative_folder) VALUES (?,?,'Anterior','2026-11-20','11-20-26/Portada/Capas')",params![c,old]).unwrap();
+    let id = store::insert_job(&db, c, "11-20-26", "Portada", true).unwrap();
+    lab.provision(id).unwrap();
+    let dirs = lab.folders(id).unwrap();
+    assert!(!dirs[2].path.join("Portada").exists());
+    assert_ne!(dirs[3].path.file_name().unwrap(), "Portada");
+}
+
+#[test]
+fn v9_backup_preserves_original_scope_revision_deliveries_and_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let original = tmp.path().join("workspace-v9.sqlite3");
+    let db = rusqlite::Connection::open(&original).unwrap();
+    for schema in [
+        include_str!("../sql/schema.sql"),
+        include_str!("../sql/v2.sql"),
+        include_str!("../sql/v3.sql"),
+        include_str!("../sql/v4.sql"),
+        include_str!("../sql/v5.sql"),
+        include_str!("../sql/v6.sql"),
+        include_str!("../sql/v7.sql"),
+        include_str!("../sql/v8.sql"),
+        include_str!("../sql/v9.sql"),
+    ] {
+        db.execute_batch(schema).unwrap();
+    }
+    let c = store::add_client(&db, "Muestra", "Demo").unwrap();
+    let j = store::insert_job(&db, c, "11-20-26", "Portada", true).unwrap();
+    db.execute(
+        "UPDATE jobs SET folder='Portada',status='ready' WHERE id=?",
+        [j],
+    )
+    .unwrap();
+    db.execute("INSERT INTO scopes(client_id,token,original,created) VALUES (?,'demo','Texto íntegro','2026-11-20')",[c]).unwrap();
+    let scope = db.last_insert_rowid();
+    for position in [0, 1] {
+        db.execute(
+            "INSERT INTO scope_items VALUES (?,?,?,?, 'revision','Ajuste',2)",
+            params![c, scope, position, j],
+        )
+        .unwrap();
+        let rev: i64 = db
+            .query_row(
+                "SELECT id FROM revisions WHERE scope_id=? AND position=?",
+                params![scope, position],
+                |r| r.get(0),
+            )
+            .unwrap();
+        db.execute("INSERT INTO deliveries(client_id,job_id,revision_id,delivered_on,medium,notes,token,url) VALUES (?,?,?,'2026-11-20','Otro','',?,'https://example.invalid/muestra')",params![c,j,rev,position.to_string()]).unwrap();
+    }
+    drop(db);
+    let before = fs::read(&original).unwrap();
+    let path =
+        upgrade::prepare(tmp.path(), upgrade::legacy(tmp.path()).unwrap().as_deref()).unwrap();
+    assert_eq!(before, fs::read(&original).unwrap());
+    assert_eq!(path, upgrade::prepare(tmp.path(), None).unwrap());
+    let db = store::connect(&path).unwrap();
+    let scope = scopes::list(&db, c).unwrap().remove(0);
+    assert_eq!(scope.original, "Texto íntegro");
+    assert_eq!(scope.items.len(), 2);
+    let jobs = store::jobs(&db, c).unwrap();
+    assert_eq!(jobs[0].folder.as_deref(), Some("Portada"));
+    assert!(jobs[0].source_id.is_none());
+    let links:i64=db.query_row("SELECT COUNT(*) FROM deliveries d JOIN revisions r ON r.id=d.revision_id AND r.job_id=d.job_id WHERE d.url='https://example.invalid/muestra'",[],|r|r.get(0)).unwrap();
+    assert_eq!(links, 2);
+    let backup = fs::read_dir(tmp.path())
+        .unwrap()
+        .flatten()
+        .find(|e| e.file_name().to_string_lossy().starts_with("respaldo-"))
+        .unwrap();
+    let v: i64 = store::connect(&backup.path())
+        .unwrap()
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(v, 9);
+}

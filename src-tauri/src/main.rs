@@ -178,7 +178,7 @@ async fn initialize(app: tauri::AppHandle, action: String) -> Result<String> {
         fs::create_dir_all(&base).map_err(|e| e.to_string())?;
         let guard = Dir::pin_app_data(&base)?;
         let existing = base
-            .join("workspace-v9.sqlite3")
+            .join("workspace-v10.sqlite3")
             .try_exists()
             .map_err(|e| e.to_string())?;
         let mut source = None;
@@ -273,6 +273,7 @@ fn main() {
             inventory::cleanup::open_recycle_bin,
             inventory::recycle_lab::launch_lab,
             inventory::storage_children,
+            inventory::storage_assessment,
             inventory::storage_list,
             inventory::storage_scan,
             inventory::storage_cancel,
