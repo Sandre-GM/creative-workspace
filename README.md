@@ -1,18 +1,18 @@
-# Creative Workspace · PoC 0.4.1
+# Creative Workspace · PoC 0.4.2
 
 Aplicación local para Windows x64. Cada cliente tiene su espacio, scopes, encargos, revisiones, entregas y decisiones de conservación. La etiqueta estable publicada es `v0.2.0`. El desarrollo de esta versión corresponde a `dev/poc-0.4`. Licencia [MIT](LICENSE).
 
-## Primer inicio de 0.4.1
+## Primer inicio de 0.4.2
 
 Cierra la versión anterior, extrae el ZIP y abre `bin/CreativeWorkspace.exe`. Requiere Windows x64 y WebView2. [Instalación desde el código](docs/instalacion.md).
 
 Selecciona **Continuar con mis espacios** para importar los registros anteriores detectados automáticamente. En un equipo nuevo aparece **Empezar**. **Elegir un respaldo anterior** sirve para recuperar voluntariamente una copia de Creative Workspace. Si aparece un error, cierra cualquier otra instancia que esté usando los datos y pulsa **Reintentar**.
 
-La aplicación conserva la base anterior y crea un respaldo consistente `respaldo-*.sqlite3` antes de migrar una copia. La base activa de esta versión es `workspace-v8.sqlite3` en el directorio local de `org.creativeworkspace.poc`. El respaldo cubre registros administrativos. Los materiales permanecen en sus carpetas. Las versiones anteriores y la nueva dejan de compartir cambios después de la migración.
+La aplicación conserva la base anterior y crea un respaldo consistente `respaldo-*.sqlite3` antes de migrar una copia. La base activa de esta versión es `workspace-v9.sqlite3` en el directorio local de `org.creativeworkspace.poc`. El respaldo cubre registros administrativos. Los materiales permanecen en sus carpetas. Las versiones anteriores y la nueva dejan de compartir cambios después de la migración.
 
 ## Estado de la entrega
 
-La 0.4.1 es una compilación de evaluación. Calcula el total lógico desde la raíz y permite revisar una selección contra las huellas de su último análisis. **Enviar a Papelera** está bloqueado en este ejecutable. El adaptador nativo está aislado en una prueba que solo construye materiales ficticios. [Resultados y criterios para habilitar la retirada](docs/poc-0.4.1.md).
+La 0.4.2 es una compilación de validación. En Archivos, **Comprobar selección** muestra el resultado por carpeta y conserva abierto el diálogo. **Validar Papelera con una muestra ficticia** abre un laboratorio independiente con su propia base, un encargo de prueba y un testigo. El traslado de encargos del espacio de trabajo continúa deshabilitado. El ZIP incluye un acceso directo al mismo ensayo. [Procedimiento para Windows 11, diagnóstico y pruebas](docs/poc-0.4.2.md).
 
 ## Archivos y almacenamiento
 

@@ -1,6 +1,6 @@
 # Instalación desde Git en Windows 11
 
-Usa una copia de trabajo del repositorio. Desde PowerShell, sitúate en la carpeta que contiene `package.json`. Para reproducir la entrega exacta en una copia limpia, ejecuta `git switch --detach v0.2.0`. Para desarrollar la siguiente fase, usa `git switch dev/poc-0.3`.
+Usa una copia de trabajo del repositorio. Desde PowerShell, sitúate en la carpeta que contiene `package.json`. La rama de esta compilación es `dev/poc-0.4`. El directorio `codigo` del paquete contiene el código exacto para compilarla.
 
 ## Herramientas
 

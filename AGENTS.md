@@ -47,3 +47,7 @@ Mantén el análisis limitado a las carpetas ficticias del laboratorio. Usa iden
 ## PoC 0.4.1
 
 Trabaja en dev/poc-0.4. El total lógico procede del recorrido de la raíz y la evidencia SHA-256 pertenece a una observación concreta. Conserva los bloqueos nativos incluso si la interfaz envía IDs manipulados. La prueba de Papelera crea su propio origen ficticio. Nunca le agregues un argumento de ruta ni la expongas mediante IPC. Antes de habilitar un ejecutor, demuestra el aislamiento del laboratorio, la revalidación durante el traslado y los resultados parciales y de reinicio. Consulta docs/poc-0.4.1.md.
+
+## PoC 0.4.2
+
+El IPC de validación inicia un proceso sin argumentos de datos. El proceso crea su propia muestra y base de datos antes de pedir confirmación. Mantén privada la función que recibe la ruta para el Shell. Cualquier prueba de aceptación debe usar el mismo comprobador, adaptador y verificación de restauración que el ejecutable. Conserva el identificador de la solicitud de comprobación durante reintentos. El silencio del Shell, la ausencia de una ruta y un intento pendiente nunca constituyen evidencia de traslado. [Protocolo de validación](docs/poc-0.4.2.md).

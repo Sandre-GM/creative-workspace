@@ -288,3 +288,50 @@ fn v7_backup_preserves_protected_inventory_and_observations() {
     assert_eq!(store::jobs(&db, c).unwrap()[0].delivery, "verified");
     assert_eq!(fs::read(&old).unwrap(), before);
 }
+
+#[test]
+fn v8_history_migrates_once_without_inventing_a_transfer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let old = tmp.path().join("workspace-v8.sqlite3");
+    let db = Connection::open(&old).unwrap();
+    for schema in [
+        include_str!("../sql/schema.sql"),
+        include_str!("../sql/v2.sql"),
+        include_str!("../sql/v3.sql"),
+        include_str!("../sql/v4.sql"),
+        include_str!("../sql/v5.sql"),
+        include_str!("../sql/v6.sql"),
+        include_str!("../sql/v7.sql"),
+        include_str!("../sql/v8.sql"),
+    ] {
+        db.execute_batch(schema).unwrap();
+    }
+    let c = store::add_client(&db, "Prueba", "Demo").unwrap();
+    db.execute("INSERT INTO storage_paths(client_id,relative,checked,state,risk) VALUES (?,'Prueba','2026-01-01','Disponible','')",[c]).unwrap();
+    let id = db.last_insert_rowid();
+    for reason in [
+        "Contenido comprobado. Envío bloqueado hasta validar la identidad",
+        "Recurso protegido.",
+    ] {
+        db.execute("INSERT INTO cleanup_history(client_id,folder_id,path,started,result,detail) VALUES(?,?,'Prueba','2026-01-01','Bloqueada',?)",params![c,id,reason]).unwrap();
+    }
+    drop(db);
+    let bytes = fs::read(&old).unwrap();
+    assert_eq!(
+        crate::upgrade::legacy(tmp.path()).unwrap(),
+        Some(old.clone())
+    );
+    let active = crate::upgrade::prepare(tmp.path(), Some(&old)).unwrap();
+    store::init(&active).unwrap();
+    let db = store::connect(&active).unwrap();
+    let events: String = db
+        .query_row(
+            "SELECT group_concat(result,'/') FROM (SELECT result FROM cleanup_history ORDER BY id)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(events, "Comprobación correcta/Comprobación bloqueada");
+    assert!(list(&db, c).unwrap()[0].retired.is_none());
+    assert_eq!(bytes, fs::read(old).unwrap());
+}

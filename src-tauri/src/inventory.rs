@@ -2,6 +2,8 @@
 pub(crate) mod cleanup;
 #[path = "inventory_eligibility.rs"]
 mod eligibility;
+#[path = "recycle_lab.rs"]
+pub(crate) mod recycle_lab;
 #[cfg(test)]
 #[path = "tests_inventory.rs"]
 mod tests;
@@ -310,12 +312,14 @@ fn observe(
 fn scan(lab: &Lab, client: i64, cancel: &AtomicBool) -> Result<()> {
     match storage_scan::SyncRoots::read() {
         Ok(roots) => scan_with_roots(lab, client, cancel, &roots, None),
-        Err(_) => scan_with_roots(
+        Err(e) => scan_with_roots(
             lab,
             client,
             cancel,
             &storage_scan::SyncRoots::default(),
-            Some("Windows no permitió comprobar todas las raíces sincronizadas."),
+            Some(&format!(
+                "No se pudieron comprobar las raíces sincronizadas. {e}"
+            )),
         ),
     }
 }

@@ -44,7 +44,7 @@ pub async fn storage_summary(lab: State<'_, Lab>, client: i64) -> Result<Summary
         history,
     })
 }
-fn audit_folder(
+pub(super) fn audit_folder(
     lab: &Lab,
     db: &Connection,
     client: i64,
@@ -74,7 +74,10 @@ fn audit_folder(
         roots,
         true,
     )?;
-    if measurement.skipped != 0 || measurement.digest.as_ref() != Some(&digest) {
+    if measurement.skipped != 0 || !measurement.risk.is_empty() {
+        return Err(format!("Lectura incompleta. {}", measurement.risk));
+    }
+    if measurement.digest.as_ref() != Some(&digest) {
         return Err("El contenido o su identidad cambió. Repite el análisis.".into());
     }
     Ok(())
@@ -84,7 +87,25 @@ pub struct Selection {
     id: i64,
     checked: String,
 }
-fn review(lab: &Lab, client: i64, selection: Vec<Selection>) -> Result<Vec<String>> {
+#[derive(Serialize)]
+pub struct Outcome {
+    id: i64,
+    status: String,
+    detail: String,
+}
+fn review(
+    lab: &Lab,
+    client: i64,
+    selection: Vec<Selection>,
+    request: &str,
+    action: &str,
+) -> Result<Vec<Outcome>> {
+    if request.len() != 36
+        || !request.bytes().all(|b| b == b'-' || b.is_ascii_hexdigit())
+        || !["review", "cancel", "simulate"].contains(&action)
+    {
+        return Err("Solicitud inválida.".into());
+    }
     if selection.is_empty() || selection.len() > 100 {
         return Err("Selecciona entre una y cien carpetas.".into());
     }
@@ -114,20 +135,58 @@ fn review(lab: &Lab, client: i64, selection: Vec<Selection>) -> Result<Vec<Strin
             .into_iter()
             .find(|r| r.id == item.id)
             .ok_or("La carpeta no pertenece al cliente.")?;
-        let reason = if !row.eligible {
-            row.reason.clone()
+        let stamp = format!("{action}/{request}");
+        let existing=tx.query_row("SELECT result,detail FROM cleanup_history WHERE client_id=? AND folder_id=? AND request_id=?",params![client,row.id,stamp],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)?;
+        let (status, detail) = if let Some(old) = existing {
+            old
         } else {
-            const UNVALIDATED:&str="Contenido comprobado. Envío bloqueado hasta validar la identidad durante el traslado nativo y la Papelera en el laboratorio.";
-            match storage_scan::SyncRoots::read()
-                .and_then(|roots| audit_folder(lab, &tx, client, &row, &item.checked, &roots))
-            {
-                Ok(()) => UNVALIDATED.into(),
-                Err(e) => e,
-            }
+            let (status, detail) = match action {
+                "cancel" => (
+                    "Operación cancelada",
+                    "El usuario canceló la revisión antes de cualquier traslado.".into(),
+                ),
+                "simulate" => (
+                    "Simulación",
+                    "Selección incluida en la vista previa.".into(),
+                ),
+                _ if !row.eligible && !row.risk.is_empty() => (
+                    "Error de acceso o ubicación",
+                    format!("{} Revisa la ubicación y analiza de nuevo.", row.risk),
+                ),
+                _ if !row.eligible => (
+                    "Comprobación bloqueada",
+                    format!(
+                        "{} Revisa el encargo y actualiza el inventario.",
+                        row.reason
+                    ),
+                ),
+                _ => match storage_scan::SyncRoots::read()
+                    .and_then(|roots| audit_folder(lab, &tx, client, &row, &item.checked, &roots))
+                {
+                    Ok(()) => (
+                        "Comprobación correcta",
+                        "Contenido e identidad coinciden. El traslado de encargos sigue bloqueado."
+                            .into(),
+                    ),
+                    Err(e) if e.contains("cambió") => (
+                        "Modificada desde el análisis",
+                        format!("{e} Analiza de nuevo."),
+                    ),
+                    Err(e) => (
+                        "Error de acceso o ubicación",
+                        format!("{e} Revisa la disponibilidad y repite el análisis."),
+                    ),
+                },
+            };
+            tx.execute("INSERT INTO cleanup_history(client_id,folder_id,path,job_id,started,result,detail,bytes,request_id) VALUES (?,?,?,?,?,?,?,?,?)",params![client,row.id,row.path,row.claims.first().map(|c|c.job),chrono::Utc::now().to_rfc3339(),status,detail,row.bytes,stamp]).map_err(err)?;
+            (status.to_owned(), detail)
         };
-        tx.execute("INSERT INTO cleanup_history(client_id,folder_id,path,job_id,started,result,detail,bytes) VALUES (?,?,?,?,?,'Bloqueada',?,?)",params![client,row.id,row.path,row.claims.first().map(|c|c.job),chrono::Utc::now().to_rfc3339(),reason,row.bytes]).map_err(err)?;
         tx.commit().map_err(err)?;
-        messages.push(format!("{} · {}", row.path, reason));
+        messages.push(Outcome {
+            id: item.id,
+            status,
+            detail,
+        });
     }
     Ok(messages)
 }
@@ -136,10 +195,14 @@ pub async fn cleanup_review(
     app: tauri::AppHandle,
     client: i64,
     selection: Vec<Selection>,
-) -> Result<Vec<String>> {
-    tauri::async_runtime::spawn_blocking(move || review(&app.state::<Lab>(), client, selection))
-        .await
-        .map_err(|e| e.to_string())?
+    request: String,
+    action: String,
+) -> Result<Vec<Outcome>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        review(&app.state::<Lab>(), client, selection, &request, &action)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 pub fn open_recycle_bin() -> Result<()> {
@@ -206,17 +269,76 @@ mod tests {
                 id: row.id,
                 checked: row.checked,
             }],
+            "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+            "review",
         )
         .unwrap();
         let reopened = store::connect(&lab.db).unwrap();
-        assert_eq!(
-            reopened
-                .query_row("SELECT result FROM cleanup_history", [], |r| r
-                    .get::<_, String>(0))
-                .unwrap(),
-            "Bloqueada"
-        );
+        let status: String = reopened
+            .query_row("SELECT result FROM cleanup_history", [], |r| r.get(0))
+            .unwrap();
+        assert!([
+            "Modificada desde el análisis",
+            "Error de acceso o ubicación"
+        ]
+        .contains(&status.as_str()));
         assert!(path.exists());
         assert_eq!(fs::read(client.join("suelto")).unwrap(), b"12345");
+    }
+    #[test]
+    fn review_retries_cancel_and_concurrency_never_retire_a_folder() {
+        let (_tmp, lab, c) = crate::tests::fixture();
+        let db = store::connect(&lab.db).unwrap();
+        let job = store::insert_job(&db, c, "11-20-26", "Pendiente", true).unwrap();
+        lab.provision(job).unwrap();
+        scan_with_roots(
+            &lab,
+            c,
+            &AtomicBool::new(false),
+            &storage_scan::SyncRoots::default(),
+            None,
+        )
+        .unwrap();
+        let row = list(&db, c)
+            .unwrap()
+            .into_iter()
+            .find(|r| !r.claims.is_empty())
+            .unwrap();
+        let run = |action| {
+            review(
+                &lab,
+                c,
+                vec![Selection {
+                    id: row.id,
+                    checked: row.checked.clone(),
+                }],
+                "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+                action,
+            )
+        };
+        let lock = lab.scan.lock().unwrap();
+        assert!(run("review").is_err());
+        drop(lock);
+        for action in ["simulate", "review", "review", "cancel", "cancel"] {
+            run(action).unwrap();
+        }
+        let new = store::connect(&lab.db).unwrap();
+        let mut q = new
+            .prepare("SELECT result FROM cleanup_history ORDER BY id")
+            .unwrap();
+        let events = q
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(
+            events,
+            [
+                "Simulación",
+                "Comprobación bloqueada",
+                "Operación cancelada"
+            ]
+        );
+        assert!(lab.folders(job).is_ok());
     }
 }

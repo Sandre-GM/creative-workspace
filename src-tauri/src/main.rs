@@ -178,7 +178,7 @@ async fn initialize(app: tauri::AppHandle, action: String) -> Result<String> {
         fs::create_dir_all(&base).map_err(|e| e.to_string())?;
         let guard = Dir::pin_app_data(&base)?;
         let existing = base
-            .join("workspace-v8.sqlite3")
+            .join("workspace-v9.sqlite3")
             .try_exists()
             .map_err(|e| e.to_string())?;
         let mut source = None;
@@ -250,6 +250,13 @@ fn inspect_folder(lab: &Lab, client: i64, job: i64) -> Result<()> {
 }
 
 fn main() {
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsString::from("--validar-papelera")])
+    {
+        inventory::recycle_lab::interactive();
+        return;
+    }
     tauri::Builder::default()
         .manage(Mutex::new(()))
         .manage(inventory::Scans::default())
@@ -264,6 +271,7 @@ fn main() {
             inventory::cleanup::storage_summary,
             inventory::cleanup::cleanup_review,
             inventory::cleanup::open_recycle_bin,
+            inventory::recycle_lab::launch_lab,
             inventory::storage_children,
             inventory::storage_list,
             inventory::storage_scan,

@@ -7,6 +7,7 @@ type Claim = {
   revision: number | null;
   link: number | null;
 };
+type Outcome = { id: number; status: string; detail: string };
 type Summary = {
   total: number | null;
   warning: string;
@@ -102,6 +103,38 @@ export function Storage({
     [limit, setLimit] = useState(40);
   const [summary, setSummary] = useState<Summary | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
+  const [request, setRequest] = useState("");
+  const [results, setResults] = useState<Outcome[]>([]);
+  const [dialogError, setDialogError] = useState("");
+  async function record(action: "simulate" | "review" | "cancel", token = request) {
+    setBusy(true);
+    setDialogError("");
+    try {
+      const outcome = await invoke<Outcome[]>("cleanup_review", {
+        client, request: token, action,
+        selection: chosen.map(({id, checked}) => ({id, checked})),
+      });
+      if (action === "review") setResults(outcome);
+      setSummary(await loadSummary());
+      if (action === "cancel") dialog.current?.close();
+    } catch (e) {
+      setDialogError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  function openReview() {
+    const token = crypto.randomUUID();
+    setRequest(token);
+    setResults([]);
+    dialog.current?.showModal();
+    void record("simulate", token);
+  }
+  function closeReview() {
+    if (busy) return;
+    if (results.length) dialog.current?.close();
+    else void record("cancel");
+  }
   const loadSummary = () => invoke<Summary>("storage_summary", { client });
   useEffect(() => {
     let mounted = true;
@@ -206,7 +239,7 @@ export function Storage({
           ],
           ["Espacio candidato", formatSize(sum(candidates))],
           ["Seleccionado", formatSize(sum(chosen))],
-          ["Liberado", "0 B"],
+          ["Liberado físicamente", "Sin medición"],
         ].map(([label, value]) => (
           <div key={label}>
             <dt>{label}</dt>
@@ -240,7 +273,7 @@ export function Storage({
       )}
       <h3>Simulación de limpieza</h3>
       <p>
-        La selección usa tamaños lógicos. El espacio físico asignado depende del volumen. Enviado a Papelera en esta versión: 0 B.
+        La selección usa tamaños lógicos. El espacio físico asignado depende del volumen. La simulación conserva los archivos en su ubicación.
       </p>
 
       {!fresh && rows.length > 0 && (
@@ -269,12 +302,12 @@ export function Storage({
             Los archivos pueden cambiar después del análisis. El espacio físico
             recuperable puede diferir de la suma indicada.
           </p>
-          <button disabled={busy} onClick={() => dialog.current?.showModal()}>
+          <button disabled={busy} onClick={openReview}>
             Revisar selección
           </button>
         </details>
       )}
-      <dialog ref={dialog} aria-labelledby="review-heading">
+      <dialog ref={dialog} aria-labelledby="review-heading" onCancel={(e) => { e.preventDefault(); closeReview(); }}>
         <h2 id="review-heading">Revisar carpetas seleccionadas</h2>
         {chosen.map((r) => (
           <article key={r.id}>
@@ -288,47 +321,36 @@ export function Storage({
             <p>
               Producción finalizada · Entrega verificada · Política de revisión
             </p>
+            {results.filter((o) => o.id === r.id).map((o) => (
+              <p key={o.id} role="status"><strong>{o.status}</strong> · {o.detail}</p>
+            ))}
           </article>
         ))}
+        {dialogError && <p role="alert">{dialogError}</p>}
+        {busy && <p role="status">Procesando la selección…</p>}
         <p>
           La comprobación compara el contenido actual con la huella del
-          análisis. El traslado a Papelera está bloqueado en esta compilación.
+          análisis. El traslado de encargos está bloqueado. Puedes probar la Papelera con una muestra independiente en el laboratorio.
         </p>
         <div className="actions">
           <button
             autoFocus
             className="secondary"
-            onClick={() => dialog.current?.close()}
+            disabled={busy}
+            onClick={closeReview}
           >
-            Cancelar
+            {results.length ? "Cerrar" : "Cancelar"}
           </button>
           <button
-            disabled={busy || !fresh || !chosen.length}
-            onClick={async () => {
-              dialog.current?.close();
-              setBusy(true);
-              setError("");
-              try {
-                const results = await invoke<string[]>("cleanup_review", {
-                  client,
-                  selection: chosen.map(({ id, checked }) => ({ id, checked })),
-                });
-                setMessage(results.join(" · "));
-                setSummary(await loadSummary());
-              } catch (e) {
-                failure(e);
-              } finally {
-                select([]);
-                setFresh(false);
-                setBusy(false);
-              }
-            }}
+            disabled={busy || !fresh || !chosen.length || results.length > 0}
+            onClick={() => void record("review")}
           >
             Comprobar selección
           </button>
           <button disabled>Enviar a Papelera</button>
         </div>
       </dialog>
+      <button className="secondary" onClick={() => invoke("launch_lab").catch(failure)}>Validar Papelera con una muestra ficticia</button>
       <details>
         <summary>Historial de limpieza</summary>
         {summary?.history.length ? (

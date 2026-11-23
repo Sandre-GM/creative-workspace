@@ -55,3 +55,7 @@ La tabla storage_paths identifica una ruta relativa dentro de un cliente. Conser
 ## Esquema 8 y revisión supervisada
 
 La transacción del inventario guarda el total por cliente y la huella de cada carpeta analizada para revisión. El total se mide desde la raíz con independencia de las filas de inventario. cleanup.rs vuelve a resolver el cliente, la ruta, los vínculos y el ciclo en SQLite. Registra el resultado por carpeta. El prototipo del adaptador Shell se compila solo con las pruebas. [Seguridad, procedimiento y límites](poc-0.4.1.md).
+
+## Esquema 9 y validación independiente
+
+La migración conserva las filas de `cleanup_history` y distingue las comprobaciones antiguas mediante el detalle escrito por la 0.4.1. Un índice único por cliente, carpeta y solicitud hace idempotentes los reintentos de una misma acción. El ejecutable de validación crea una base con el mismo esquema en un laboratorio temporal exclusivo. Persiste el intento antes de llamar al Shell y confirma su resultado en una transacción por elemento. Una interrupción conserva la incertidumbre y nunca programa un nuevo traslado. [Proceso y límites](poc-0.4.2.md).

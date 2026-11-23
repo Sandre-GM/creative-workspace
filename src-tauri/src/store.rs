@@ -52,7 +52,7 @@ pub fn init(path: &Path) -> Result<()> {
     let version: i64 = tx
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(err)?;
-    if version > 8 {
+    if version > 9 {
         return Err("Versión de base de datos más reciente.".into());
     }
     if version == 0 {
@@ -85,6 +85,10 @@ pub fn init(path: &Path) -> Result<()> {
     }
     if version < 8 {
         tx.execute_batch(include_str!("../sql/v8.sql"))
+            .map_err(err)?;
+    }
+    if version < 9 {
+        tx.execute_batch(include_str!("../sql/v9.sql"))
             .map_err(err)?;
     }
     tx.commit().map_err(err)

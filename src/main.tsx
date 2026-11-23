@@ -357,7 +357,7 @@ function App({ initial }: { initial: Client[] }) {
         >
           + Nuevo espacio
         </button>
-        <footer>Laboratorio local · PoC 0.4.1</footer>
+        <footer>Laboratorio local · PoC 0.4.2</footer>
       </aside>
       <section>
         {error && (

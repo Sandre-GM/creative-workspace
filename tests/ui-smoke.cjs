@@ -56,6 +56,8 @@ function fixture() {
         case "initialize":
           if (!attempt++) throw Error("Bloqueo ficticio");
           return "ready";
+        case "cleanup_review":
+          return args.selection.map(({id}) => ({id,status:"Comprobación correcta",detail:"Muestra comprobada"}));
         case "storage_summary":
           return { total: 4096, warning: "", history: [] };
         case "storage_list":
@@ -278,13 +280,21 @@ async function exercise() {
       .querySelector("input")
       .click();
     await wait(() => find("summary", "Vista previa · 1 carpetas"));
-    if (!find("dl", "Liberado0 B"))
+    if (!find("dl", "Liberado físicamenteSin medición"))
       throw Error("La simulación indicó espacio liberado");
     fit();
     await button("Revisar selección");
     await wait(() => document.querySelector("dialog[open]"));
     if (!find("button", "Enviar a Papelera")?.disabled)
       throw Error("Traslado disponible sin validación nativa");
+    await wait(() => !find("button","Comprobar selección")?.disabled);
+    await button("Comprobar selección");
+    await wait(() => document.querySelector("dialog[open]")?.textContent.includes("Muestra comprobada"));
+    if (!find("button","Comprobar selección").disabled) throw Error("Reintento duplicado");
+    await button("Cerrar");
+    await wait(() => !document.querySelector("dialog[open]"));
+    await button("Revisar selección");
+    await wait(() => document.querySelector("dialog[open]") && !find("button","Cancelar").disabled);
     await button("Cancelar");
     await wait(() => !document.querySelector("dialog[open]"));
     await button("Quitar de la selección");

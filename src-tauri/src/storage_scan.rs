@@ -44,32 +44,91 @@ pub fn cloud_path(path: &Path) -> bool {
             .any(|n| name == *n || name.starts_with(&format!("{n} - ")))
     })
 }
+fn registry_error(stage: &str, e: io::Error) -> String {
+    format!(
+        "Consulta de sincronización · {stage} · Win32 {}. Comprueba los permisos del perfil.",
+        e.raw_os_error().unwrap_or(0)
+    )
+}
 #[derive(Default)]
 pub struct SyncRoots(Vec<std::path::PathBuf>);
 impl SyncRoots {
     pub fn read() -> Result<Self> {
-        use winreg::{enums::HKEY_LOCAL_MACHINE, RegKey};
-        let machine = RegKey::predef(HKEY_LOCAL_MACHINE);
-        let key = machine
-            .open_subkey(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager")
-            .map_err(|_| "No se pudo consultar el registro de sincronización de Windows.")?;
-        let mut roots: Vec<_> = ["OneDrive", "OneDriveCommercial", "OneDriveConsumer"]
+        Self::registry().or_else(|registry| {
+            Self::provider_catalog().map_err(|catalog| format!("{registry} {catalog}"))
+        })
+    }
+    // Microsoft's provider catalog includes legacy roots. Require every folder's path.
+    fn provider_catalog() -> Result<Self> {
+        use windows::{
+            Storage::Provider::StorageProviderSyncRootManager,
+            Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
+        };
+        let roots = std::thread::Builder::new()
+            .spawn(|| {
+                unsafe { RoInitialize(RO_INIT_MULTITHREADED) }?;
+                let result = (|| -> windows::core::Result<Vec<std::path::PathBuf>> {
+                    let all = StorageProviderSyncRootManager::GetCurrentSyncRoots()?;
+                    let mut roots = Vec::new();
+                    for index in 0..all.Size()? {
+                        let path = all.GetAt(index)?.Path()?.Path()?;
+                        roots.push(std::path::PathBuf::from(path.to_os_string()));
+                    }
+                    Ok(roots)
+                })();
+                unsafe { RoUninitialize() };
+                result
+            })
+            .map_err(|_| "No se pudo iniciar la consulta del catálogo.")?
+            .join()
+            .map_err(|_| "Catálogo de proveedores interrumpido.")?
+            .map_err(|e| {
+                format!(
+                    "Catálogo WinRT de raíces sincronizadas · HRESULT 0x{:08X}.",
+                    e.code().0 as u32
+                )
+            })?;
+        let mut roots = roots;
+        roots.extend(Self::environment());
+        if roots.iter().any(|p| !p.is_absolute()) {
+            return Err("Catálogo con una raíz desconocida.".into());
+        }
+        Ok(Self(roots.iter().map(|p| fold(p)).collect()))
+    }
+    fn environment() -> Vec<std::path::PathBuf> {
+        ["OneDrive", "OneDriveCommercial", "OneDriveConsumer"]
             .into_iter()
             .filter_map(std::env::var_os)
             .map(std::path::PathBuf::from)
-            .collect();
+            .collect()
+    }
+    fn registry() -> Result<Self> {
+        use winreg::{
+            enums::{HKEY_LOCAL_MACHINE, KEY_ENUMERATE_SUB_KEYS, KEY_QUERY_VALUE},
+            RegKey,
+        };
+        let machine = RegKey::predef(HKEY_LOCAL_MACHINE);
+        let key = machine
+            .open_subkey_with_flags(
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager",
+                KEY_ENUMERATE_SUB_KEYS,
+            )
+            .map_err(|e| registry_error("abrir catálogo de proveedores", e))?;
+        let mut roots = Self::environment();
         for name in key.enum_keys() {
-            let provider = key
-                .open_subkey(name.map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?;
-            let users = match provider.open_subkey("UserSyncRoots") {
+            let provider = name.map_err(|e| registry_error("enumerar proveedores", e))?;
+            let users = match key
+                .open_subkey_with_flags(format!(r"{provider}\UserSyncRoots"), KEY_QUERY_VALUE)
+            {
                 Ok(key) => key,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e.to_string()),
+                Err(e) => return Err(registry_error("abrir UserSyncRoots", e)),
             };
             for value in users.enum_values() {
-                let (name, _) = value.map_err(|e| e.to_string())?;
-                let dir: String = users.get_value(name).map_err(|e| e.to_string())?;
+                let (name, _) = value.map_err(|e| registry_error("enumerar raíces", e))?;
+                let dir: String = users
+                    .get_value(name)
+                    .map_err(|e| registry_error("leer raíz", e))?;
                 let path = std::path::PathBuf::from(dir);
                 if !path.is_absolute() {
                     return Err("Raíz sincronizada sin resolver.".into());
@@ -142,7 +201,7 @@ impl Measure {
         self.fingerprint ^= h.finish();
     }
 }
-fn identity(file: &fs::File) -> io::Result<((u32, u64), u32)> {
+pub(crate) fn identity(file: &fs::File) -> io::Result<((u32, u64), u32)> {
     let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
     // The handle stays owned by file, and Win32 initializes the entire output on success.
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {
@@ -352,6 +411,13 @@ fn compare_passes(mut pass: impl FnMut() -> Result<Measure>) -> Result<Measure> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reparse_and_cloud_attributes_block_even_when_combined_with_directory() {
+        for special in [0x400, 0x1000, 0x40000, 0x400000, 0x80000, 0x100000] {
+            assert!(unsafe_attrs(0x10 | special));
+        }
+        assert!(!unsafe_attrs(0x10));
+    }
     #[test]
     fn concurrent_change_or_interruption_between_passes() {
         let mut count = 0;

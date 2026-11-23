@@ -206,7 +206,7 @@ fn invalid_restore_never_activates_partial_database() {
     let wrong = temp.path().join("otra.sqlite3");
     fs::write(&wrong, b"ficticio").unwrap();
     assert!(upgrade::prepare(temp.path(), Some(&wrong)).is_err());
-    assert!(!temp.path().join("workspace-v8.sqlite3").exists());
+    assert!(!temp.path().join("workspace-v9.sqlite3").exists());
     assert_eq!(fs::read(&wrong).unwrap(), b"ficticio");
 }
 #[test]
@@ -333,7 +333,7 @@ fn locked_import_can_retry_without_activating_empty_spaces() {
     let db = store::connect(&old).unwrap();
     db.execute_batch("BEGIN EXCLUSIVE").unwrap();
     assert!(upgrade::prepare(temp.path(), Some(&old)).is_err());
-    assert!(!temp.path().join("workspace-v8.sqlite3").exists());
+    assert!(!temp.path().join("workspace-v9.sqlite3").exists());
     db.execute_batch("ROLLBACK").unwrap();
     let path = upgrade::prepare(temp.path(), Some(&old)).unwrap();
     assert_eq!(
