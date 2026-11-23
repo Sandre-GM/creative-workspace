@@ -33,6 +33,13 @@ fn payload_file(p: &Path) -> Result<fs::File> {
 pub(super) fn file_id(p: &Path) -> Result<(u32, u64)> {
     Ok(storage_scan::identity(&payload_file(p)?).map_err(err)?.0)
 }
+pub(super) fn sha(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
 pub(super) fn matches(p: &Path, id: (u32, u64), expected: &[u8]) -> Result<bool> {
     let file = payload_file(p)?;
     if storage_scan::identity(&file).map_err(err)?.0 != id {
@@ -42,7 +49,7 @@ pub(super) fn matches(p: &Path, id: (u32, u64), expected: &[u8]) -> Result<bool>
     file.take(expected.len() as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(err)?;
-    Ok(bytes == expected)
+    Ok(bytes.len() == expected.len() && bytes == expected && sha(&bytes) == sha(expected))
 }
 
 fn token(process: HANDLE) -> io::Result<OwnedHandle> {

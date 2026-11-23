@@ -2,7 +2,7 @@
 
 Aplicación local para Windows x64. Cada cliente tiene su espacio, scopes, encargos, revisiones, entregas y decisiones de conservación. La etiqueta estable publicada es `v0.2.0`. El desarrollo de esta versión corresponde a `dev/poc-0.4`. Licencia [MIT](LICENSE).
 
-**Revisión R2 del validador.** Incluye la corrección de los bloqueos de uso compartido y un informe por intento. [Pasos de prueba en Windows 11 y resultados](docs/poc-0.4.2-r2.md).
+**Validador R3.** [Guía de restauración, evidencia de integridad y pruebas de seguridad](docs/poc-0.4.2-r3.md).
 
 ## Primer inicio de 0.4.2
 

@@ -207,15 +207,24 @@ impl Fixture {
         row: &Row,
         attempt: i64,
         shell_code: Option<u32>,
+        partial: bool,
         result: &Result<String>,
     ) -> Result<()> {
         let (status, detail) = match result {
             Ok(detail) => ("Envío a Papelera confirmado", detail.as_str()),
+            Err(e) if partial => ("Operación parcial", e.as_str()),
             Err(e) if shell_code.is_some_and(shell_cancelled) && self.contents().is_ok() => {
                 ("Operación cancelada", e.as_str())
             }
             Err(e) if shell_code.is_none() => ("Comprobación bloqueada", e.as_str()),
-            Err(e) => ("Operación parcial o fallida", e.as_str()),
+            Err(e)
+                if self.contents().is_ok()
+                    && (completed_code(shell_code)
+                        || shell_code.is_some_and(|hr| (hr as i32) < 0)) =>
+            {
+                ("Operación fallida", e.as_str())
+            }
+            Err(e) => ("Resultado ambiguo", e.as_str()),
         };
         let updated=tx.execute(
             "UPDATE cleanup_history SET result=?,detail=? WHERE id=? AND client_id=? AND folder_id=? AND result=?",
@@ -251,6 +260,9 @@ impl Fixture {
                 return Err(reason);
             }
         };
+        if store::connect(&self.lab.db)?.query_row("SELECT EXISTS(SELECT 1 FROM cleanup_history WHERE job_id=? AND result IN ('Envío a Papelera confirmado','Resultado pendiente de confirmar','Resultado ambiguo','Operación parcial'))",[self.job],|r|r.get::<_,bool>(0)).map_err(err)?{
+            return Err("Existe un intento anterior que requiere consulta. No se repetirá el envío.".into())
+        }
         let row = self.scan(&roots)?;
         let mut db = store::connect(&self.lab.db)?;
         if list(&db, self.client)?
@@ -261,12 +273,16 @@ impl Fixture {
         }
         cleanup::audit_folder(&self.lab, &db, self.client, &row, &row.checked, &roots)?;
         self.contents()?;
+        let hash = diagnostic::sha(&self.payload);
         let original = self.source_id;
         self.event(
             &db,
             &row,
             "Comprobación correcta",
-            "Ubicación local confirmada. Huella vigente y testigo presentes.",
+            &format!(
+                "Muestra y testigo comprobados: {} bytes cada uno. SHA-256 {hash}.",
+                self.payload.len()
+            ),
         )?;
         let text=format!("{}\n{}\n{} bytes · 1 archivo · {}\nProducción finalizada · Entrega verificada · Revisar para limpieza.\n\n¿Enviar únicamente esta carpeta ficticia a la Papelera de Windows?",self.name,self.path.display(),self.payload.len(),row.checked);
         if prompt("Enviar muestra a Papelera", &text, MessageButtons::YesNo)
@@ -290,6 +306,7 @@ impl Fixture {
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(err)?;
         let mut shell_code = None;
+        let mut partial = false;
         let mut evidence = String::new();
         let result: Result<String> = (|| {
             let current = self.checked_root()?;
@@ -326,9 +343,10 @@ impl Fixture {
             let bin = verify_bin_identity(&target, &self.path, self.piece_id, &self.payload);
             let source = self.source_state();
             let witness = self.witness_state();
+            partial = matches!(bin, Ok(false)) && source == "ausente";
             evidence = format!(
                 "Origen {source}. Testigo {witness}. Papelera por identidad y contenido: {}.",
-                if bin.is_ok() {
+                if matches!(bin, Ok(true)) {
                     "confirmada"
                 } else if source == "presente con el archivo original" {
                     "sin confirmar (archivo en origen)"
@@ -336,16 +354,15 @@ impl Fixture {
                     "sin confirmar"
                 }
             );
-            native?;
-            bin?;
-            if self.path.try_exists().map_err(err)? || !self.witness_ok()? {
-                return Err(
-                    "Windows devolvió un elemento, pero la ubicación o el testigo no coinciden."
-                        .into(),
-                );
-            }
+            let namespace = native?;
+            confirm_transfer(
+                shell_code,
+                bin?,
+                self.path.try_exists().map_err(err)?,
+                self.witness_ok()?,
+            )?;
             Ok(format!(
-                "RecycleItem HRESULT 0x{:08X}. {evidence}",
+                "RecycleItem HRESULT 0x{:08X}. {namespace}. {evidence}",
                 shell_code.ok_or("Falta el resultado del Shell.")?
             ))
         })();
@@ -355,7 +372,7 @@ impl Fixture {
                 .unwrap_or_default();
             format!("{e} {native} {evidence}").trim().to_owned()
         });
-        self.record_result(&tx, &row, attempt, shell_code, &result)?;
+        self.record_result(&tx, &row, attempt, shell_code, partial, &result)?;
         tx.commit().map_err(err)?;
         result?;
         // Reopen SQLite before restoring to verify the retired state as well.
@@ -369,7 +386,7 @@ impl Fixture {
             return Err("Estado posterior al envío sin confirmar.".into());
         }
         cleanup::open_recycle_bin()?;
-        prompt("Restaurar la muestra",&format!("En la Papelera busca exactamente «{}», elige Restaurar y después pulsa Aceptar para comprobar el contenido.",self.name),MessageButtons::Ok);
+        prompt("Restaurar la muestra",&format!("Reciclaje confirmado. El encargo pendiente permanece intacto. En la Papelera busca exactamente «{}», elige Restaurar y después pulsa Aceptar para comprobar el contenido.",self.name),MessageButtons::Ok);
         self.contents()?;
         if storage_scan::identity(Dir::pin(&self.path)?.handle())
             .map_err(err)?
@@ -383,7 +400,7 @@ impl Fixture {
             &tx,
             &row,
             "Restauración comprobada",
-            "Identidad y contenido de la muestra y del testigo comprobados.",
+            &format!("Muestra restaurada y testigo íntegro. Identidades, {} bytes y SHA-256 {hash} comprobados.",self.payload.len()),
         )?;
         tx.execute("UPDATE storage_paths SET retired_at=NULL,state='Disponible' WHERE client_id=? AND id=?",params![self.client,row.id]).map_err(err)?;
         tx.commit().map_err(err)?;
@@ -404,7 +421,7 @@ fn verify_bin_identity(
     original: &Path,
     piece_id: (u32, u64),
     payload: &[u8],
-) -> Result<()> {
+) -> Result<bool> {
     use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
     let mut buf = vec![0u16; 32768];
     let n = unsafe {
@@ -434,10 +451,35 @@ fn verify_bin_identity(
             "La identidad original no se pudo localizar en la Papelera del volumen.".into(),
         );
     }
-    if !diagnostic::matches(&path.join(PIECE), piece_id, payload)? {
-        return Err("La muestra en Papelera no coincide con el original.".into());
+    let dir = Dir::pin(path)?;
+    if storage_scan::identity(dir.handle()).map_err(err)?.0
+        != storage_scan::identity(handle).map_err(err)?.0
+    {
+        return Err("El destino físico cambió durante la comprobación.".into());
+    }
+    let names = fs::read_dir(path)
+        .map_err(err)?
+        .map(|entry| entry.map(|e| e.file_name()))
+        .collect::<std::io::Result<Vec<_>>>()
+        .map_err(err)?;
+    if names.len() != 1 || names[0] != PIECE {
+        return Ok(false);
+    }
+    diagnostic::matches(&path.join(PIECE), piece_id, payload)
+}
+fn confirm_transfer(
+    code: Option<u32>,
+    in_bin: bool,
+    source_exists: bool,
+    witness_ok: bool,
+) -> Result<()> {
+    if !completed_code(code) || !in_bin || source_exists || !witness_ok {
+        return Err("Resultado sin confirmar. Revisa la evidencia física y el código individual antes de cualquier nuevo intento.".into());
     }
     Ok(())
+}
+fn completed_code(code: Option<u32>) -> bool {
+    matches!(code, Some(0 | 0x00270008))
 }
 fn shell_cancelled(hr: u32) -> bool {
     matches!(
@@ -452,7 +494,7 @@ fn native_recycle(
     leaf: Dir,
     code: &mut Option<u32>,
     revalidate: impl FnOnce() -> Result<()>,
-) -> Result<()> {
+) -> Result<&'static str> {
     // Keep the leaf pinned during binding. Parent pins and the identity handle outlive the call.
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED)
@@ -499,23 +541,16 @@ fn native_recycle(
                     }
                 ));
             }
-            let returned = returned.ok_or_else(|| {
-                format!(
-                    "RecycleItem · HRESULT 0x{:08X}. Sin elemento de destino.",
-                    hr.0 as u32
-                )
-            })?;
-            let dest = returned
-                .GetParent()
-                .map_err(|e| shell_error("consultar destino devuelto", e))?;
-            if dest
-                .Compare(&bin, SICHINT_CANONICAL.0 as u32)
-                .map_err(|e| shell_error("comparar destino", e))?
-                != 0
-            {
-                return Err("Windows no confirmó el destino Papelera.".into());
-            }
-            Ok(())
+            // The Shell namespace representation may be absent for an informational
+            // completion. Physical identity in the volume's recycle bin is mandatory.
+            let namespace = returned
+                .and_then(|item| item.GetParent().ok())
+                .and_then(|dest| dest.Compare(&bin, SICHINT_CANONICAL.0 as u32).ok());
+            Ok(match namespace {
+                Some(0) => "Papelera reconocida por el Shell",
+                Some(_) => "representación Shell diferente",
+                None => "destino virtual sin resolver",
+            })
         })();
         CoUninitialize();
         result
@@ -550,7 +585,7 @@ pub(crate) fn interactive() {
             })
             .unwrap_or_else(|e| format!("Validación incompleta. {e}"));
         let mut receipt = format!(
-            "Creative Workspace 0.4.2 R2 · {}\n{environment}\n{result}\n",
+            "Creative Workspace 0.4.2 R3 · {}\n{environment}\n{result}\n",
             chrono::Utc::now().to_rfc3339()
         );
         if let Ok(db) = store::connect(&base.join("laboratorio.sqlite3")) {
@@ -615,6 +650,101 @@ mod tests {
     }
 
     #[test]
+    fn journal_survives_process_restart_with_confirmed_informational_result() {
+        let tmp = temp();
+        let f = Fixture::new(tmp.path()).unwrap();
+        let row = f.scan(&storage_scan::SyncRoots::default()).unwrap();
+        let mut db = store::connect(&f.lab.db).unwrap();
+        let attempt = f
+            .event(&db, &row, PENDING, "Fixture de persistencia")
+            .unwrap();
+        let tx = db.transaction().unwrap();
+        f.record_result(
+            &tx,
+            &row,
+            attempt,
+            Some(0x00270008),
+            false,
+            &Ok("Evidencia sintética".into()),
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        drop(db);
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "inventory::recycle_lab::tests::read_journal_worker",
+                "--ignored",
+            ])
+            .env("CW_R3_TEST_DB", &f.lab.db)
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success(),
+            "{}",
+            String::from_utf8_lossy(&child.stdout)
+        );
+        assert!(String::from_utf8_lossy(&child.stdout).contains("1 passed"));
+    }
+    #[test]
+    #[ignore = "Auxiliar de lectura invocado desde la prueba de reinicio"]
+    fn read_journal_worker() {
+        let db = Connection::open_with_flags(
+            std::env::var_os("CW_R3_TEST_DB").unwrap(),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let count:i64=db.query_row("SELECT count(*) FROM cleanup_history h JOIN storage_paths s ON s.id=h.folder_id JOIN jobs j ON j.id=h.job_id WHERE h.result='Envío a Papelera confirmado' AND s.retired_at IS NOT NULL AND j.availability='missing'",[],|r|r.get(0)).unwrap();
+        assert_eq!(count, 1);
+    }
+    #[test]
+    fn long_unicode_fixture_detects_byte_change() {
+        let tmp = temp();
+        let mut folder = tmp.path().to_owned();
+        for _ in 0..12 {
+            folder.push("Diseño de estación 日本");
+            fs::create_dir(&folder).unwrap()
+        }
+        let file = folder.join("muestra.txt");
+        fs::write(&file, b"abc").unwrap();
+        let id = diagnostic::file_id(&file).unwrap();
+        assert!(diagnostic::matches(&file, id, b"abc").unwrap());
+        fs::write(&file, b"acb").unwrap();
+        assert!(!diagnostic::matches(&file, id, b"abc").unwrap());
+    }
+    #[test]
+    fn confirmation_requires_all_physical_evidence_for_both_success_codes() {
+        for code in [
+            Some(0),
+            Some(0x00270008),
+            Some(0x80270021),
+            Some(0x0027000b),
+            None,
+        ] {
+            for bin in [true, false] {
+                for source in [true, false] {
+                    for witness in [true, false] {
+                        assert_eq!(
+                            confirm_transfer(code, bin, source, witness).is_ok(),
+                            matches!(code, Some(0 | 0x00270008)) && bin && !source && witness
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            diagnostic::sha(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+    #[test]
+    fn informational_completion_is_distinct_from_pending_cancel_and_failure() {
+        assert!(completed_code(Some(0x00270008)));
+        for code in [0x0027000b, 0x00270010, 0x80270021, 0x00270005, 1] {
+            assert!(!completed_code(Some(code)))
+        }
+    }
+    #[test]
     fn date_sharing_and_open_child_independently_block_a_fixture_rename() {
         let tmp = temp();
         let f = Fixture::new(tmp.path()).unwrap();
@@ -666,6 +796,7 @@ mod tests {
             &row,
             id,
             Some(0x80270000),
+            false,
             &Err("Cancelación indicada por Windows".into()),
         )
         .unwrap();
@@ -747,11 +878,12 @@ mod tests {
             &row,
             id,
             Some(0x80270021),
+            false,
             &Err("Falta confirmación del destino.".into()),
         )
         .unwrap();
         assert!(f
-            .record_result(&tx, &row, id, Some(0), &Ok("prueba".into()))
+            .record_result(&tx, &row, id, Some(0), false, &Ok("prueba".into()))
             .is_err());
         tx.commit().unwrap();
         drop(db);
@@ -761,7 +893,7 @@ mod tests {
                 r.get(0)
             })
             .unwrap();
-        assert_eq!(status, "Operación parcial o fallida");
+        assert_eq!(status, "Operación fallida");
         assert!(list(&db, f.client)
             .unwrap()
             .iter()
