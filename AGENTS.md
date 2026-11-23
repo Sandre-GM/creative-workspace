@@ -51,3 +51,5 @@ Trabaja en dev/poc-0.4. El total lógico procede del recorrido de la raíz y la 
 ## PoC 0.4.2
 
 El IPC de validación inicia un proceso sin argumentos de datos. El proceso crea su propia muestra y base de datos antes de pedir confirmación. Mantén privada la función que recibe la ruta para el Shell. Cualquier prueba de aceptación debe usar el mismo comprobador, adaptador y verificación de restauración que el ejecutable. Conserva el identificador de la solicitud de comprobación durante reintentos. El silencio del Shell, la ausencia de una ruta y un intento pendiente nunca constituyen evidencia de traslado. [Protocolo de validación](docs/poc-0.4.2.md).
+
+Para modificar el validador ejecuta la prueba diferencial de renombrado con y sin archivo hijo abierto. Verifica el SHA-256 tras resolver los elementos Shell, la identidad del testigo y la evidencia posterior incluso si el Shell devuelve un HRESULT de fallo. [Diagnóstico R2](docs/poc-0.4.2-r2.md).

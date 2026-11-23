@@ -2,6 +2,8 @@
 
 Aplicación local para Windows x64. Cada cliente tiene su espacio, scopes, encargos, revisiones, entregas y decisiones de conservación. La etiqueta estable publicada es `v0.2.0`. El desarrollo de esta versión corresponde a `dev/poc-0.4`. Licencia [MIT](LICENSE).
 
+**Revisión R2 del validador.** Incluye la corrección de los bloqueos de uso compartido y un informe por intento. [Pasos de prueba en Windows 11 y resultados](docs/poc-0.4.2-r2.md).
+
 ## Primer inicio de 0.4.2
 
 Cierra la versión anterior, extrae el ZIP y abre `bin/CreativeWorkspace.exe`. Requiere Windows x64 y WebView2. [Instalación desde el código](docs/instalacion.md).

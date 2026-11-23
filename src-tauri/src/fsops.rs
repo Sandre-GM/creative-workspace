@@ -88,6 +88,22 @@ impl Dir {
     pub fn pin_app_data(path: &Path) -> Result<Self> {
         Self::open(path, 1 | 2).map_err(|e| e.to_string())
     }
+    // Re-pin a fixture's date container before a child rename. Both handles overlap:
+    // the container itself never grants DELETE sharing.
+    pub(crate) fn allow_child_rename(&mut self) -> Result<()> {
+        let replacement = Self::open(&self.path, 1 | 2).map_err(|e| e.to_string())?;
+        if crate::storage_scan::identity(self.handle())
+            .map_err(|e| e.to_string())?
+            .0
+            != crate::storage_scan::identity(replacement.handle())
+                .map_err(|e| e.to_string())?
+                .0
+        {
+            return Err("Cambió la identidad del contenedor.".into());
+        }
+        *self = replacement;
+        Ok(())
+    }
     fn open(path: &Path, sharing: u32) -> io::Result<Self> {
         let handle = fs::OpenOptions::new()
             .access_mode(0x81)
