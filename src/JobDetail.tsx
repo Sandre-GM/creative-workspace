@@ -41,6 +41,46 @@ type Detail = {
   deliveries: Delivery[];
 };
 
+type Assessment = {
+  path: string;
+  state: string;
+  reason: string;
+  risk: string;
+  eligible: boolean;
+};
+
+function CleanupReasons({ client, record }: { client: number; record: Job }) {
+  const [rows, setRows] = useState<Assessment[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    setRows(null);
+    setError("");
+    invoke<Assessment[]>("storage_assessment", { client, job: record.id })
+      .then(result => { if (active) setRows(result); })
+      .catch(e => { if (active) setError(String(e)); });
+    return () => { active = false; };
+  }, [client, record]);
+  return (
+    <section>
+      <h4>Evaluación de limpieza</h4>
+      {error && <p role="alert">{error}</p>}
+      {!error && rows === null && <p>Cargando evaluación…</p>}
+      {rows?.length === 0 && <p>Sin medición de una carpeta vinculada. Analiza este espacio en Archivos.</p>}
+      {rows && rows.length > 0 && (
+        <ul>
+          {rows.map(row => (
+            <li key={row.path}>
+              {row.path} · {row.state} · {row.eligible ? "Apta según el último análisis" : "Bloqueada"}
+              {" · "}{row.reason} {row.risk}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function localDay() {
   const today = new Date();
   return [
@@ -53,14 +93,18 @@ function localDay() {
 export function JobDetail({
   client,
   record,
+  source,
+  openSource,
   refresh,
 }: {
   client: number;
   record: Job;
+  source?: Job;
+  openSource: (id: number) => void;
   refresh: () => Promise<void>;
 }) {
   const job = record.id;
-  const [tab, setTab] = useState("Revisiones");
+  const [tab, setTab] = useState("Entregas");
   const [form, setForm] = useState("");
   const [message, setMessage] = useState("");
   const [checking, setChecking] = useState(false);
@@ -75,8 +119,6 @@ export function JobDetail({
   const [notes, setNotes] = useState("");
   const [revision, setRevision] = useState("");
   const [token, setToken] = useState(() => crypto.randomUUID());
-  const [title, setTitle] = useState("");
-  const [choose, setChoose] = useState(false);
   const [confirm, setConfirm] = useState<number | null>(null);
   const [evidence, setEvidence] = useState("");
   const load = () =>
@@ -210,12 +252,20 @@ export function JobDetail({
               </button>
             )}
           </div>
+          {source && <article>
+            <h3>Trabajo relacionado</h3>
+            <p>{record.relation_kind === "adjustment" ? "Ajuste de" : "Basado en"}{" "}
+              <button className="jobtitle" onClick={() => openSource(source.id)}>{source.name} · #{source.id}</button>
+              {" · "}{source.day} · {productionLabels[source.production]}
+            </p>
+            {source.link_id && <button className="secondary" onClick={() => void invoke("open_delivery", {client, job:source.id, id:source.link_id}).catch(e => setError(String(e)))}>Abrir entrega anterior</button>}
+          </article>}
           <div
             className="actions tabs"
             role="group"
             aria-label="Secciones del encargo"
           >
-            {["Revisiones", "Entregas", "Archivos"].map((t) => (
+            {["Entregas", "Archivos", ...(data.revisions.length ? ["Historial de revisiones"] : [])].map((t) => (
               <button
                 key={t}
                 aria-pressed={tab === t}
@@ -228,7 +278,7 @@ export function JobDetail({
                 }}
               >
                 {t}
-                {t === "Revisiones"
+                {t === "Historial de revisiones"
                   ? " · " + data.revisions.length
                   : t === "Entregas"
                     ? " · " + data.deliveries.length
@@ -239,6 +289,7 @@ export function JobDetail({
           {tab === "Archivos" && (
             <article>
               <h3>Carpeta de trabajo</h3>
+              {record.retention === "review" && <CleanupReasons client={client} record={record} />}
               <p className="path">{data.original ?? "Sin ruta registrada"}</p>
               <p role="status">
                 {checking ? "Comprobando carpeta…" : folderLabel(record)} ·{" "}
@@ -316,56 +367,8 @@ export function JobDetail({
               </label>
             </article>
           )}
-          {tab === "Revisiones" && (
+          {tab === "Historial de revisiones" && (
             <>
-              <div className="actions">
-                <button
-                  aria-expanded={form === "revision"}
-                  onClick={() => setForm(form ? "" : "revision")}
-                >
-                  {form ? "Cerrar formulario" : "Nueva revisión"}
-                </button>
-              </div>
-              {!data.revisions.length && <p>Aún no hay revisiones.</p>}
-              {form === "revision" && (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void act(async () => {
-                      const id = await command("add_revision", {
-                        title,
-                        choose,
-                      });
-                      if (id) {
-                        setTitle("");
-                        setChoose(false);
-                        setRevision(String(id));
-                        setForm("");
-                        setMessage("Revisión registrada.");
-                      }
-                    });
-                  }}
-                >
-                  <label>
-                    Nueva revisión
-                    <input
-                      required
-                      maxLength={240}
-                      value={title}
-                      onChange={(e) => setTitle(e.target.value)}
-                    />
-                  </label>
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={choose}
-                      onChange={(e) => setChoose(e.target.checked)}
-                    />{" "}
-                    Vincular una carpeta existente de este cliente
-                  </label>
-                  <button>Registrar revisión</button>
-                </form>
-              )}
               {data.revisions.map((r) => (
                 <article key={r.id}>
                   <strong>{r.title}</strong> · #{r.id}
@@ -443,7 +446,7 @@ export function JobDetail({
                   }}
                 >
                   <h4>Registrar entrega</h4>
-                  <label>
+                  {data.revisions.length > 0 && <label>
                     Trabajo entregado
                     <select
                       value={revision}
@@ -457,6 +460,7 @@ export function JobDetail({
                       ))}
                     </select>
                   </label>
+                  }
                   <label>
                     Fecha de entrega
                     <input

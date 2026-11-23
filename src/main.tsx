@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
+import { SourcePicker, requestLabels, type RequestKind } from "./JobRequest";
 import { Storage } from "./Storage";
 import { JobBrowser } from "./JobBrowser";
 import { JobAdmin } from "./JobAdmin";
@@ -45,6 +46,8 @@ function ClientView({ client }: { client: Client }) {
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [kind, setKind] = useState<RequestKind>("new");
+  const [source, setSource] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
   const refresh = async () => {
@@ -80,6 +83,8 @@ function ClientView({ client }: { client: Client }) {
         );
         setToken(crypto.randomUUID());
         setInstructions("");
+        setKind("new");
+        setSource(null);
         if (destination === "new") setSelection(null);
       } else setMessage("Carpeta actualizada.");
     } catch (e) {
@@ -93,6 +98,7 @@ function ClientView({ client }: { client: Client }) {
       setBusy(false);
     }
   }
+  const [trail,setTrail] = useState<number[]>([]);
   const selected = jobs.find((j) => j.id === detail);
   return (
     <>
@@ -101,11 +107,12 @@ function ClientView({ client }: { client: Client }) {
           <button
             className="secondary"
             onClick={() => {
-              setDetail(null);
+              setDetail(trail.at(-1) ?? null);
+              setTrail(trail.slice(0,-1));
             }}
           >
             ← Volver a{" "}
-            {tab === "scopes"
+            {trail.length ? "la ficha anterior" : tab === "scopes"
               ? "scopes"
               : tab === "storage"
                 ? "archivos"
@@ -129,6 +136,8 @@ function ClientView({ client }: { client: Client }) {
               key={selected.id}
               client={client.id}
               record={selected}
+              source={jobs.find(j => j.id === selected.source_id)}
+              openSource={id => {setTrail([...trail, selected.id]); setDetail(id);}}
               refresh={refresh}
             />
           )}
@@ -174,23 +183,27 @@ function ClientView({ client }: { client: Client }) {
                   items: [
                     {
                       title: name,
-                      kind: "new",
-                      job: null,
+                      kind,
+                      job: source,
                       priority: null,
                       folder: true,
                     },
                   ],
                 });
-              else if (destination === "independent")
-                void change("register_job", { client: client.id, name });
               else
                 void change("new_scope_job", {
                   client: client.id,
-                  scope: Number(destination),
-                  input: { name, token, folder: true },
+                  scope: destination === "independent" ? null : Number(destination),
+                  input: { name, token, folder: true, relation: kind === "new" ? null : { kind, source } },
                 });
             }}
           >
+            <label>Tipo de solicitud
+              <select value={kind} onChange={e => {setKind(e.target.value as RequestKind); setSource(null);}}>
+                {Object.entries(requestLabels).map(([value,label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+            {kind !== "new" && <SourcePicker key={kind} jobs={jobs} kind={kind} value={source} onChange={setSource} />}
             <label htmlFor="job">Nombre del encargo</label>
             <div className="flex flex-wrap gap-2">
               <input
@@ -357,7 +370,7 @@ function App({ initial }: { initial: Client[] }) {
         >
           + Nuevo espacio
         </button>
-        <footer>Laboratorio local · PoC 0.4.2</footer>
+        <footer>Laboratorio local · PoC 0.4.3</footer>
       </aside>
       <section>
         {error && (

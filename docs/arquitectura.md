@@ -59,3 +59,11 @@ La transacción del inventario guarda el total por cliente y la huella de cada c
 ## Esquema 9 y validación independiente
 
 La migración conserva las filas de `cleanup_history` y distingue las comprobaciones antiguas mediante el detalle escrito por la 0.4.1. Un índice único por cliente, carpeta y solicitud hace idempotentes los reintentos de una misma acción. El ejecutable de validación crea una base con el mismo esquema en un laboratorio temporal exclusivo. Persiste el intento antes de llamar al Shell y confirma su resultado en una transacción por elemento. Una interrupción conserva la incertidumbre y nunca programa un nuevo traslado. [Proceso y límites](poc-0.4.2.md).
+
+## Encargos y referencias históricas en el esquema 10
+
+Un encargo puede tener una referencia saliente al trabajo que lo originó. Las claves compuestas de `job_relations` exigen el mismo cliente en ambos extremos. La desigualdad estricta entre el ID de origen y el nuevo ID excluye ciclos y autorreferencias. El alta del encargo, su relación y su pertenencia al scope se confirman juntas antes de preparar la carpeta. Los tokens identifican reintentos en scopes nuevos, adiciones y registros independientes.
+
+Un ajuste comprueba el cierre vigente del origen en Rust bajo la misma transacción de escritura. Una referencia «Basado en» también admite producción abierta. Cada nueva ruta se asigna mediante el mecanismo de colisiones del laboratorio. Las rutas históricas de revisiones reservan el nombre incluso cuando falta la carpeta.
+
+Los ciclos de revisión anteriores conservan sus identificadores y sus entregas. El evaluador de almacenamiento cuenta las asociaciones físicas del original y sus revisiones. Las referencias entre encargos sirven para navegar. La ficha y Archivos consultan la misma evaluación de Rust basada en la última medición y el estado administrativo actual.

@@ -1,7 +1,7 @@
 export interface Draft {
   title: string;
   priority: number | null;
-  kind: "new" | "revision" | "linked";
+  kind: "new" | "adjustment" | "based_on" | "linked";
   job: number | null;
   folder: boolean;
 }
@@ -27,7 +27,7 @@ export function parseScope(source: string): Draft[] {
       if (!title) { inherited = priority; continue; }
     }
     const revision = /^(?:ajustes?|revisi[oó]n|correcci[oó]n|actualizaci[oó]n)\b/iu.test(title);
-    items.push({title, priority, kind: revision ? "revision" : "new", job:null, folder:!revision});
+    items.push({title, priority, kind: revision ? "adjustment" : "new", job:null, folder:true});
   }
   return items;
 }

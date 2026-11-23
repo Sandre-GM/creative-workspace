@@ -55,3 +55,7 @@ El IPC de validación inicia un proceso sin argumentos de datos. El proceso crea
 Para modificar el validador ejecuta la prueba diferencial de renombrado con y sin archivo hijo abierto. Verifica el SHA-256 tras resolver los elementos Shell, la identidad del testigo y la evidencia posterior incluso si el Shell devuelve un HRESULT de fallo. [Diagnóstico R2](docs/poc-0.4.2-r2.md).
 
 En R3 exige evidencia física independiente del HRESULT. Conserva los eventos originales y prueba la persistencia en un segundo proceso. [Validación de la Papelera](docs/poc-0.4.2-r3.md).
+
+## Encargos relacionados desde 0.4.3
+
+Para nuevos flujos de captura usa trabajos independientes. Las correcciones durante la producción permanecen en el encargo abierto. Los insertos históricos en revisiones conservan su semántica anterior. Mantén las referencias al origen dentro de la transacción de alta y limitadas al mismo cliente. El inventario solo debe considerar dependencias físicas. Al cambiar las relaciones ejecuta la regresión de cuatro encargos marcados, las migraciones v9 y el recorrido compilado de navegación al origen. [Informe de la versión](docs/poc-0.4.3.md).

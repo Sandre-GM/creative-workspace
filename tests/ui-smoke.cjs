@@ -28,6 +28,7 @@ function fixture() {
   let probes = 0;
   const deliveries = [];
   const revisions = [];
+  const related = [];
   const job = {
     id: 1,
     name: "Portada de otoño",
@@ -60,6 +61,7 @@ function fixture() {
           return args.selection.map(({id}) => ({id,status:"Comprobación correcta",detail:"Muestra comprobada"}));
         case "storage_summary":
           return { total: 4096, warning: "", history: [] };
+        case "storage_assessment":
         case "storage_list":
           return [];
         case "storage_cancel":
@@ -85,8 +87,19 @@ function fixture() {
           ];
         case "clients":
           return [{ id: 1, name: "Estudio ficticio", root: "Demo" }];
+        case "new_scope_job": {
+          if (args.client !== 1 || args.scope !== 7 || args.input.relation.kind !== "based_on" ||
+              args.input.relation.source !== 1 || !args.input.folder) throw Error("Solicitud relacionada incorrecta");
+          related.unshift({...job,id:601,name:args.input.name,source_id:1,relation_kind:"based_on",
+            delivery:"none",production:"pending",link_id:null,retention:"review"});
+          return {id:601,warnings:[]};
+        }
+        case "open_delivery":
+          if (args.job !== 1 || args.id !== 1) throw Error("Destino histórico incorrecto");
+          window.openedHistorical = true;
+          return;
         case "jobs":
-          return [
+          return [...related,
             { ...job },
             ...Array.from({ length: 599 }, (_, i) => ({
               ...job,
@@ -133,6 +146,7 @@ function fixture() {
         case "verify_delivery":
           deliveries[0].verified_at = "2026-01-02T12:00:00Z";
           job.delivery = "verified";
+          job.link_id = 1;
           return;
         case "update_state":
           job[args.field] = args.value;
@@ -179,7 +193,7 @@ async function exercise() {
     await wait(() => find(".compactjobs", "Estudio 25"));
     fit();
     await button("Estudio 25");
-    await wait(() => find("button", "Revisiones"));
+    await wait(() => find("button", "Registrar entrega"));
     await button("Volver a encargos");
     await wait(() => find(".compactjobs", "Estudio 25"));
     if (!find("p", "Página 2 de"))
@@ -196,7 +210,7 @@ async function exercise() {
     )
       throw Error("Buscador superpuesto");
     await button("Portada de otoño");
-    await wait(() => find("button", "Revisiones"));
+    await wait(() => find("button", "Registrar entrega"));
     fit();
     const select = find("label", "Estado de producción").querySelector(
       "select",
@@ -204,10 +218,7 @@ async function exercise() {
     select.value = "waiting";
     select.dispatchEvent(new Event("change", { bubbles: true }));
     await wait(() => find(".badges", "En espera"));
-    await button("Revisiones");
-    await button("Nueva revisión");
-    await wait(() => find("form", "Registrar revisión"));
-    fit();
+    if (find("button","Historial de revisiones")) throw Error("Pestaña histórica en un encargo independiente");
     await button("Entregas");
     await button("Registrar entrega");
     await wait(() => find("form", "Guardar entrega"));
@@ -299,6 +310,29 @@ async function exercise() {
     await wait(() => !document.querySelector("dialog[open]"));
     await button("Quitar de la selección");
     await wait(() => !find("summary", "Vista previa · 1 carpetas"));
+    await button("Encargos");
+    await button("Por atender");
+    const change = (select,value) => {
+      select.value = value;
+      select.dispatchEvent(new Event("change",{bubbles:true}));
+    };
+    change(find("label","Tipo de solicitud").querySelector("select"),"based_on");
+    change((await wait(() => find("label","Trabajo de origen"))).querySelector("select"),"1");
+    const title = document.getElementById("job");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(title,"Adaptación ficticia");
+    title.dispatchEvent(new Event("input",{bubbles:true}));
+    await button("Registrar encargo");
+    await button("Adaptación ficticia");
+    await wait(() => find("article","Trabajo relacionado"));
+    await button("Abrir entrega anterior");
+    await wait(() => window.openedHistorical === true);
+    await wait(() => { const control=find("button","Portada de otoño · #1"); return control && !control.matches(":disabled"); });
+    await button("Portada de otoño · #1");
+    await wait(() => document.getElementById("detail-title")?.textContent === "Portada de otoño");
+    await button("Volver a la ficha anterior");
+    await wait(() => document.getElementById("detail-title")?.textContent === "Adaptación ficticia");
+    await button("Archivos");
+    await wait(() => find("p","Sin medición de una carpeta vinculada"));
     document.title =
       "PASS " + innerWidth + "x" + innerHeight + " DPR " + devicePixelRatio;
   } catch (e) {

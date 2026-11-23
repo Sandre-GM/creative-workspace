@@ -4,16 +4,9 @@ import { manualItem, parseScope, type Draft } from "./scopeParser";
 
 import { productionLabels } from "./JobState";
 
-type Job = {
-  production: keyof typeof productionLabels;
-  id: number;
-  name: string;
-  day: string;
-  status: string;
-  lifecycle: string;
-  availability: string;
-};
-type Row = Draft & { key: string; search: string };
+import { type Job } from "./JobState";
+import { requestLabels, SourcePicker, type RequestKind } from "./JobRequest";
+type Row = Draft & { key: string };
 type Entry = {
   title: string;
   priority: number | null;
@@ -31,11 +24,7 @@ export type Scope = {
 const row = (draft: Draft): Row => ({
   ...draft,
   key: crypto.randomUUID(),
-  search: "",
 });
-const fold = (s: string) =>
-  s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-
 export function Scopes({
   client,
   jobs,
@@ -56,10 +45,9 @@ export function Scopes({
     [newFolder, setNewFolder] = useState(true),
     [addToken, setAddToken] = useState(() => crypto.randomUUID());
   const [adding, setAdding] = useState<number | null>(null),
-    [linked, setLinked] = useState(""),
-    [withRevision, setWithRevision] = useState(false);
-  const [brief, setBrief] = useState(""),
-    [rank, setRank] = useState("");
+    [linked, setLinked] = useState("");
+  const [addSource, setAddSource] = useState<number | null>(null);
+  const creatingJob = Object.hasOwn(requestLabels,linked);
   const [original, setOriginal] = useState("");
   const [replacePreview, setReplacePreview] = useState(false);
   const [rows, setRows] = useState<Row[]>([]);
@@ -175,14 +163,6 @@ export function Scopes({
           >
             <h3>Vista previa editable</h3>
             {rows.map((r, i) => {
-              const options = jobs.filter(
-                (j) =>
-                  j.lifecycle === "current" &&
-                  (j.id === r.job ||
-                    fold(j.name + " " + j.day + " #" + j.id).includes(
-                      fold(r.search),
-                    )),
-              );
               return (
                 <article key={r.key}>
                   <div className="actions">
@@ -202,7 +182,7 @@ export function Scopes({
                     <input
                       required
                       value={r.title}
-                      maxLength={r.kind === "new" && r.folder ? 72 : 240}
+                      maxLength={r.folder ? 72 : 240}
                       onChange={(e) => edit(r.key, { title: e.target.value })}
                     />
                   </label>
@@ -232,14 +212,13 @@ export function Scopes({
                           const kind = e.target.value as Draft["kind"];
                           edit(r.key, {
                             kind,
-                            folder: kind === "new",
+                            folder: kind !== "linked",
                             job: null,
                           });
                         }}
                       >
-                        <option value="new">Encargo nuevo</option>
-                        <option value="linked">Vincular sin revisión</option>
-                        <option value="revision">Revisión</option>
+                        {Object.entries(requestLabels).map(([k,v]) => <option key={k} value={k}>{v}</option>)}
+                        <option value="linked">Incorporar encargo existente</option>
                       </select>
                     </label>
                   </div>
@@ -255,34 +234,7 @@ export function Scopes({
                       Crear carpeta para el encargo
                     </label>
                   ) : (
-                    <>
-                      <label>
-                        Buscar encargo de este cliente
-                        <input
-                          value={r.search}
-                          onChange={(e) =>
-                            edit(r.key, { search: e.target.value })
-                          }
-                        />
-                      </label>
-                      <label>
-                        Encargo vinculado
-                        <select
-                          required
-                          value={r.job ?? ""}
-                          onChange={(e) =>
-                            edit(r.key, { job: Number(e.target.value) || null })
-                          }
-                        >
-                          <option value="">Seleccionar encargo…</option>
-                          {options.map((j) => (
-                            <option key={j.id} value={j.id}>
-                              {j.name} · {j.day} · #{j.id}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </>
+                    <SourcePicker key={r.kind} jobs={jobs} kind={r.kind} value={r.job} onChange={job => edit(r.key,{job})} />
                   )}
                 </article>
               );
@@ -321,10 +273,10 @@ export function Scopes({
                     data-tone={it.kind === "revision" ? "delivered" : undefined}
                   >
                     {it.kind === "revision"
-                      ? "Revisión"
+                      ? "Revisión histórica"
                       : it.kind === "linked"
                         ? "Vinculado"
-                        : "Nuevo"}
+                        : requestLabels[it.kind as keyof typeof requestLabels] ?? "Nuevo"}
                   </span>{" "}
                   <span className="pill">
                     {productionByJob.get(it.job) ?? "Sin estado disponible"}
@@ -358,9 +310,7 @@ export function Scopes({
               onClick={() => {
                 setAdding(adding === s.id ? null : s.id);
                 setLinked("");
-                setWithRevision(false);
-                setBrief("");
-                setRank("");
+                setAddSource(null);
                 setNewTitle("");
                 setAddToken(crypto.randomUUID());
               }}
@@ -375,7 +325,7 @@ export function Scopes({
                   setError("");
                   try {
                     let warnings: string[] = [];
-                    if (linked === "new") {
+                    if (creatingJob) {
                       const result = await invoke<{ warnings: string[] }>(
                         "new_scope_job",
                         {
@@ -383,7 +333,8 @@ export function Scopes({
                           scope: s.id,
                           input: {
                             name: newTitle,
-                            folder: newFolder,
+                            folder: linked === "new" ? newFolder : true,
+                            relation: linked === "new" ? null : {kind:linked, source:addSource},
                             token: addToken,
                           },
                         },
@@ -394,13 +345,7 @@ export function Scopes({
                         client,
                         scope: s.id,
                         job: Number(linked),
-                        revision: withRevision,
-                        changes: withRevision
-                          ? {
-                              title: brief,
-                              priority: rank ? Number(rank) : null,
-                            }
-                          : null,
+                        revision: false, changes: null,
                       });
                     }
                     await refreshJobs();
@@ -420,10 +365,10 @@ export function Scopes({
                   <select
                     value={linked}
                     required
-                    onChange={(e) => setLinked(e.target.value)}
+                    onChange={(e) => {setLinked(e.target.value); setAddSource(null);}}
                   >
                     <option value="">Seleccionar</option>
-                    <option value="new">Crear un encargo nuevo</option>
+                    {Object.entries(requestLabels).map(([k,v]) => <option key={k} value={k}>{v}</option>)}
                     {jobs
                       .filter(
                         (j) =>
@@ -437,59 +382,29 @@ export function Scopes({
                       ))}
                   </select>
                 </label>
-                {linked === "new" ? (
+                {creatingJob ? (
                   <>
                     <label>
                       Nombre del encargo nuevo
                       <input
                         required
                         value={newTitle}
-                        maxLength={newFolder ? 72 : 240}
+                        maxLength={linked !== "new" || newFolder ? 72 : 240}
                         onChange={(e) => setNewTitle(e.target.value)}
                       />
                     </label>
                     <label>
                       <input
                         type="checkbox"
-                        checked={newFolder}
+                        disabled={linked !== "new"}
+                        checked={linked !== "new" || newFolder}
                         onChange={(e) => setNewFolder(e.target.checked)}
                       />{" "}
                       Crear carpeta
                     </label>
+                    {linked !== "new" && <SourcePicker key={linked} kind={linked as RequestKind} jobs={jobs} value={addSource} onChange={setAddSource} />}
                   </>
-                ) : (
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={withRevision}
-                      onChange={(e) => setWithRevision(e.target.checked)}
-                    />{" "}
-                    Registrar revisión asociada
-                  </label>
-                )}
-                {linked !== "new" && withRevision && (
-                  <>
-                    <label>
-                      Instrucciones del ajuste
-                      <input
-                        required
-                        maxLength={240}
-                        value={brief}
-                        onChange={(e) => setBrief(e.target.value)}
-                      />
-                    </label>
-                    <label>
-                      Prioridad del ajuste
-                      <input
-                        type="number"
-                        min="1"
-                        max="99"
-                        value={rank}
-                        onChange={(e) => setRank(e.target.value)}
-                      />
-                    </label>
-                  </>
-                )}
+                ) : null}
                 <button disabled={busy}>Guardar incorporación</button>
               </form>
             )}

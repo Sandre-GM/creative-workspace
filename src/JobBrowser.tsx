@@ -187,7 +187,7 @@ export function JobBrowser({
               checked={f.cleanup}
               onChange={(e) => field("cleanup", e.target.checked)}
             />{" "}
-            Candidatos a revisión de limpieza
+            Marcados para revisar limpieza
           </label>
           <button
             className="secondary"

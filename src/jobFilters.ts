@@ -14,15 +14,17 @@ export const defaults = {
 export type Filters = typeof defaults;
 const fold = (s: string) =>
   s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-export function selectJobs(jobs: Job[], f: Filters) {
-  const query = fold(f.query.trim());
-  return jobs.filter((j) => {
-    const done =
-      j.production === "finished" &&
+export function isClosed(j: Job) {
+  return j.production === "finished" &&
       (j.close_rule === "production" ||
         (j.close_rule === "delivered"
           ? j.delivery !== "none"
           : j.delivery === "verified" && !j.unverified));
+}
+export function selectJobs(jobs: Job[], f: Filters) {
+  const query = fold(f.query.trim());
+  return jobs.filter((j) => {
+    const done = isClosed(j);
     if (f.view === "archived" || f.view === "removed") {
       if (j.lifecycle !== f.view) return false;
     } else if (

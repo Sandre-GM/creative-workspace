@@ -391,7 +391,7 @@ export function Storage({
             }}
           >
             <option value="all">Todo el inventario</option>
-            <option value="eligible">Candidatas</option>
+            <option value="eligible">Carpetas aptas para limpieza</option>
             <option value="missing">Rutas no encontradas</option>
           </select>
         </label>
@@ -421,7 +421,7 @@ export function Storage({
               <strong>{r.path.split(/[\\/]/).join(" › ")}</strong>
               <span>
                 {r.kind} · {r.state}
-                {r.eligible ? " · Candidata" : ""}
+                {r.eligible ? " · Apta según el análisis" : ""}
               </span>
               <b>{r.bytes === null ? "Sin medición" : formatSize(r.bytes)}</b>
             </summary>
@@ -450,7 +450,7 @@ export function Storage({
               {time(r.checked)}
             </p>
             <p>
-              {r.eligible ? "Candidata" : "Fuera de la selección"} · {r.reason}{" "}
+              {r.eligible ? "Apta según el análisis" : "Fuera de la selección"} · {r.reason}{" "}
               {r.risk}
             </p>
             {r.state === "Disponible" && (
