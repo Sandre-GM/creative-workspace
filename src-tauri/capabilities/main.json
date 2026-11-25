@@ -2,7 +2,7 @@
   "identifier": "main-window",
   "description": "Ventana local de la PoC",
   "windows": [
-    "main"
+    "main", "laboratorio"
   ],
   "permissions": []
 }

@@ -4,7 +4,11 @@ Aplicación local para Windows x64. Cada cliente tiene su espacio, scopes, encar
 
 **Validador R3.** [Guía de restauración, evidencia de integridad y pruebas de seguridad](docs/poc-0.4.2-r3.md).
 
-## Primer inicio de 0.4.4
+## Laboratorio de almacenamiento 0.4.5
+
+Extrae el paquete y abre **Validar-Seguridad-Almacenamiento.cmd**. Primero obtendrás un informe de las capacidades de Windows. El mismo lanzador permite abrir la interfaz aislada y comprobar el envío de una única muestra, su restauración y el historial. Usa tu cuenta habitual. [Guía y resultados de la PoC 0.4.5](docs/poc-0.4.5.md).
+
+## Primer inicio de 0.4.5
 
 Cierra la versión anterior, extrae el ZIP y abre `bin/CreativeWorkspace.exe`. Requiere Windows x64 y WebView2. [Instalación desde el código](docs/instalacion.md).
 
@@ -24,7 +28,7 @@ En Archivos, **Comprobar selección** muestra el resultado por carpeta y conserv
 
 **Marcados para revisar limpieza** filtra por política administrativa. **Carpetas aptas para limpieza** filtra por la evaluación técnica. Consulta el motivo por ruta en la pestaña **Archivos** de un encargo marcado.
 
-Entra en un cliente, abre **Archivos** y pulsa **Analizar carpetas**. Despliega una fila para ver la ruta, su última medición, los encargos y las revisiones que la usan. **Proteger carpeta y descendientes** guarda la decisión en SQLite. **Incluir en simulación** muestra cuánto suman las carpetas elegidas. La cifra de espacio liberado permanece en **0 B**. Cada carpeta de encargo se evalúa por separado dentro de su fecha.
+Entra en un cliente, abre **Archivos** y pulsa **Analizar carpetas**. Despliega una fila para ver la ruta, su última medición, los encargos y las revisiones que la usan. **Proteger carpeta y descendientes** guarda la decisión en SQLite. **Incluir en simulación** muestra cuánto suman las carpetas elegidas. El espacio físicamente liberado figura como **Sin medición**. Los bytes enviados confirmados tienen un contador histórico propio. Cada carpeta de encargo se evalúa por separado dentro de su fecha.
 
 Si falta una carpeta, la fila conserva la ruta y la medición anterior. El título del encargo abre su historial. **Abrir entrega histórica** abre el enlace registrado para recuperar manualmente los materiales. [Condiciones de elegibilidad y pruebas de la 0.4.0](docs/poc-0.4.0.md).
 

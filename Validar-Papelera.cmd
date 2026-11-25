@@ -7,5 +7,5 @@ if not exist "%app%" (
   pause
   exit /b 1
 )
-echo Creative Workspace 0.4.2 R3 - validacion de una muestra ficticia.
+echo Creative Workspace 0.4.5 - validacion de una muestra ficticia.
 "%app%" --validar-papelera

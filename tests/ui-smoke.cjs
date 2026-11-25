@@ -341,7 +341,7 @@ async function exercise() {
 }
 const scenario = process.argv.includes("--related")
   ? require("./related-navigation.cjs")
-  : { fixture, exercise };
+  : process.argv.includes("--supervised") ? require("./supervised-lab.cjs") : { fixture, exercise };
 const file = join(tmp, "layout.html");
 const html =
   '<!doctype html><meta charset="utf-8"><style>' +

@@ -59,3 +59,7 @@ En R3 exige evidencia física independiente del HRESULT. Conserva los eventos or
 ## Encargos relacionados desde 0.4.3
 
 Para nuevos flujos de captura usa trabajos independientes. Las correcciones durante la producción permanecen en el encargo abierto. Los insertos históricos en revisiones conservan su semántica anterior. Mantén las referencias al origen dentro de la transacción de alta y limitadas al mismo cliente. El inventario solo debe considerar dependencias físicas. Al cambiar las relaciones ejecuta la regresión de cuatro encargos marcados, las migraciones v9 y el recorrido compilado de navegación al origen. [Informe de la versión](docs/poc-0.4.3.md).
+
+## Seguridad del laboratorio 0.4.5
+
+Mantén el único origen físico ligado a la sesión generada por Rust. Comprueba las identidades, la copia recuperable, el testigo y el historial al reabrir. Conserva la distinción entre capacidades bloqueadas, pruebas simuladas y resultados nativos. Ejecuta también el recorrido de interfaz con `node tests/ui-smoke.cjs --supervised`. [Protocolo y límites](docs/poc-0.4.5.md).

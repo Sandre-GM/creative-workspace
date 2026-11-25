@@ -2,6 +2,8 @@ import { useEffect, useState, useRef, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { SourcePicker, requestLabels, type RequestKind } from "./JobRequest";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { SupervisedLab } from "./SupervisedLab";
 import { Storage } from "./Storage";
 import { JobBrowser } from "./JobBrowser";
 import { JobAdmin } from "./JobAdmin";
@@ -380,7 +382,7 @@ function App({ initial }: { initial: Client[] }) {
         >
           + Nuevo espacio
         </button>
-        <footer>Laboratorio local · PoC 0.4.4</footer>
+        <footer>Laboratorio local · PoC 0.4.5</footer>
       </aside>
       <section>
         {error && (
@@ -435,6 +437,10 @@ function App({ initial }: { initial: Client[] }) {
     </div>
   );
 }
-createRoot(document.getElementById("root")!).render(
+const root = createRoot(document.getElementById("root")!);
+function labWindow() {
+  try { return getCurrentWindow().label === "laboratorio"; } catch { return false; }
+}
+root.render(labWindow() ? <main><h1>Laboratorio de almacenamiento</h1><SupervisedLab standalone /></main> :
   <Startup>{(initial) => <App initial={initial} />}</Startup>,
 );

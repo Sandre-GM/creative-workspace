@@ -67,3 +67,7 @@ Un encargo puede tener una referencia saliente al trabajo que lo originó. Las c
 Un ajuste comprueba el cierre vigente del origen en Rust bajo la misma transacción de escritura. Una referencia «Basado en» también admite producción abierta. Cada nueva ruta se asigna mediante el mecanismo de colisiones del laboratorio. Las rutas históricas de revisiones reservan el nombre incluso cuando falta la carpeta.
 
 Los ciclos de revisión anteriores conservan sus identificadores y sus entregas. El evaluador de almacenamiento cuenta las asociaciones físicas del original y sus revisiones. Las referencias entre encargos sirven para navegar. La ficha y Archivos consultan la misma evaluación de Rust basada en la última medición y el estado administrativo actual.
+
+## Seguridad del laboratorio 0.4.5
+
+La ventana independiente del laboratorio tiene su propia lista de comandos, una base SQLite temporal y una única muestra autorizable. La reserva SQLite precede al traslado. La consulta de sesiones anteriores solo inspecciona el historial y los testigos. El esquema de las bases de cliente continúa en la versión 10. [Protocolo y límites](poc-0.4.5.md).

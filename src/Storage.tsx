@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { SupervisedLab } from "./SupervisedLab";
 import { formatSize } from "./presentation";
 type Claim = {
   job: number;
@@ -10,6 +11,7 @@ type Claim = {
 type Outcome = { id: number; status: string; detail: string };
 type Summary = {
   total: number | null;
+  sent: number;
   warning: string;
   history: { path: string; started: string; result: string; detail: string }[];
 };
@@ -239,6 +241,7 @@ export function Storage({
           ],
           ["Espacio candidato", formatSize(sum(candidates))],
           ["Seleccionado", formatSize(sum(chosen))],
+          ["Envíos confirmados (histórico)", summary ? formatSize(summary.sent ?? 0) : "Sin consulta"],
           ["Liberado físicamente", "Sin medición"],
         ].map(([label, value]) => (
           <div key={label}>
@@ -350,6 +353,7 @@ export function Storage({
           <button disabled>Enviar a Papelera</button>
         </div>
       </dialog>
+      <SupervisedLab />
       <button className="secondary" onClick={() => invoke("launch_lab").catch(failure)}>Validar Papelera con una muestra ficticia</button>
       <details>
         <summary>Historial de limpieza</summary>

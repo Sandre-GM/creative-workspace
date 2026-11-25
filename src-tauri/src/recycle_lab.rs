@@ -58,13 +58,19 @@ fn err(e: impl std::fmt::Display) -> String {
 const PIECE: &str = "muestra.txt";
 #[path = "recycle_diagnostic.rs"]
 mod diagnostic;
+#[path = "supervised.rs"]
+pub(crate) mod supervised;
 const PENDING: &str = "Resultado pendiente de confirmar";
 struct Fixture {
+    _base_pin: Dir,
+    _parent_pin: Dir,
     lab: Lab,
     client: i64,
     job: i64,
     path: PathBuf,
     witness: PathBuf,
+    business_history: String,
+    backup_id: (u32, u64),
     source_id: (u32, u64),
     piece_id: (u32, u64),
     witness_id: (u32, u64),
@@ -74,6 +80,9 @@ struct Fixture {
 }
 impl Fixture {
     fn new(base: &Path) -> Result<Self> {
+        let parent_pin =
+            Dir::pin_app_data(base.parent().ok_or("Falta el padre del laboratorio.")?)?;
+        let base_pin = Dir::pin_app_data(base)?;
         let suffix = base
             .file_name()
             .and_then(|s| s.to_str())
@@ -109,6 +118,7 @@ impl Fixture {
         db.execute("INSERT INTO scope_items(client_id,scope_id,position,job_id,kind,title) SELECT ?,id,1,?,'revision','Ajuste pendiente' FROM scopes WHERE client_id=? AND token='laboratorio'",params![client,sibling,client]).map_err(err)?;
         std::thread::sleep(std::time::Duration::from_millis(25));
         delivery::verify(&db, client, job, delivery_id, "Archivos ficticios")?;
+        let backup_id = supervised::seed(&lab, &db, client, job, &day, &payload)?;
         let source_id = storage_scan::identity(Dir::pin(&path)?.handle())
             .map_err(err)?
             .0;
@@ -120,6 +130,10 @@ impl Fixture {
         .map_err(err)?
         .0;
         Ok(Self {
+            _base_pin: base_pin,
+            _parent_pin: parent_pin,
+            business_history: supervised::business_digest(&db)?,
+            backup_id,
             source_id,
             sibling_id,
             piece_id,
@@ -132,6 +146,43 @@ impl Fixture {
             payload,
             name,
         })
+    }
+    fn pin_backup(&self) -> Result<(Vec<Dir>, fs::File)> {
+        let held = recovery::pins(&self.lab, "Demo", Path::new("Recursos permanentes"))?;
+        let path = held
+            .last()
+            .ok_or("Recurso ficticio ausente.")?
+            .path
+            .join(PIECE);
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .custom_flags(0x00200000)
+            .open(&path)
+            .map_err(err)?;
+        if storage_scan::identity(&file).map_err(err)? != (self.backup_id, 1)
+            || !diagnostic::matches(&path, self.backup_id, &self.payload)?
+        {
+            return Err("La copia de recuperación cambió.".into());
+        }
+        Ok((held, file))
+    }
+    fn require_recovery(&self, db: &Connection) -> Result<()> {
+        if supervised::business_digest(db)? != self.business_history {
+            return Err("Cambió el historial administrativo del laboratorio.".into());
+        }
+        let delivery_verified: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM deliveries d JOIN verifications v ON v.delivery_id=d.id WHERE d.client_id=? AND d.job_id=? AND d.revision_id IS NULL AND d.token='prueba')",
+            params![self.client,self.job], |r|r.get(0)).map_err(err)?;
+        let pins = recovery::pins(&self.lab, "Demo", Path::new("Recursos permanentes"))?;
+        let backup = pins
+            .last()
+            .ok_or("Falta el respaldo ficticio.")?
+            .path
+            .join(PIECE);
+        if !delivery_verified || !diagnostic::matches(&backup, self.backup_id, &self.payload)? {
+            return Err("Respaldo de la muestra o verificación manual sin acreditar.".into());
+        }
+        Ok(())
     }
     fn checked_root(&self) -> Result<storage_scan::SyncRoots> {
         let pin = Dir::pin(&self.path)?;
@@ -174,31 +225,60 @@ impl Fixture {
             Err(_) => "sin comprobar",
         }
     }
+    fn source_entry_exists(&self) -> Result<bool> {
+        // A dangling reparse point still occupies the historic name.
+        match fs::symlink_metadata(&self.path) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(err(e)),
+        }
+    }
     fn source_state(&self) -> &'static str {
-        match self.path.try_exists() {
+        match self.source_entry_exists() {
             Ok(false) => "ausente",
-            Ok(true) => {
-                match diagnostic::matches(&self.path.join(PIECE), self.piece_id, &self.payload) {
-                    Ok(true) => "presente con el archivo original",
-                    _ => "presente, contenido sin confirmar",
-                }
-            }
+            Ok(true) => match self.source_intact() {
+                Ok(true) => "presente con el archivo original",
+                _ => "presente, contenido sin confirmar",
+            },
             Err(_) => "inaccesible",
         }
     }
+    fn source_intact(&self) -> Result<bool> {
+        let demo = self.lab.arena.join("Demo");
+        let relative = self.path.strip_prefix(&demo).map_err(err)?;
+        let chain = recovery::pins(&self.lab, "Demo", relative)?;
+        let source = chain.last().ok_or("Falta la muestra.")?;
+        Ok(
+            storage_scan::identity(source.handle()).map_err(err)?.0 == self.source_id
+                && diagnostic::matches(&source.path.join(PIECE), self.piece_id, &self.payload)?
+                && fs::read_dir(&source.path)
+                    .map_err(err)?
+                    .collect::<std::io::Result<Vec<_>>>()
+                    .map_err(err)?
+                    .len()
+                    == 1,
+        )
+    }
     fn contents(&self) -> Result<()> {
-        let source = Dir::pin(&self.path)?;
-        if storage_scan::identity(source.handle()).map_err(err)?.0 != self.source_id
-            || !diagnostic::matches(&self.path.join(PIECE), self.piece_id, &self.payload)?
-            || !self.witness_ok()?
-            || fs::read_dir(&self.path).map_err(err)?.count() != 1
-        {
+        if !self.source_intact()? || !self.witness_ok()? {
             return Err("Contenido ficticio o testigo alterado.".into());
         }
         Ok(())
     }
     fn event(&self, db: &Connection, row: &Row, result: &str, detail: &str) -> Result<i64> {
         db.execute("INSERT INTO cleanup_history(client_id,folder_id,path,job_id,started,result,detail,bytes) VALUES(?,?,?,?,?,?,?,?)",params![self.client,row.id,row.path,self.job,chrono::Utc::now().to_rfc3339(),result,detail,row.bytes]).map_err(err)?;
+        Ok(db.last_insert_rowid())
+    }
+    fn begin_attempt(&self, db: &Connection, row: &Row) -> Result<i64> {
+        // One autocommitted reservation survives termination before the result transaction.
+        let inserted=db.execute("INSERT INTO cleanup_history(client_id,folder_id,path,job_id,started,result,detail,bytes)
+            SELECT ?1,?2,?3,?4,?5,?6,'Confirmación recibida. Resultado pendiente.',?7
+            WHERE NOT EXISTS (SELECT 1 FROM cleanup_history WHERE client_id=?1 AND job_id=?4
+            AND result IN (?6,'Resultado ambiguo','Operación parcial','Envío a Papelera confirmado'))",
+            params![self.client,row.id,row.path,self.job,chrono::Utc::now().to_rfc3339(),PENDING,row.bytes]).map_err(err)?;
+        if inserted != 1 {
+            return Err("El intento anterior bloquea otro envío.".into());
+        }
         Ok(db.last_insert_rowid())
     }
     fn record_result(
@@ -244,14 +324,14 @@ impl Fixture {
         }
         Ok(())
     }
-    fn run(&self) -> Result<String> {
+    fn run(&self, selected: Option<(i64, &str)>) -> Result<String> {
         let roots = match self.checked_root() {
             Ok(roots) => roots,
             Err(reason) => {
                 let db = store::connect(&self.lab.db)?;
                 let (_, day, folder, _) = store::location(&db, self.job)?;
                 let relative = Path::new(&day).join(folder.ok_or("Muestra sin carpeta.")?);
-                db.execute("INSERT INTO storage_paths(client_id,relative,checked,state,risk) VALUES (?,?,?,'Requiere revisión',?)",params![self.client,relative.to_str(),chrono::Utc::now().to_rfc3339(),reason]).map_err(err)?;
+                db.execute("INSERT INTO storage_paths(client_id,relative,checked,state,risk) VALUES (?,?,?,'Requiere revisión',?) ON CONFLICT(client_id,relative) DO UPDATE SET checked=excluded.checked,state=excluded.state,risk=excluded.risk,digest=NULL",params![self.client,relative.to_str(),chrono::Utc::now().to_rfc3339(),reason]).map_err(err)?;
                 let row = list(&db, self.client)?
                     .into_iter()
                     .find(|r| r.claims.iter().any(|c| c.job == self.job))
@@ -263,7 +343,19 @@ impl Fixture {
         if store::connect(&self.lab.db)?.query_row("SELECT EXISTS(SELECT 1 FROM cleanup_history WHERE job_id=? AND result IN ('Envío a Papelera confirmado','Resultado pendiente de confirmar','Resultado ambiguo','Operación parcial'))",[self.job],|r|r.get::<_,bool>(0)).map_err(err)?{
             return Err("Existe un intento anterior que requiere consulta. No se repetirá el envío.".into())
         }
-        let row = self.scan(&roots)?;
+        let row = if let Some((id, stamp)) = selected {
+            list(&store::connect(&self.lab.db)?, self.client)?
+                .into_iter()
+                .find(|r| {
+                    r.id == id
+                        && r.checked == stamp
+                        && r.claims.len() == 1
+                        && r.claims[0].job == self.job
+                })
+                .ok_or("Selección caducada o ajena al laboratorio.")?
+        } else {
+            self.scan(&roots)?
+        };
         let mut db = store::connect(&self.lab.db)?;
         if list(&db, self.client)?
             .iter()
@@ -273,6 +365,7 @@ impl Fixture {
         }
         cleanup::audit_folder(&self.lab, &db, self.client, &row, &row.checked, &roots)?;
         self.contents()?;
+        self.require_recovery(&db)?;
         let hash = diagnostic::sha(&self.payload);
         let original = self.source_id;
         self.event(
@@ -284,7 +377,7 @@ impl Fixture {
                 self.payload.len()
             ),
         )?;
-        let text=format!("{}\n{}\n{} bytes · 1 archivo · {}\nProducción finalizada · Entrega verificada · Revisar para limpieza.\n\n¿Enviar únicamente esta carpeta ficticia a la Papelera de Windows?",self.name,self.path.display(),self.payload.len(),row.checked);
+        let text=format!("{}\n{}\n{} bytes · 1 archivo · {}\nProducción finalizada · Entrega verificada · Revisar para limpieza.\n\nEl laboratorio comprobó una copia independiente de muestra.txt en Recursos permanentes. Confirma que quieres usar esa copia para este ensayo.\n\n¿Enviar únicamente esta carpeta ficticia a la Papelera de Windows?",self.name,self.path.display(),self.payload.len(),row.checked);
         if prompt("Enviar muestra a Papelera", &text, MessageButtons::YesNo)
             != MessageDialogResult::Yes
         {
@@ -296,12 +389,7 @@ impl Fixture {
             )?;
             return Ok("Operación cancelada por el usuario.".into());
         }
-        let attempt = self.event(
-            &db,
-            &row,
-            PENDING,
-            "Intento autorizado. Consultar el resultado antes de repetir.",
-        )?;
+        let attempt = self.begin_attempt(&db, &row)?;
         let tx = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(err)?;
@@ -335,9 +423,22 @@ impl Fixture {
             {
                 return Err("El elemento Shell no coincide con la muestra autorizada.".into());
             }
+            let _backup_guard = self.pin_backup()?;
+            let _sibling = Dir::pin(
+                self.witness
+                    .parent()
+                    .ok_or("Falta el directorio testigo.")?,
+            )?;
+            let _witness_guard = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .custom_flags(0x00200000)
+                .open(&self.witness)
+                .map_err(err)?;
             let native = native_recycle(leaf, &mut shell_code, || {
                 let current = self.checked_root()?;
                 cleanup::audit_folder(&self.lab, &tx, self.client, &fresh, &row.checked, &current)?;
+                self.require_recovery(&tx)?;
                 self.contents()
             });
             let bin = verify_bin_identity(&target, &self.path, self.piece_id, &self.payload);
@@ -358,7 +459,7 @@ impl Fixture {
             confirm_transfer(
                 shell_code,
                 bin?,
-                self.path.try_exists().map_err(err)?,
+                self.source_entry_exists()?,
                 self.witness_ok()?,
             )?;
             Ok(format!(
@@ -382,6 +483,7 @@ impl Fixture {
             .into_iter()
             .find(|r| r.id == row.id)
             .ok_or("Falta el inventario tras reabrir.")?;
+        self.require_recovery(&db)?;
         if retired.eligible || retired.retired.is_none() || retired.state != "Enviada a Papelera" {
             return Err("Estado posterior al envío sin confirmar.".into());
         }
@@ -410,7 +512,9 @@ impl Fixture {
         let n:i64=reopened.query_row("SELECT count(*) FROM cleanup_history WHERE job_id=? AND result IN ('Envío a Papelera confirmado','Restauración comprobada')",[self.job],|r|r.get(0)).map_err(err)?;
         let linked:i64=reopened.query_row("SELECT count(*) FROM scope_items i JOIN jobs j ON (j.client_id,j.id)=(i.client_id,i.job_id) JOIN deliveries d ON (d.client_id,d.job_id)=(j.client_id,j.id) JOIN verifications v ON v.delivery_id=d.id WHERE j.client_id=? AND j.id=? AND j.folder=? AND j.availability='available' AND d.url='https://example.invalid/prueba'",params![self.client,self.job,self.name],|r|r.get(0)).map_err(err)?;
         let revision:i64=reopened.query_row("SELECT count(*) FROM revisions r JOIN scope_items i ON i.scope_id=r.scope_id AND i.position=r.position AND i.job_id=r.job_id JOIN jobs j ON j.id=r.job_id WHERE r.client_id=? AND j.name='Encargo pendiente' AND j.production='pending'",[self.client],|r|r.get(0)).map_err(err)?;
-        if n != 2 || linked != 1 || revision != 1 {
+        let relation: bool = reopened.query_row("SELECT EXISTS(SELECT 1 FROM job_relations WHERE client_id=? AND source_id=? AND kind='based_on')",params![self.client,self.job],|r|r.get(0)).map_err(err)?;
+        self.require_recovery(&reopened)?;
+        if n != 2 || linked != 1 || revision != 1 || !relation {
             return Err("Falta evidencia persistente tras reabrir SQLite.".into());
         }
         Ok("Envío y restauración comprobados. Identidad, contenido, testigo e historial verificados al reabrir la base.".into())
@@ -575,7 +679,7 @@ pub(crate) fn interactive() {
         let result = Fixture::new(&base)
             .and_then(|f| {
                 environment = diagnostic::context(&f);
-                let result = f.run();
+                let result = f.run(None);
                 environment.push_str(&format!(
                     "\nInspección final. Origen {}. Testigo {}.",
                     f.source_state(),
@@ -585,7 +689,7 @@ pub(crate) fn interactive() {
             })
             .unwrap_or_else(|e| format!("Validación incompleta. {e}"));
         let mut receipt = format!(
-            "Creative Workspace 0.4.2 R3 · {}\n{environment}\n{result}\n",
+            "Creative Workspace 0.4.5 · {}\n{environment}\n{result}\n",
             chrono::Utc::now().to_rfc3339()
         );
         if let Ok(db) = store::connect(&base.join("laboratorio.sqlite3")) {
@@ -625,7 +729,7 @@ pub(crate) fn acceptance() -> Result<()> {
         .keep();
     let fixture = Fixture::new(&base)?;
     eprintln!("{}", diagnostic::context(&fixture));
-    let result = fixture.run();
+    let result = fixture.run(None);
     eprintln!(
         "Origen {}. Testigo {}.",
         fixture.source_state(),
@@ -830,7 +934,7 @@ mod tests {
         let f = Fixture::new(tmp.path()).unwrap();
         if let Err(e) = f.checked_root() {
             eprintln!("Preflight nativo bloqueado: {e}");
-            assert!(f.run().is_err());
+            assert!(f.run(None).is_err());
             let db = store::connect(&f.lab.db).unwrap();
             let status: String = db
                 .query_row("SELECT result FROM cleanup_history", [], |r| r.get(0))

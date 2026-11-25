@@ -134,13 +134,8 @@ fn junction_is_never_followed() {
     let paths = lab.folders(job).unwrap();
     let junction = paths[3].path.join("Link");
     drop(paths);
-    let result = Command::new("cmd.exe")
-        .args(["/d", "/c", "mklink", "/J"])
-        .arg(&junction)
-        .arg(&outside)
-        .status()
-        .unwrap();
-    assert!(result.success());
+    crate::storage_validation::fixture_junction(&junction, &outside)
+        .expect("crear la junction NTFS");
     let paths = lab.folders(job).unwrap();
     let report = storage_scan::measure(
         &paths[3],

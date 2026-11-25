@@ -11,6 +11,7 @@ pub struct Event {
 pub struct Summary {
     total: Option<i64>,
     warning: String,
+    sent: i64,
     history: Vec<Event>,
 }
 #[tauri::command]
@@ -38,7 +39,9 @@ pub async fn storage_summary(lab: State<'_, Lab>, client: i64) -> Result<Summary
         .map_err(err)?
         .collect::<rusqlite::Result<_>>()
         .map_err(err)?;
+    let sent = db.query_row("SELECT COALESCE(SUM(bytes),0) FROM cleanup_history WHERE client_id=? AND result='Envío a Papelera confirmado'",[client],|r|r.get(0)).map_err(err)?;
     Ok(Summary {
+        sent,
         total,
         warning,
         history,

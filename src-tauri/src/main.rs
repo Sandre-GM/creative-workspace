@@ -9,6 +9,7 @@ mod recovery;
 mod recycle_probe;
 mod scopes;
 mod storage_scan;
+mod storage_validation;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -252,6 +253,39 @@ fn inspect_folder(lab: &Lab, client: i64, job: i64) -> Result<()> {
 fn main() {
     if std::env::args_os()
         .skip(1)
+        .eq([std::ffi::OsString::from("--laboratorio-supervisado")])
+    {
+        let mut context = tauri::generate_context!();
+        context.config_mut().app.windows[0].label = "laboratorio".into();
+        context.config_mut().app.windows[0].title =
+            "Creative Workspace · Laboratorio ficticio".into();
+        tauri::Builder::default()
+            .manage(inventory::recycle_lab::supervised::Session::default())
+            .invoke_handler(tauri::generate_handler![
+                inventory::recycle_lab::supervised::supervised_lab,
+                inventory::recycle_lab::supervised::previous_attempts,
+                inventory::cleanup::open_recycle_bin
+            ])
+            .run(context)
+            .expect("Error al abrir el laboratorio");
+        return;
+    }
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsString::from("--validar-seguridad")])
+    {
+        let message = match storage_validation::report() {
+            Ok((path, body)) => format!("{body}\n\nInforme: {}", path.display()),
+            Err(reason) => format!("Validación incompleta. {reason}"),
+        };
+        rfd::MessageDialog::new()
+            .set_title("Seguridad del almacenamiento")
+            .set_description(message)
+            .show();
+        return;
+    }
+    if std::env::args_os()
+        .skip(1)
         .eq([std::ffi::OsString::from("--validar-papelera")])
     {
         inventory::recycle_lab::interactive();
@@ -260,6 +294,7 @@ fn main() {
     tauri::Builder::default()
         .manage(Mutex::new(()))
         .manage(inventory::Scans::default())
+        .manage(inventory::recycle_lab::supervised::Session::default())
         .invoke_handler(tauri::generate_handler![
             delivery::job_detail,
             delivery::record_delivery,
@@ -272,6 +307,8 @@ fn main() {
             inventory::cleanup::cleanup_review,
             inventory::cleanup::open_recycle_bin,
             inventory::recycle_lab::launch_lab,
+            inventory::recycle_lab::supervised::supervised_lab,
+            inventory::recycle_lab::supervised::previous_attempts,
             inventory::storage_children,
             inventory::storage_assessment,
             inventory::storage_list,

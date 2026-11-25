@@ -241,6 +241,9 @@ fn list(db: &Connection, client: i64) -> Result<Vec<Row>> {
         } else {
             eligibility::evaluate(row, shared)
         };
+        if row.retired.is_some() && row.state == "Ruta no encontrada" {
+            row.state = "Enviada a Papelera".into();
+        }
         row.eligible = reason.is_empty();
         row.reason = if row.eligible {
             "Ciclo entregado y verificado, política de revisión y medición completa.".into()
