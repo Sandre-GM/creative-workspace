@@ -13,7 +13,8 @@ import { Scopes, type Scope } from "./Scopes";
 import { Startup, type Client } from "./Startup";
 import { Badges, type Job } from "./JobState";
 function ClientView({ client }: { client: Client }) {
-  const [detail, setDetail] = useState<number | null>(null);
+  const [trail, setTrail] = useState<number[]>([]);
+  const detail = trail.at(-1) ?? null;
 
   const [tab, setTab] = useState<"jobs" | "scopes" | "storage">("jobs");
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -30,7 +31,9 @@ function ClientView({ client }: { client: Client }) {
   const destination = selection ?? suggested;
   const origin = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    if (detail === null && origin.current) {
+    if (detail !== null) {
+      document.getElementById("detail-title")?.focus();
+    } else if (origin.current) {
       const previous = origin.current;
       origin.current = null;
       (previous.isConnected
@@ -41,7 +44,7 @@ function ClientView({ client }: { client: Client }) {
   }, [detail]);
   function openJob(id: number) {
     origin.current = document.activeElement as HTMLElement;
-    setDetail(id);
+    setTrail([id]);
   }
   const [name, setName] = useState("");
   const [error, setError] = useState("");
@@ -50,13 +53,20 @@ function ClientView({ client }: { client: Client }) {
   const [source, setSource] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
+  const refreshSequence = useRef(0);
   const refresh = async () => {
-    const [rows, history] = await Promise.all([
-      invoke<Job[]>("jobs", { client: client.id }),
-      invoke<Scope[]>("list_scopes", { client: client.id }),
-    ]);
-    setJobs(rows);
-    setScopes(history);
+    const sequence = ++refreshSequence.current;
+    try {
+      const [rows, history] = await Promise.all([
+        invoke<Job[]>("jobs", { client: client.id }),
+        invoke<Scope[]>("list_scopes", { client: client.id }),
+      ]);
+      if (sequence !== refreshSequence.current) return;
+      setJobs(rows);
+      setScopes(history);
+    } catch (e) {
+      if (sequence === refreshSequence.current) throw e;
+    }
   };
   useEffect(() => {
     refresh()
@@ -98,25 +108,27 @@ function ClientView({ client }: { client: Client }) {
       setBusy(false);
     }
   }
-  const [trail,setTrail] = useState<number[]>([]);
   const selected = jobs.find((j) => j.id === detail);
   return (
     <>
       {selected && (
-        <main>
+        <main key={selected.id}>
           <button
             className="secondary"
-            onClick={() => {
-              setDetail(trail.at(-1) ?? null);
-              setTrail(trail.slice(0,-1));
-            }}
+            onClick={() =>
+              setTrail((path) =>
+                path.at(-1) === selected.id ? path.slice(0, -1) : path,
+              )
+            }
           >
             ← Volver a{" "}
-            {trail.length ? "la ficha anterior" : tab === "scopes"
-              ? "scopes"
-              : tab === "storage"
-                ? "archivos"
-                : "encargos"}
+            {trail.length > 1
+              ? "la ficha anterior"
+              : tab === "scopes"
+                ? "scopes"
+                : tab === "storage"
+                  ? "archivos"
+                  : "encargos"}
           </button>
           <div className="context detailContext">
             {client.name} · #{selected.id} · {selected.day}
@@ -125,19 +137,17 @@ function ClientView({ client }: { client: Client }) {
             {selected.name}
           </h1>
           <Badges job={selected} />
-          <JobAdmin
-            key={selected.id}
-            job={selected}
-            client={client.id}
-            refresh={refresh}
-          />
+          <JobAdmin job={selected} client={client.id} refresh={refresh} />
           {selected.lifecycle !== "removed" && (
             <JobDetail
-              key={selected.id}
               client={client.id}
               record={selected}
               source={jobs.find(j => j.id === selected.source_id)}
-              openSource={id => {setTrail([...trail, selected.id]); setDetail(id);}}
+              openSource={(id) => {
+                setTrail((path) =>
+                  path.at(-1) === selected.id ? [...path, id] : path,
+                );
+              }}
               refresh={refresh}
             />
           )}
@@ -370,7 +380,7 @@ function App({ initial }: { initial: Client[] }) {
         >
           + Nuevo espacio
         </button>
-        <footer>Laboratorio local · PoC 0.4.3</footer>
+        <footer>Laboratorio local · PoC 0.4.4</footer>
       </aside>
       <section>
         {error && (

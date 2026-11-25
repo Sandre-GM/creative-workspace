@@ -584,3 +584,144 @@ fn migrate_v5_and_reopen_with_scoped_revision_and_independent_closure() {
     assert_eq!(scopes::list(&db, 1).unwrap().len(), 2);
     assert_eq!(fs::read(&old).unwrap(), bytes);
 }
+
+#[test]
+fn related_job_details_preserve_history_and_actions_target_only_the_selected_job() {
+    let (_tmp, lab, client) = tests::fixture();
+    let mut db = store::connect(&lab.db).unwrap();
+    let now = chrono::Local::now();
+    let draft = |title: &str, kind: &str, source| scopes::Draft {
+        title: title.into(),
+        priority: Some(2),
+        kind: kind.into(),
+        job: source,
+        folder: true,
+    };
+    let (scope, ids) = scopes::save(
+        &mut db,
+        client,
+        &input(1).token,
+        "Brief ficticio",
+        &[draft("Original A", "new", None)],
+        now,
+    )
+    .unwrap();
+    let a = ids[0];
+    let revision = recovery::add(&lab, client, a, "Revisión histórica", None).unwrap();
+    let mut first = input(4);
+    first.revision = Some(revision);
+    first.url = Some("https://example.invalid/original".into());
+    let first_id = delivery::record(&db, client, a, &first).unwrap();
+    delivery::verify(&db, client, a, first_id, "Original comprobado").unwrap();
+    store::update_state(&db, client, a, "production", "finished").unwrap();
+
+    let (_, ids) = scopes::save(
+        &mut db,
+        client,
+        &input(2).token,
+        "Ajuste ficticio",
+        &[draft("Ajuste B", "adjustment", Some(a))],
+        now,
+    )
+    .unwrap();
+    let b = ids[0];
+    let (_, ids) = scopes::save(
+        &mut db,
+        client,
+        &input(3).token,
+        "Derivado ficticio",
+        &[draft("Derivado C", "based_on", Some(b))],
+        now,
+    )
+    .unwrap();
+    let c = ids[0];
+    for id in [a, b, c] {
+        lab.provision(id).unwrap();
+    }
+    let mut second = input(5);
+    second.url = Some("https://example.invalid/ajuste".into());
+    let second_id = delivery::record(&db, client, b, &second).unwrap();
+    let witness = lab.folders(b).unwrap()[3].path.join("testigo.txt");
+    fs::write(&witness, "muestra").unwrap();
+
+    // The automatic folder check already persists observation metadata in 0.4.3.
+    // Compare every other field of the business records before and after navigation.
+    let snapshot = |db: &rusqlite::Connection| {
+        [
+            "clients",
+            "jobs",
+            "scopes",
+            "scope_items",
+            "scope_origins",
+            "job_relations",
+            "revisions",
+            "deliveries",
+            "verifications",
+        ]
+        .map(|table| {
+            let mut stmt = db
+                .prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))
+                .unwrap();
+            let columns: Vec<_> = stmt
+                .column_names()
+                .iter()
+                .enumerate()
+                .filter(|(_, name)| !matches!(**name, "availability" | "checked_at"))
+                .map(|(i, _)| i)
+                .collect();
+            stmt.query_map([], |row| {
+                columns
+                    .iter()
+                    .map(|&i| row.get::<_, rusqlite::types::Value>(i))
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+        })
+    };
+    let before = snapshot(&db);
+    for _ in 0..10 {
+        for (id, deliveries) in [(c, 0), (b, 1), (a, 1), (b, 1), (c, 0)] {
+            inspect_folder(&lab, client, id).unwrap();
+            let detail = delivery::detail(&lab, client, id).unwrap();
+            assert_eq!(detail.deliveries.len(), deliveries);
+            assert_eq!(detail.revisions.len(), usize::from(id == a));
+            assert!(detail.original.as_deref().unwrap().ends_with(match id {
+                id if id == a => "Original A",
+                id if id == b => "Ajuste B",
+                _ => "Derivado C",
+            }));
+            assert_eq!(scopes::list(&db, client).unwrap().last().unwrap().id, scope);
+            let rows = store::jobs(&db, client).unwrap();
+            assert_eq!(rows[0].source_id, Some(b));
+            assert_eq!(rows[1].source_id, Some(a));
+            assert_eq!(rows[2].source_id, None);
+        }
+    }
+    assert_eq!(snapshot(&store::connect(&lab.db).unwrap()), before);
+    assert_eq!(
+        delivery::registered_url(&db, client, a, first_id).unwrap(),
+        first.url.unwrap()
+    );
+    assert_eq!(
+        delivery::registered_url(&db, client, b, second_id).unwrap(),
+        second.url.unwrap()
+    );
+    assert!(delivery::registered_url(&db, client, c, second_id).is_err());
+    admin::edit(&db, client, b, "Ajuste B editado", Some(7), "Solo B").unwrap();
+    admin::change(&mut db, client, b, "archived").unwrap();
+    assert_eq!(store::jobs(&db, client).unwrap()[1].lifecycle, "archived");
+    admin::change(&mut db, client, b, "current").unwrap();
+    let after = snapshot(&db);
+    assert_eq!(after[0], before[0]);
+    assert_eq!(after[1][0], before[1][0]);
+    assert_ne!(after[1][1], before[1][1]);
+    assert_eq!(after[1][2], before[1][2]);
+    assert_eq!(after[2..], before[2..]);
+    let rows = store::jobs(&db, client).unwrap();
+    assert_eq!(rows[1].priority, Some(7));
+    assert_eq!(rows[1].lifecycle, "current");
+    assert_eq!(rows[1].folder.as_deref(), Some("Ajuste B"));
+    assert_eq!(fs::read_to_string(witness).unwrap(), "muestra");
+}

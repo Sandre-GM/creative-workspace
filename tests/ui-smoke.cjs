@@ -339,16 +339,19 @@ async function exercise() {
     document.title = "FAIL " + e.message;
   }
 }
+const scenario = process.argv.includes("--related")
+  ? require("./related-navigation.cjs")
+  : { fixture, exercise };
 const file = join(tmp, "layout.html");
 const html =
   '<!doctype html><meta charset="utf-8"><style>' +
   asset(".css") +
   '</style><div id="root"></div><script>(' +
-  fixture +
+  scenario.fixture.toString() +
   ')()</script><script type="module">' +
   asset(".js") +
   ";(" +
-  exercise +
+  scenario.exercise.toString() +
   ")()</script>";
 writeFileSync(file, html);
 for (const [w, h, scale] of [

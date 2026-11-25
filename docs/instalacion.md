@@ -21,6 +21,7 @@ El primer arranque descarga y compila las dependencias Rust. Vite sirve el front
 npm.cmd test
 npm.cmd run build
 node tests/ui-smoke.cjs
+node tests/ui-smoke.cjs --related
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 cargo clippy --locked --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings
 npm.cmd run tauri -- build --no-bundle
@@ -30,4 +31,4 @@ El ejecutable se genera en `src-tauri/target/release/creative-workspace.exe`. Pa
 
 Los datos del usuario residen en el directorio local de la aplicación, fuera de la copia de Git. El identificador `org.creativeworkspace.poc` permite abrir la base existente. Para probar una instalación o migración, usa los datos ficticios del laboratorio.
 
-La primera ejecución de la 0.4.3 permite migrar los datos locales o restaurar una copia previa. Consulta el procedimiento en el [README](../README.md).
+La 0.4.4 abre la base de la 0.4.3 con el mismo esquema 10. Desde versiones anteriores al esquema 10, el primer inicio permite migrar los datos locales o restaurar una copia previa. Consulta el procedimiento en el [README](../README.md).

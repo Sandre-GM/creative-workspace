@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
 import {
@@ -121,33 +121,43 @@ export function JobDetail({
   const [token, setToken] = useState(() => crypto.randomUUID());
   const [confirm, setConfirm] = useState<number | null>(null);
   const [evidence, setEvidence] = useState("");
-  const load = () =>
-    invoke<Detail>("job_detail", { client, job }).then(setData);
+  const mounted = useRef(false);
+  const detailSequence = useRef(0);
+  async function load() {
+    if (!mounted.current) return;
+    const sequence = ++detailSequence.current;
+    try {
+      const result = await invoke<Detail>("job_detail", { client, job });
+      if (sequence === detailSequence.current) setData(result);
+    } catch (e) {
+      if (sequence === detailSequence.current) throw e;
+    }
+  }
   useEffect(() => {
-    document.getElementById("detail-title")?.focus();
-    let current = true;
+    mounted.current = true;
     async function open() {
       setChecking(true);
       try {
         await invoke("check_folder", { client, job });
-        if (current) await Promise.all([load(), refresh()]);
+        if (mounted.current) await Promise.all([load(), refresh()]);
       } catch (e) {
-        if (current) setError(String(e));
+        if (mounted.current) setError(String(e));
       } finally {
-        if (current) setChecking(false);
+        if (mounted.current) setChecking(false);
       }
     }
     void open();
     return () => {
-      current = false;
+      mounted.current = false;
+      detailSequence.current++;
     };
   }, [client, job]);
-  async function act(task: () => Promise<unknown>, success = "") {
+  async function act(task?: () => Promise<unknown>, success = "") {
     setBusy(true);
     setError("");
     setMessage("");
     try {
-      await task();
+      await task?.();
       await Promise.all([load(), refresh()]);
       if (success) setMessage(success);
     } catch (e) {
@@ -181,7 +191,11 @@ export function JobDetail({
       {error && (
         <p className="error" role="alert">
           {error}{" "}
-          <button className="secondary" onClick={() => void act(() => load())}>
+          <button
+            className="secondary"
+            disabled={busy}
+            onClick={() => void act()}
+          >
             Recargar ficha
           </button>
         </p>

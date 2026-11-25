@@ -32,3 +32,7 @@ El validador de Papelera conserva el protocolo R3 y opera sobre su propia muestr
 | Edge con IPC ficticio | 1366×768 a 100 % y 125 %, 1920×1080 a 100 % y 150 % |
 | Junction y symlink de directorio, ejecutados por separado | Fallaron al crear los fixtures. Windows denegó la junction y devolvió el error 1314 para el symlink |
 | Shell interactivo y sustitución concurrente durante el reciclaje | Pendientes de aceptación en un laboratorio Windows con las capacidades adecuadas |
+
+## Incidencia conocida
+
+Al navegar repetidamente entre encargos relacionados pueden acumularse los controles de edición. Volver a la lista y abrir la ficha de nuevo restablece su presentación. [Incidencia #1](https://github.com/Sandre-GM/creative-workspace/issues/1) · [Corrección y validación en 0.4.4](poc-0.4.4.md).

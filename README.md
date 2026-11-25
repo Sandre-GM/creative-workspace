@@ -1,10 +1,10 @@
-# Creative Workspace · PoC 0.4.3
+# Creative Workspace · PoC 0.4.4
 
 Aplicación local para Windows x64. Cada cliente tiene su espacio, scopes, encargos, revisiones, entregas y decisiones de conservación. La etiqueta estable publicada es `v0.2.0`. El desarrollo de esta versión corresponde a `dev/poc-0.4`. Licencia [MIT](LICENSE).
 
 **Validador R3.** [Guía de restauración, evidencia de integridad y pruebas de seguridad](docs/poc-0.4.2-r3.md).
 
-## Primer inicio de 0.4.3
+## Primer inicio de 0.4.4
 
 Cierra la versión anterior, extrae el ZIP y abre `bin/CreativeWorkspace.exe`. Requiere Windows x64 y WebView2. [Instalación desde el código](docs/instalacion.md).
 
@@ -13,6 +13,8 @@ Selecciona **Continuar con mis espacios** para importar los registros anteriores
 La aplicación conserva la base anterior y crea un respaldo consistente `respaldo-*.sqlite3` antes de migrar una copia. La base activa de esta versión es `workspace-v10.sqlite3` en el directorio local de `org.creativeworkspace.poc`. El respaldo cubre registros administrativos. Los materiales permanecen en sus carpetas. Las versiones anteriores y la nueva dejan de compartir cambios después de la migración.
 
 ## Estado de la entrega
+
+La 0.4.4 estabiliza la navegación entre encargos relacionados. Si ya usas 0.4.3, abre la nueva versión después de cerrar la anterior. Ambas utilizan el esquema 10. [Informe y validación manual de 0.4.4](docs/poc-0.4.4.md).
 
 Crea trabajos independientes desde Encargos o Scopes. **Ajuste de trabajo anterior** requiere un original cerrado. **Basado en trabajo anterior** admite un original en curso. Ambos reciben un ID, una carpeta de la fecha actual y sus propias entregas. Puedes abrir la ficha y el enlace del original desde **Trabajo relacionado**. [Informe y pruebas de 0.4.3](docs/poc-0.4.3.md).
 
