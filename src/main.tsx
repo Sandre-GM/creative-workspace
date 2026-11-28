@@ -281,6 +281,7 @@ function ClientView({ client }: { client: Client }) {
           )}
           <JobBrowser
             jobs={jobs}
+            scopes={scopes}
             client={client.id}
             open={openJob}
             onError={setError}

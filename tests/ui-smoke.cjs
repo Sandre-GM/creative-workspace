@@ -86,7 +86,10 @@ function fixture() {
             },
           ];
         case "clients":
-          return [{ id: 1, name: "Estudio ficticio", root: "Demo" }];
+          return [
+            { id: 1, name: "Estudio ficticio", root: "Demo" },
+            { id: 2, name: "Cliente sin scopes", root: "Demo sin scopes" },
+          ];
         case "new_scope_job": {
           if (args.client !== 1 || args.scope !== 7 || args.input.relation.kind !== "based_on" ||
               args.input.relation.source !== 1 || !args.input.folder) throw Error("Solicitud relacionada incorrecta");
@@ -99,18 +102,26 @@ function fixture() {
           window.openedHistorical = true;
           return;
         case "jobs":
+          if (args.client === 2) return [{ ...job, id: 701, name: "Encargo independiente" }];
           return [...related,
             { ...job },
             ...Array.from({ length: 599 }, (_, i) => ({
               ...job,
               id: i + 2,
               name: "Estudio " + (i + 2),
-              production: "pending",
+              day: i === 598 ? "03-15-25" : job.day,
+              production: i === 598 ? "waiting" : "pending",
+              retention: i === 598 ? "review" : "keep",
+              scopes: i === 598 ? "7" : "",
               delivery: "none",
               lifecycle: "current",
             })),
+            { ...job, id: 650, name: "Campaña cerrada", production: "finished", close_rule: "production", lifecycle: "current" },
+            { ...job, id: 651, name: "Archivo ficticio", scopes: "4", lifecycle: "archived" },
+            { ...job, id: 652, name: "Retiro ficticio", scopes: "4", lifecycle: "removed" },
           ];
         case "list_scopes":
+          if (args.client === 2) return [];
           return [
             {
               id: 7,
@@ -127,6 +138,16 @@ function fixture() {
                 },
               ],
             },
+            {
+              id: 4,
+              created: "2025-01-01T15:00:00Z",
+              original: "Brief histórico ficticio",
+              items: [
+                { title: "Archivo", priority: null, kind: "linked", job: 651, job_name: "Archivo ficticio", added_at: null },
+                { title: "Retiro", priority: null, kind: "linked", job: 652, job_name: "Retiro ficticio", added_at: null },
+              ],
+            },
+            { id: 3, created: "2024-01-01T15:00:00Z", original: "Scope sin vínculos", items: [] },
           ];
         case "retire_job":
           job.lifecycle = args.target;
@@ -181,6 +202,20 @@ async function exercise() {
     if (document.documentElement.scrollWidth > innerWidth + 1)
       throw Error("Desbordamiento horizontal");
   };
+  const setInput = (input, value) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const change = (select, value) => {
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  const panel = () => document.querySelector(".jobFilterPanel:popover-open");
+  const control = (label, selector = "select") =>
+    find(".jobFilterPanel label", label)?.querySelector(selector);
+  const chip = (label) => find(".activeJobFilters button", label);
+  const matchOnly = (name) =>
+    document.querySelectorAll(".jobcard").length === 1 && find(".jobtitle", name);
   try {
     await button("Reintentar");
     await wait(() => find("button", "Portada de otoño"));
@@ -209,6 +244,78 @@ async function exercise() {
       input.getBoundingClientRect().top < range.getBoundingClientRect().bottom
     )
       throw Error("Buscador superpuesto");
+
+    for (const [query, name] of [["otono", "Portada de otoño"], ["03-15-2", "Estudio 600"], ["#600", "Estudio 600"]]) {
+      setInput(input, query);
+      await wait(() => matchOnly(name));
+    }
+    setInput(input, "#6009");
+    await wait(() => find('[role="status"]', "No hay encargos que coincidan"));
+    if (document.querySelector(".jobcard")) throw Error("Una búsqueda sin coincidencias dejó encargos visibles");
+    setInput(input, "Estudio");
+    await wait(() => find('[role="status"]', "599 encargos · Página 1 de 25"));
+    await button("Siguiente");
+    await wait(() => find('[role="status"]', "Página 2 de 25"));
+    const listingBox = () => JSON.stringify(document.querySelector(".jobgrid").getBoundingClientRect());
+    (await wait(() => find("button", "Filtros"))).scrollIntoView({ block: "center" });
+    const before = listingBox();
+    await button("Filtros");
+    const panelBox = (await wait(panel)).getBoundingClientRect();
+    if (listingBox() !== before) throw Error("Abrir el panel cambió la geometría de los encargos");
+    if (panelBox.left < 0 || panelBox.right > innerWidth || panelBox.top < 0 || panelBox.bottom > innerHeight)
+      throw Error(`Panel fuera de la ventana (${panelBox.left}, ${panelBox.top}, ${panelBox.right}, ${panelBox.bottom} en ${innerWidth}x${innerHeight})`);
+    fit();
+    if (control("Registro")) throw Error("Registro disponible fuera de Todos");
+    if (!control("Scope").querySelector('option[value="3"]')) throw Error("Falta un scope registrado sin encargos vinculados");
+    change(control("Producción"), "waiting");
+    await wait(() => matchOnly("Estudio 600") && find('[role="status"]', "Página 1 de 1"));
+    change(control("Entrega"), "none");
+    change(control("Copia local"), "available");
+    change(control("Scope"), "7");
+    setInput(control("Desde", "input"), "2025-03-15");
+    setInput(control("Hasta", "input"), "2025-03-15");
+    control("Marcados para revisar limpieza", "input").click();
+    await wait(() => document.querySelectorAll(".activeJobFilters button").length === 7);
+    if (!matchOnly("Estudio 600")) throw Error("La combinación de filtros cambió el resultado esperado");
+    await button("Filtros");
+    await wait(() => !panel());
+    if (!matchOnly("Estudio 600") || !chip("Desde 15/03/2025")) throw Error("Cerrar el panel perdió criterios activos");
+    chip("Desde 15/03/2025").click();
+    await wait(() => !chip("Desde 15/03/2025"));
+    if (!chip("Hasta 15/03/2025") || !chip("Producción")) throw Error("Se eliminó más de un criterio");
+    await button("Filtros");
+    await wait(panel);
+    if (control("Desde", "input").value !== "" || control("Hasta", "input").value !== "2025-03-15" || control("Scope").value !== "7")
+      throw Error("Los controles no reflejan los filtros conservados");
+    await button("Restablecer filtros");
+    await wait(() => !document.querySelector(".activeJobFilters"));
+    if (input.value !== "Estudio" || !find('[role="status"]', "599 encargos")) throw Error("Restablecer filtros alteró la búsqueda");
+    await button("Filtros");
+    setInput(input, "");
+
+    await button("Cerrados");
+    await wait(() => matchOnly("Campaña cerrada"));
+    await button("Todos");
+    await wait(() => find('[role="status"]', "603 encargos"));
+    await button("Filtros");
+    await wait(panel);
+    change(control("Registro"), "archived");
+    await wait(() => matchOnly("Archivo ficticio"));
+    await button("Filtros");
+    await button("Archivados");
+    await wait(() => matchOnly("Archivo ficticio"));
+    await button("Filtros");
+    await wait(panel);
+    change(control("Scope"), "4");
+    await wait(() => chip("Scope #4"));
+    await button("Filtros");
+    await button("Papelera");
+    await wait(() => matchOnly("Retiro ficticio") && chip("Scope #4"));
+    chip("Scope #4").click();
+    await wait(() => !chip("Scope #4"));
+    await button("Por atender");
+    await wait(() => find(".jobgrid", "Portada de otoño"));
+
     await button("Portada de otoño");
     await wait(() => find("button", "Registrar entrega"));
     fit();
@@ -312,15 +419,10 @@ async function exercise() {
     await wait(() => !find("summary", "Vista previa · 1 carpetas"));
     await button("Encargos");
     await button("Por atender");
-    const change = (select,value) => {
-      select.value = value;
-      select.dispatchEvent(new Event("change",{bubbles:true}));
-    };
     change(find("label","Tipo de solicitud").querySelector("select"),"based_on");
     change((await wait(() => find("label","Trabajo de origen"))).querySelector("select"),"1");
     const title = document.getElementById("job");
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(title,"Adaptación ficticia");
-    title.dispatchEvent(new Event("input",{bubbles:true}));
+    setInput(title, "Adaptación ficticia");
     await button("Registrar encargo");
     await button("Adaptación ficticia");
     await wait(() => find("article","Trabajo relacionado"));
@@ -333,6 +435,11 @@ async function exercise() {
     await wait(() => document.getElementById("detail-title")?.textContent === "Adaptación ficticia");
     await button("Archivos");
     await wait(() => find("p","Sin medición de una carpeta vinculada"));
+    await button("Cliente sin scopes");
+    await wait(() => matchOnly("Encargo independiente"));
+    await button("Filtros");
+    await wait(panel);
+    if (control("Scope") || !control("Producción")) throw Error("Criterios incorrectos para un cliente sin scopes");
     document.title =
       "PASS " + innerWidth + "x" + innerHeight + " DPR " + devicePixelRatio;
   } catch (e) {

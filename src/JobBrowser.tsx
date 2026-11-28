@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   availabilityLabels,
@@ -8,11 +8,30 @@ import {
   type Job,
 } from "./JobState";
 import { defaults, pagination, selectJobs, type Filters } from "./jobFilters";
+import type { Scope } from "./Scopes";
+
 const lifecycleLabels = {
   current: "Vigente",
   archived: "Archivado",
   removed: "Retirado",
 };
+const viewGroups = [
+  {
+    label: "Vistas operativas",
+    views: [
+      ["active", "Por atender"],
+      ["closed", "Cerrados"],
+      ["all", "Todos"],
+    ],
+  },
+  {
+    label: "Vistas administrativas",
+    views: [["archived", "Archivados"], ["removed", "Papelera"]],
+  },
+];
+const dateLabel = (value: string) => value.split("-").reverse().join("/");
+type AdvancedFilter = Exclude<keyof Filters, "view" | "query">;
+
 function Filter({
   label,
   value,
@@ -40,6 +59,7 @@ function Filter({
 }
 export function JobBrowser({
   jobs,
+  scopes,
   client,
   open,
   retry,
@@ -47,28 +67,78 @@ export function JobBrowser({
   onError,
 }: {
   jobs: Job[];
+  scopes: Scope[];
   client: number;
   open: (id: number) => void;
   restore: (id: number) => void;
   retry: (id: number) => void;
   onError: (s: string) => void;
 }) {
-  const [f, set] = useState(defaults),
-    [requested, setPage] = useState(1),
-    [compact, setCompact] = useState(false);
-  const filtered = useMemo(() => selectJobs(jobs, f), [jobs, f]);
+  const [filters, setFilters] = useState(defaults);
+  const [requested, setPage] = useState(1);
+  const [compact, setCompact] = useState(false);
+  const panelId = useId();
+  const filterButton = useRef<HTMLButtonElement>(null);
+  const filtered = useMemo(() => selectJobs(jobs, filters), [jobs, filters]);
   const { page, pages, items } = pagination(filtered, requested);
-  const scopes = useMemo(
-    () =>
-      Object.fromEntries(
-        [
-          ...new Set(jobs.flatMap((j) => j.scopes.split(",").filter(Boolean))),
-        ].map((id) => [id, "Scope #" + id]),
-      ),
-    [jobs],
-  );
-  function field<K extends keyof Filters>(k: K, v: Filters[K]) {
-    set((old) => ({ ...old, [k]: v }));
+  const selectFilters: {
+    key: "production" | "delivery" | "local" | "scope" | "lifecycle";
+    label: string;
+    choices: Record<string, string>;
+  }[] = [
+    { key: "production", label: "Producción", choices: productionLabels },
+    {
+      key: "delivery",
+      label: "Entrega",
+      choices: {
+        any: "Con entrega",
+        none: "Sin entregar",
+        pending: "Con verificaciones pendientes",
+        verified: "Última verificada",
+      },
+    },
+    {
+      key: "local",
+      label: "Copia local",
+      choices: {
+        ...availabilityLabels,
+        absent: "Sin copia local (ausente o sin vínculo)",
+      },
+    },
+  ];
+  if (scopes.length) {
+    selectFilters.push({
+      key: "scope",
+      label: "Scope",
+      choices: Object.fromEntries(scopes.map(({ id }) => [id, "Scope #" + id])),
+    });
+  }
+  if (filters.view === "all") {
+    selectFilters.push({
+      key: "lifecycle",
+      label: "Registro",
+      choices: lifecycleLabels,
+    });
+  }
+  const activeFilters: { key: AdvancedFilter; label: string }[] = selectFilters
+    .filter(({ key }) => filters[key])
+    .map(({ key, label, choices }) => ({
+      key,
+      label: `${label}: ${choices[filters[key]]}`,
+    }));
+  if (filters.from) {
+    activeFilters.push({ key: "from", label: `Desde ${dateLabel(filters.from)}` });
+  }
+  if (filters.to) {
+    activeFilters.push({ key: "to", label: `Hasta ${dateLabel(filters.to)}` });
+  }
+  if (filters.cleanup) {
+    activeFilters.push({ key: "cleanup", label: "Marcados para revisar limpieza" });
+  }
+  const hasCriteria = filters.query.trim().length > 0 || activeFilters.length > 0;
+
+  function field<K extends keyof Filters>(key: K, value: Filters[K]) {
+    setFilters((old) => ({ ...old, [key]: value }));
     setPage(1);
   }
   function action(command: string, args: Record<string, unknown>) {
@@ -77,25 +147,28 @@ export function JobBrowser({
   }
   return (
     <div>
-      <div className="actions">
-        {[
-          ["active", "Por atender"],
-          ["closed", "Cerrados"],
-          ["all", "Todos"],
-          ["archived", "Archivados"],
-          ["removed", "Papelera"],
-        ].map(([v, l]) => (
-          <button
-            key={v}
-            className={f.view === v ? "" : "secondary"}
-            aria-pressed={f.view === v}
-            onClick={() => {
-              set({ ...f, view: v, lifecycle: "" });
-              setPage(1);
-            }}
+      <div className="actions jobViews">
+        {viewGroups.map(({ label, views }) => (
+          <div
+            key={label}
+            className="jobViewGroup"
+            role="group"
+            aria-label={label}
           >
-            {l}
-          </button>
+            {views.map(([view, title]) => (
+              <button
+                key={view}
+                className={filters.view === view ? "" : "secondary"}
+                aria-pressed={filters.view === view}
+                onClick={() => {
+                  setFilters((old) => ({ ...old, view, lifecycle: "" }));
+                  setPage(1);
+                }}
+              >
+                {title}
+              </button>
+            ))}
+          </div>
         ))}
         <button
           className="secondary layoutSwitch"
@@ -105,103 +178,104 @@ export function JobBrowser({
           {compact ? "Ver tarjetas" : "Ver lista compacta"}
         </button>
       </div>
-      <label>
-        Buscar encargos por nombre, fecha o ID
-        <input
-          type="search"
-          value={f.query}
-          onChange={(e) => field("query", e.target.value)}
-        />
-      </label>
-      <details>
-        <summary>
-          Filtros
-          {Object.entries(f).some(
-            ([k, v]) => !["view", "query"].includes(k) && v,
-          )
-            ? " activos"
-            : ""}
-        </summary>
-        <div className="filtergrid">
-          <Filter
-            label="Producción"
-            value={f.production}
-            choices={productionLabels}
-            onChange={(v) => field("production", v)}
+      <div className="jobControls">
+        <label className="jobSearch">
+          Buscar encargos por nombre, fecha o ID
+          <input
+            type="search"
+            value={filters.query}
+            onChange={(e) => field("query", e.target.value)}
           />
-          <Filter
-            label="Entrega"
-            value={f.delivery}
-            choices={{
-              any: "Con entrega",
-              none: "Sin entregar",
-              pending: "Con verificaciones pendientes",
-              verified: "Última verificada",
-            }}
-            onChange={(v) => field("delivery", v)}
-          />
-          <Filter
-            label="Copia local"
-            value={f.local}
-            choices={{
-              ...availabilityLabels,
-              absent: "Sin copia local (ausente o sin vínculo)",
-            }}
-            onChange={(v) => field("local", v)}
-          />
-          <Filter
-            label="Scope"
-            value={f.scope}
-            choices={scopes}
-            onChange={(v) => field("scope", v)}
-          />
-          <label>
-            Desde
-            <input
-              type="date"
-              value={f.from}
-              max={f.to || undefined}
-              onChange={(e) => field("from", e.target.value)}
-            />
-          </label>
-          <label>
-            Hasta
-            <input
-              type="date"
-              value={f.to}
-              min={f.from || undefined}
-              onChange={(e) => field("to", e.target.value)}
-            />
-          </label>
-          {f.view === "all" && (
-            <Filter
-              label="Registro"
-              value={f.lifecycle}
-              choices={lifecycleLabels}
-              onChange={(v) => field("lifecycle", v)}
-            />
-          )}
-          <label>
-            <input
-              type="checkbox"
-              checked={f.cleanup}
-              onChange={(e) => field("cleanup", e.target.checked)}
-            />{" "}
-            Marcados para revisar limpieza
-          </label>
+        </label>
+        <button
+          ref={filterButton}
+          type="button"
+          className="secondary jobFilterTrigger"
+          popoverTarget={panelId}
+        >
+          Filtros{activeFilters.length > 0 && ` (${activeFilters.length})`}
+        </button>
+        <div
+          id={panelId}
+          className="jobFilterPanel"
+          popover="auto"
+          role="group"
+          aria-label="Filtros de encargos"
+        >
+          <div className="filtergrid">
+            {selectFilters.map(({ key, label, choices }) => (
+              <Filter
+                key={key}
+                label={label}
+                value={filters[key]}
+                choices={choices}
+                onChange={(value) => field(key, value)}
+              />
+            ))}
+            <label>
+              Desde
+              <input
+                type="date"
+                value={filters.from}
+                max={filters.to || undefined}
+                onChange={(e) => field("from", e.target.value)}
+              />
+            </label>
+            <label>
+              Hasta
+              <input
+                type="date"
+                value={filters.to}
+                min={filters.from || undefined}
+                onChange={(e) => field("to", e.target.value)}
+              />
+            </label>
+            <label className="jobCleanupFilter">
+              <input
+                type="checkbox"
+                checked={filters.cleanup}
+                onChange={(e) => field("cleanup", e.target.checked)}
+              />{" "}
+              Marcados para revisar limpieza
+            </label>
+          </div>
           <button
+            type="button"
             className="secondary"
             onClick={() => {
-              set({ ...defaults, view: f.view });
+              setFilters(({ view, query }) => ({ ...defaults, view, query }));
               setPage(1);
             }}
           >
-            Limpiar filtros
+            Restablecer filtros
           </button>
         </div>
-      </details>
+      </div>
+      {activeFilters.length > 0 && (
+        <ul className="activeJobFilters" aria-label="Filtros activos">
+          {activeFilters.map(({ key, label }) => (
+            <li key={key}>
+              <button
+                type="button"
+                className="secondary"
+                aria-label={`Quitar filtro ${label}`}
+                onClick={() => {
+                  field(key, defaults[key]);
+                  filterButton.current?.focus({ preventScroll: true });
+                }}
+              >
+                {label} <span aria-hidden="true">×</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       <p className="path" role="status">
-        {filtered.length} encargos · Página {page} de {pages}
+        {filtered.length > 0
+          ? `${filtered.length} ${filtered.length === 1 ? "encargo" : "encargos"} · Página ${page} de ${pages}`
+          : hasCriteria
+            ? "No hay encargos que coincidan. Cambia la búsqueda o quita un filtro."
+            : jobs.length > 0 && "No hay encargos en esta vista."}
       </p>
       <div className={compact ? "compactjobs" : "jobgrid"}>
         {items.map((j) => (
