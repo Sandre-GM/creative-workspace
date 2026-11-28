@@ -1,8 +1,16 @@
 //! A session owns exactly one backend-generated fixture. Its journal is never an execution capability.
 use super::*;
 use rusqlite::OpenFlags;
+#[path = "assisted_cleanup.rs"]
+mod assisted;
 const HOME_DIR: &str = "CreativeWorkspace-Laboratorios-045";
 const PREFIX: &str = "CW045-";
+
+fn valid_session_name(name: &str) -> bool {
+    name.strip_prefix(PREFIX).is_some_and(|suffix| {
+        suffix.len() == 6 && suffix.bytes().all(|c| c.is_ascii_alphanumeric())
+    })
+}
 
 /// Stable projection of the seeded business history; observation timestamps may change.
 pub(super) fn business_digest(db: &Connection) -> Result<String> {
@@ -80,6 +88,7 @@ pub struct View {
     warning: String,
     sent: i64,
     delivery: String,
+    assistance: Option<String>,
 }
 const UNRESOLVED: &str =
     "('Resultado pendiente de confirmar','Resultado ambiguo','Operación parcial')";
@@ -143,14 +152,24 @@ fn save_receipt(f: &Fixture, view: &View) -> Result<PathBuf> {
 fn snapshot(f: &Fixture, message: String) -> Result<View> {
     let db = store::connect(&f.lab.db)?;
     let mut rows = view(&f.lab, &db, f.client)?;
+    let assistance = assisted::latest(&db, f)?;
     let done:bool=db.query_row(&format!("SELECT EXISTS(SELECT 1 FROM cleanup_history WHERE job_id=? AND (result IN {UNRESOLVED} OR result='Envío a Papelera confirmado'))"),[f.job],|r|r.get(0)).map_err(err)?;
-    if done {
+    if done || !assisted::can_start(assistance.as_deref()) {
         for row in rows
             .iter_mut()
             .filter(|r| r.claims.iter().any(|c| c.job == f.job))
         {
             row.eligible = false;
-            row.reason="Existe un intento confirmado o pendiente de resolución. Consulta el historial del laboratorio.".into();
+            row.reason = if done {
+                "Existe un intento confirmado o pendiente de resolución. Consulta el historial del laboratorio.".into()
+            } else {
+                "Comprueba el estado de la asistencia anterior.".into()
+            };
+            match assistance.as_deref() {
+                Some(assisted::ABSENT) => row.state = "Ruta no encontrada".into(),
+                Some(assisted::UNCERTAIN) => row.state = "Requiere revisión".into(),
+                _ => {}
+            }
         }
     }
     let available = rows
@@ -183,6 +202,7 @@ fn snapshot(f: &Fixture, message: String) -> Result<View> {
         warning,
         sent,
         delivery: db.query_row("SELECT d.delivered_on || ' · ' || d.medium || ' · Verificada ' || v.verified_at || ' · ' || COALESCE(d.url,'Sin enlace') FROM deliveries d JOIN verifications v ON v.delivery_id=d.id WHERE d.job_id=? AND d.token='prueba'",[f.job],|r|r.get(0)).map_err(err)?,
+        assistance,
     })
 }
 #[tauri::command]
@@ -210,33 +230,19 @@ pub async fn supervised_lab(
                 scan(&f.lab, f.client, &AtomicBool::new(false))?;
                 "Análisis terminado.".into()
             }
-            "send" => {
-                let result = f.run(Some((
+            "assist" => {
+                let selected = (
                     id.ok_or("Selecciona una muestra.")?,
                     checked.as_deref().ok_or("Falta la fecha de análisis.")?,
-                )));
-                let update = scan(&f.lab, f.client, &AtomicBool::new(false));
-                format!(
-                    "{} {}",
-                    result.unwrap_or_else(|e| format!("Operación sin completar. {e}")),
-                    update.err().unwrap_or_default()
-                )
+                );
+                let roots = f.checked_root()?;
+                assisted::start(f, selected, &roots, assisted::show_in_explorer)?
             }
+            "verify" => assisted::observe(f)?,
             _ => return Err("Acción desconocida.".into()),
         };
         let mut view = snapshot(f, message)?;
-        if action == "send" {
-            if view.sent > 0
-                && !view
-                    .history
-                    .iter()
-                    .any(|entry| entry.contains(" · Restauración comprobada · "))
-            {
-                view.message = format!(
-                    "Envío a Papelera confirmado. Restauración pendiente de comprobar. {}",
-                    view.message
-                );
-            }
+        if matches!(action.as_str(), "assist" | "verify") {
             match save_receipt(f, &view) {
                 Ok(report) => view
                     .message
@@ -286,51 +292,97 @@ fn inspect_trial(base: &Dir, name: &str) -> Result<Vec<String>> {
     if !date(&day) {
         return Err("Fecha de muestra inválida.".into());
     }
-    let mut stmt = db.prepare("SELECT id,result FROM cleanup_history WHERE result IN ('Resultado pendiente de confirmar','Resultado ambiguo','Operación parcial','Envío a Papelera confirmado','Restauración comprobada','Operación fallida','Operación cancelada') ORDER BY id").map_err(err)?;
+    let mut stmt = db.prepare("SELECT id,result FROM cleanup_history
+        WHERE result IN ('Resultado pendiente de confirmar','Resultado ambiguo','Operación parcial',
+                         'Envío a Papelera confirmado','Restauración comprobada','Operación fallida',
+                         'Operación cancelada',?,?,?,?,?) ORDER BY id").map_err(err)?;
     let events = stmt
-        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+        .query_map(assisted::STATUSES, |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })
         .map_err(err)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(err)?;
     if events.is_empty() {
         return Ok(vec![]);
     }
-    let arena = base.child("Laboratorio", false)?;
-    let demo = arena.child("Demo", false)?;
-    let date = demo.child(&day, false)?;
     let job = format!("Encargo terminado {name}");
     let payload = format!("Creative Workspace · {job}");
-    let inspect = |dir: &str, filename: &str, folder_id: &str, file_id: &str| -> Result<bool> {
-        let held = date.child(dir, false)?;
-        let path = held.path.join(filename);
-        let identity = diagnostic::file_id(&path)?;
-        let expected_file_count = fs::read_dir(&held.path)
-            .map_err(err)?
-            .collect::<std::io::Result<Vec<_>>>()
-            .map_err(err)?
-            .len()
-            == 1;
-        Ok(expected_file_count
-            && format!(
-                "{:?}",
-                storage_scan::identity(held.handle()).map_err(err)?.0
-            ) == folder_id
-            && format!("{identity:?}") == file_id
-            && diagnostic::matches(&path, identity, payload.as_bytes())?)
-    };
     let state = |v: Result<bool>| match v {
         Ok(true) => "íntegro",
         Ok(false) => "diferente",
         Err(_) => "sin confirmar",
     };
-    let original = state(inspect(&job, PIECE, &source, &piece));
-    let neighbor = state(inspect(
-        "Encargo pendiente",
-        "testigo.txt",
-        &sibling,
-        &witness,
-    ));
-    Ok(events.into_iter().map(|(id,status)|format!("{name} · intento #{id} · {status}. Origen {original}, testigo {neighbor}. Historial administrativo íntegro. Consulta de solo lectura.")).collect())
+    let last_assist = events
+        .iter()
+        .rposition(|(_, status)| status == assisted::STARTED);
+    let inspect_paths = || -> Result<_> {
+        let arena = base.child("Laboratorio", false)?;
+        let demo = arena.child("Demo", false)?;
+        let date = demo.child(&day, false)?;
+        let inspect = |dir: &str, filename: &str, folder_id: &str, file_id: &str| -> Result<bool> {
+            let held = date.child(dir, false)?;
+            let path = held.path.join(filename);
+            let identity = diagnostic::file_id(&path)?;
+            let expected_file_count = fs::read_dir(&held.path)
+                .map_err(err)?
+                .collect::<std::io::Result<Vec<_>>>()
+                .map_err(err)?
+                .len()
+                == 1;
+            Ok(expected_file_count
+                && format!(
+                    "{:?}",
+                    storage_scan::identity(held.handle()).map_err(err)?.0
+                ) == folder_id
+                && format!("{identity:?}") == file_id
+                && diagnostic::matches(&path, identity, payload.as_bytes())?)
+        };
+        let original = state(inspect(&job, PIECE, &source, &piece));
+        let neighbor = state(inspect(
+            "Encargo pendiente",
+            "testigo.txt",
+            &sibling,
+            &witness,
+        ));
+        let mut observed = assisted::UNCERTAIN;
+        if let Some(start) = last_assist {
+            let backup_matches = || -> Result<bool> {
+                let dir = demo.child("Recursos permanentes", false)?;
+                let file = dir.path.join(PIECE);
+                let id = diagnostic::file_id(&file)?;
+                Ok(format!("{id:?}") != piece
+                    && format!("{id:?}") != witness
+                    && diagnostic::matches(&file, id, payload.as_bytes())?)
+            };
+            if neighbor == "íntegro" && matches!(backup_matches(), Ok(true)) {
+                observed = match entry_exists(&date, std::ffi::OsStr::new(&job)) {
+                    Ok(false) => assisted::ABSENT,
+                    Ok(true) if original == "íntegro" => {
+                        if events[start + 1..]
+                            .iter()
+                            .any(|(_, status)| status == assisted::ABSENT)
+                        {
+                            assisted::RESTORED
+                        } else {
+                            assisted::INTACT
+                        }
+                    }
+                    _ => assisted::UNCERTAIN,
+                };
+            }
+        }
+        Ok((original, neighbor, observed))
+    };
+    let (original, neighbor, observed) =
+        inspect_paths().unwrap_or(("sin confirmar", "sin confirmar", assisted::UNCERTAIN));
+    let mut report: Vec<_> = events.into_iter().map(|(id,status)|format!("{name} · intento #{id} · {status}. Origen {original}, testigo {neighbor}. Historial administrativo íntegro. Consulta de solo lectura.")).collect();
+    if last_assist.is_some() {
+        report.push(format!(
+            "{name} · Comprobación actual: {observed}. Consulta de solo lectura."
+        ));
+    }
+    Ok(report)
 }
 #[tauri::command]
 pub async fn previous_attempts() -> Result<Vec<String>> {
@@ -340,7 +392,7 @@ pub async fn previous_attempts() -> Result<Vec<String>> {
         for item in fs::read_dir(&root.path).map_err(err)?{
             let name=item.map_err(err)?.file_name();
             let Some(name)=name.to_str() else{continue};
-            if !name.strip_prefix(PREFIX).is_some_and(|suffix|suffix.len()==6 && suffix.bytes().all(|c|c.is_ascii_alphanumeric())){continue}
+            if !valid_session_name(name){continue}
             match root.child(name,false).and_then(|base|inspect_trial(&base,name)){
                 Ok(lines)=>results.extend(lines),Err(_)=>results.push(format!("{name} · informe inaccesible o sesión en curso. Reintenta al cerrar la operación."))
             }

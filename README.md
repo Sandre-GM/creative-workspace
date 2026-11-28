@@ -1,16 +1,14 @@
-# Creative Workspace · PoC 0.4.4
+# Creative Workspace · PoC 0.4.6 experimental
 
 Aplicación local para Windows x64. Cada cliente tiene su espacio, scopes, encargos, revisiones, entregas y decisiones de conservación. La etiqueta estable publicada es `v0.2.0`. El desarrollo de esta versión corresponde a `dev/poc-0.4`. Licencia [MIT](LICENSE).
 
-**Validador R3.** [Guía de restauración, evidencia de integridad y pruebas de seguridad](docs/poc-0.4.2-r3.md).
+## Laboratorio de almacenamiento
 
-## Laboratorio de almacenamiento 0.4.5
+En **Archivos**, **Abrir laboratorio en otra ventana** inicia una interfaz aislada. El laboratorio revalida su única muestra elegible y permite mostrarla seleccionada en el Explorador. Cualquier envío a Papelera o restauración se realiza manualmente en Windows. La aplicación registra lo que verifica en el origen. El reciclaje automático queda pospuesto. [Informe 0.4.6](docs/poc-0.4.6.md) · [Recorrido de limpieza asistida](docs/poc-0.4.6-c.md).
 
-Extrae el paquete y abre **Validar-Seguridad-Almacenamiento.cmd**. Primero obtendrás un informe de las capacidades de Windows. El mismo lanzador permite abrir la interfaz aislada y comprobar el envío de una única muestra, su restauración y el historial. Usa tu cuenta habitual. [Guía y resultados de la PoC 0.4.5](docs/poc-0.4.5.md).
+## Primer inicio
 
-## Primer inicio de 0.4.5
-
-Cierra la versión anterior, extrae el ZIP y abre `bin/CreativeWorkspace.exe`. Requiere Windows x64 y WebView2. [Instalación desde el código](docs/instalacion.md).
+Cierra la versión anterior y ejecuta la aplicación desde el código. Requiere Windows x64 y WebView2. [Instalación desde el código](docs/instalacion.md).
 
 Selecciona **Continuar con mis espacios** para importar los registros anteriores detectados automáticamente. En un equipo nuevo aparece **Empezar**. **Elegir un respaldo anterior** sirve para recuperar voluntariamente una copia de Creative Workspace. Si aparece un error, cierra cualquier otra instancia que esté usando los datos y pulsa **Reintentar**.
 
@@ -18,11 +16,11 @@ La aplicación conserva la base anterior y crea un respaldo consistente `respald
 
 ## Estado de la entrega
 
-La 0.4.4 estabiliza la navegación entre encargos relacionados. Si ya usas 0.4.3, abre la nueva versión después de cerrar la anterior. Ambas utilizan el esquema 10. [Informe y validación manual de 0.4.4](docs/poc-0.4.4.md).
+La 0.4.6 mantiene el esquema 10 y consolida la limpieza asistida del laboratorio, la validación nativa de enlaces y la corrección del cierre en el catálogo de sincronización. [Informe de la versión](docs/poc-0.4.6.md) · [Validación histórica de 0.4.4](docs/poc-0.4.4.md).
 
 Crea trabajos independientes desde Encargos o Scopes. **Ajuste de trabajo anterior** requiere un original cerrado. **Basado en trabajo anterior** admite un original en curso. Ambos reciben un ID, una carpeta de la fecha actual y sus propias entregas. Puedes abrir la ficha y el enlace del original desde **Trabajo relacionado**. [Informe y pruebas de 0.4.3](docs/poc-0.4.3.md).
 
-En Archivos, **Comprobar selección** muestra el resultado por carpeta y conserva abierto el diálogo. **Validar Papelera con una muestra ficticia** abre un laboratorio independiente con su propia base, un encargo de prueba y un testigo. El traslado de encargos del espacio de trabajo continúa deshabilitado. El ZIP incluye un acceso directo al mismo ensayo. [Procedimiento para Windows 11, diagnóstico y pruebas](docs/poc-0.4.2.md).
+En Archivos, **Comprobar selección** muestra el resultado por carpeta y conserva abierto el diálogo. Las comprobaciones de los encargos del espacio de trabajo se limitan a la revisión y la simulación. [Límites de la PoC 0.4.6](docs/poc-0.4.6.md).
 
 ## Archivos y almacenamiento
 
@@ -77,7 +75,7 @@ Instala Node 24.3 o superior, Rust estable MSVC, las herramientas de escritorio 
 npm.cmd ci
 npm.cmd test
 npm.cmd run build
-cargo test --locked --manifest-path src-tauri/Cargo.toml -- --skip junction_is_never_followed
+cargo test --locked --manifest-path src-tauri/Cargo.toml
 npm.cmd run tauri -- dev
 ~~~
 
@@ -87,7 +85,7 @@ Compilar el ejecutable con frontend integrado:
 npm.cmd run tauri -- build --no-bundle
 ~~~
 
-El resultado queda en src-tauri/target/release/creative-workspace.exe. Para generar un instalador NSIS ejecuta npm.cmd run tauri -- build. La entrega incluye el ejecutable de escritorio sin firma. Los lockfiles de npm y Cargo están versionados.
+El resultado queda en `src-tauri/target/release/creative-workspace.exe`. Para generar un instalador NSIS ejecuta `npm.cmd run tauri -- build`. Los lockfiles de npm y Cargo están versionados.
 
 ## Pruebas y aceptación
 

@@ -5,8 +5,6 @@ mod fsops;
 mod inventory;
 mod provision;
 mod recovery;
-#[cfg(test)]
-mod recycle_probe;
 mod scopes;
 mod storage_scan;
 mod storage_validation;

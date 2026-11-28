@@ -61,21 +61,34 @@ impl SyncRoots {
     // Microsoft's provider catalog includes legacy roots. Require every folder's path.
     fn provider_catalog() -> Result<Self> {
         use windows::{
-            Storage::Provider::StorageProviderSyncRootManager,
+            core::{factory, Interface, Type},
+            Storage::Provider::{
+                IStorageProviderSyncRootManagerStatics, StorageProviderSyncRootInfo,
+                StorageProviderSyncRootManager,
+            },
             Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
         };
         let roots = std::thread::Builder::new()
             .spawn(|| {
-                unsafe { RoInitialize(RO_INIT_MULTITHREADED) }?;
+                unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(|e| e.code())?;
                 let result = (|| -> windows::core::Result<Vec<std::path::PathBuf>> {
-                    let all = StorageProviderSyncRootManager::GetCurrentSyncRoots()?;
+                    // The projected static method caches its factory across RoUninitialize.
+                    // Keep this interface and everything it returns within this worker.
+                    let manager: IStorageProviderSyncRootManagerStatics =
+                        factory::<StorageProviderSyncRootManager, _>()?;
+                    let all: windows_collections::IVectorView<StorageProviderSyncRootInfo> = unsafe {
+                        // The ABI returns one owned IVectorView on success.
+                        let mut view = std::ptr::null_mut();
+                        (manager.vtable().GetCurrentSyncRoots)(manager.as_raw(), &mut view).ok()?;
+                        Type::from_abi(view)?
+                    };
                     let mut roots = Vec::new();
                     for index in 0..all.Size()? {
                         let path = all.GetAt(index)?.Path()?.Path()?;
                         roots.push(std::path::PathBuf::from(path.to_os_string()));
                     }
                     Ok(roots)
-                })();
+                })().map_err(|e| e.code());
                 unsafe { RoUninitialize() };
                 result
             })
@@ -85,7 +98,7 @@ impl SyncRoots {
             .map_err(|e| {
                 format!(
                     "Catálogo WinRT de raíces sincronizadas · HRESULT 0x{:08X}.",
-                    e.code().0 as u32
+                    e.0 as u32
                 )
             })?;
         let mut roots = roots;
@@ -411,6 +424,15 @@ fn compare_passes(mut pass: impl FnMut() -> Result<Measure>) -> Result<Measure> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_provider_catalog_survives_repeated_apartment_shutdown() {
+        // Bypass the registry fast path so each read exercises the WinRT worker.
+        for _ in 0..3 {
+            let roots = SyncRoots::provider_catalog().unwrap();
+            assert!(roots.0.iter().all(|path| path.is_absolute()));
+        }
+    }
+
     #[test]
     fn reparse_and_cloud_attributes_block_even_when_combined_with_directory() {
         for special in [0x400, 0x1000, 0x40000, 0x400000, 0x80000, 0x100000] {

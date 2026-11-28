@@ -640,7 +640,7 @@ dependencies = [
 
 [[package]]
 name = "creative-workspace"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "chrono",
  "rfd",
@@ -651,6 +651,7 @@ dependencies = [
  "tauri-build",
  "tempfile",
  "windows",
+ "windows-collections",
  "windows-sys 0.61.2",
  "winreg",
 ]

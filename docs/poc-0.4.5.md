@@ -1,5 +1,7 @@
 # PoC 0.4.5 · Aceptación de almacenamiento en Windows 11
 
+El procedimiento de envío y restauración de esta página corresponde a la compilación 0.4.5. La rama de desarrollo adopta la limpieza asistida. [PoC 0.4.6 experimental](poc-0.4.6.md).
+
 **Estado de la entrega.** Compilación de laboratorio. La aceptación del envío y la restauración en esta versión sigue pendiente. La cuenta de ejecución de las pruebas carece de acceso al catálogo de sincronización de Windows. La PoC 0.4.4 sigue siendo el punto de partida publicado, en `911fec7700795f71a862315fa5c1935d3a44f6bf`.
 
 ## Validación manual

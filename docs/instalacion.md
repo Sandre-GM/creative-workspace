@@ -1,6 +1,6 @@
 # Instalación desde Git en Windows 11
 
-Usa una copia de trabajo del repositorio. Desde PowerShell, sitúate en la carpeta que contiene `package.json`. La rama de esta compilación es `dev/poc-0.4`. El directorio `codigo` del paquete contiene el código exacto para compilarla.
+Usa una copia de trabajo del repositorio. Desde PowerShell, sitúate en la carpeta que contiene `package.json`. La PoC 0.4.6 experimental se desarrolla en `dev/poc-0.4`.
 
 ## Herramientas
 
@@ -31,4 +31,4 @@ El ejecutable se genera en `src-tauri/target/release/creative-workspace.exe`. Pa
 
 Los datos del usuario residen en el directorio local de la aplicación, fuera de la copia de Git. El identificador `org.creativeworkspace.poc` permite abrir la base existente. Para probar una instalación o migración, usa los datos ficticios del laboratorio.
 
-La 0.4.4 abre la base de la 0.4.3 con el mismo esquema 10. Desde versiones anteriores al esquema 10, el primer inicio permite migrar los datos locales o restaurar una copia previa. Consulta el procedimiento en el [README](../README.md).
+La 0.4.6 abre la base existente del esquema 10. Desde versiones anteriores a ese esquema, el primer inicio permite migrar los datos locales o restaurar una copia previa. Consulta el procedimiento en el [README](../README.md).

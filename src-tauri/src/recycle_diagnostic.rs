@@ -142,6 +142,6 @@ pub(super) fn context(f: &Fixture) -> String {
             .map(|m| format!("0x{:X}", m.file_attributes()))
             .unwrap_or_else(|_| "desconocidos".into())
     };
-    format!("Laboratorio temporal · COM STA · ITransferSource::RecycleItem · un elemento · {identity}.\nDerechos de apertura antes de fijar rutas: DELETE origen={}, FILE_DELETE_CHILD padre={}. Atributos origen={}, padre={}, TXT={}.",
+    format!("Laboratorio temporal · verificación previa · un elemento · {identity}.\nDerechos de apertura antes de fijar rutas: DELETE origen={}, FILE_DELETE_CHILD padre={}. Atributos origen={}, padre={}, TXT={}.",
         probe(&f.path,0x10000),probe(f.path.parent().expect("fixture has date parent"),0x40),attrs(&f.path),attrs(f.path.parent().unwrap()),attrs(&f.path.join(PIECE)))
 }

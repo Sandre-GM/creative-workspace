@@ -354,7 +354,7 @@ export function Storage({
         </div>
       </dialog>
       <SupervisedLab />
-      <button className="secondary" onClick={() => invoke("launch_lab").catch(failure)}>Validar Papelera con una muestra ficticia</button>
+      <button className="secondary" onClick={() => invoke("launch_lab").catch(failure)}>Abrir laboratorio en otra ventana</button>
       <details>
         <summary>Historial de limpieza</summary>
         {summary?.history.length ? (

@@ -68,6 +68,6 @@ Un ajuste comprueba el cierre vigente del origen en Rust bajo la misma transacci
 
 Los ciclos de revisión anteriores conservan sus identificadores y sus entregas. El evaluador de almacenamiento cuenta las asociaciones físicas del original y sus revisiones. Las referencias entre encargos sirven para navegar. La ficha y Archivos consultan la misma evaluación de Rust basada en la última medición y el estado administrativo actual.
 
-## Seguridad del laboratorio 0.4.5
+## Limpieza asistida del laboratorio 0.4.6
 
-La ventana independiente del laboratorio tiene su propia lista de comandos, una base SQLite temporal y una única muestra autorizable. La reserva SQLite precede al traslado. La consulta de sesiones anteriores solo inspecciona el historial y los testigos. El esquema de las bases de cliente continúa en la versión 10. [Protocolo y límites](poc-0.4.5.md).
+La ventana independiente tiene su propia lista de comandos, una base SQLite temporal y una única muestra ficticia elegible. Rust revalida la muestra y solicita al Explorador que la muestre seleccionada. La intervención sobre la carpeta queda a cargo de la persona. El historial registra asistencia y observaciones del origen. La consulta de sesiones anteriores es de solo lectura. Las bases de cliente utilizan el esquema 10. [Protocolo](poc-0.4.6-c.md) · [Límites de la versión](poc-0.4.6.md).

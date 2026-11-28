@@ -7,6 +7,181 @@ fn session(tmp: &tempfile::TempDir) -> Fixture {
 }
 
 #[test]
+fn assisted_selection_targets_one_sample_and_records_intact_after_cancel() {
+    let tmp = tempfile::tempdir().unwrap();
+    let f = session(&tmp);
+    let similar = f.path.with_file_name(format!(
+        "{} copia",
+        f.path.file_name().unwrap().to_string_lossy()
+    ));
+    fs::create_dir(&similar).unwrap();
+    fs::write(similar.join(PIECE), b"vecina ficticia").unwrap();
+    let roots = storage_scan::SyncRoots::default();
+    let row = f.scan(&roots).unwrap();
+    let view = snapshot(&f, String::new()).unwrap();
+    let other = view
+        .rows
+        .iter()
+        .find(|r| r.path.ends_with("Encargo protegido"))
+        .unwrap();
+    assert_eq!(view.available, Some(row.id));
+    assert!(
+        assisted::start(&f, (other.id, &other.checked), &roots, |_| {
+            panic!("Se intentó abrir una carpeta protegida");
+        })
+        .is_err()
+    );
+    assert!(assisted::start(&f, (row.id, &row.checked), &roots, |_| {
+        Err("Fallo de apertura simulado".into())
+    })
+    .is_err());
+    assert!(snapshot(&f, String::new()).unwrap().assistance.is_none());
+    assisted::start(&f, (row.id, &row.checked), &roots, |path| {
+        assert_eq!(path, f.path);
+        assert_ne!(path, similar);
+        assert!(fs::OpenOptions::new()
+            .write(true)
+            .open(path.join(PIECE))
+            .is_err());
+        Ok(())
+    })
+    .unwrap();
+    let opened = snapshot(&f, String::new()).unwrap();
+    assert_eq!(opened.assistance.as_deref(), Some(assisted::STARTED));
+    assert!(opened.available.is_none());
+    assert!(assisted::start(&f, (row.id, &row.checked), &roots, |_| {
+        panic!("Se repitió una asistencia pendiente");
+    })
+    .is_err());
+
+    // Cancel in the fictitious adapter by leaving both folders where they are.
+    assert!(assisted::observe(&f).unwrap().starts_with(assisted::INTACT));
+    f.contents().unwrap();
+    assert_eq!(fs::read(similar.join(PIECE)).unwrap(), b"vecina ficticia");
+    assert_eq!(snapshot(&f, String::new()).unwrap().available, Some(row.id));
+}
+
+#[test]
+#[ignore = "Abre el Explorador con una muestra ficticia seleccionada para inspección visual"]
+fn assisted_native_opens_verified_sample_in_explorer() {
+    let tmp = tempfile::Builder::new().prefix(PREFIX).tempdir().unwrap();
+    let f = session(&tmp);
+    let similar = f.path.with_file_name(format!(
+        "{} copia",
+        f.path.file_name().unwrap().to_string_lossy()
+    ));
+    fs::create_dir(&similar).unwrap();
+    let roots = f.checked_root().unwrap();
+    let row = f.scan(&roots).unwrap();
+    let message = assisted::start(
+        &f,
+        (row.id, &row.checked),
+        &roots,
+        assisted::show_in_explorer,
+    )
+    .unwrap();
+    assert!(message.starts_with(assisted::STARTED));
+    f.contents().unwrap();
+    assert!(similar.is_dir());
+    let _ = tmp.keep();
+    println!("{message}");
+}
+
+#[test]
+fn assisted_rejects_stale_content_and_another_directory_with_identical_bytes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let f = session(&tmp);
+    let roots = storage_scan::SyncRoots::default();
+    let row = f.scan(&roots).unwrap();
+    fs::write(f.path.join(PIECE), vec![b'x'; f.payload.len()]).unwrap();
+    assert!(assisted::start(&f, (row.id, &row.checked), &roots, |_| {
+        panic!("Se intentó abrir una muestra modificada");
+    })
+    .is_err());
+    let parked = tmp.path().join("Muestra apartada");
+    fs::rename(&f.path, &parked).unwrap();
+    fs::create_dir(&f.path).unwrap();
+    fs::write(f.path.join(PIECE), &f.payload).unwrap();
+    let reason = assisted::start(&f, (row.id, &row.checked), &roots, |_| {
+        panic!("Se intentó abrir otra identidad");
+    })
+    .unwrap_err();
+    assert!(reason.contains("identidad"), "{reason}");
+    assert!(snapshot(&f, String::new()).unwrap().history.is_empty());
+    assert!(f.witness_ok().unwrap());
+}
+
+#[test]
+fn assisted_observations_survive_restart_without_claiming_recycling() {
+    let tmp = tempfile::Builder::new().prefix(PREFIX).tempdir().unwrap();
+    let f = session(&tmp);
+    let roots = storage_scan::SyncRoots::default();
+    let row = f.scan(&roots).unwrap();
+    assert!(assisted::observe(&f).is_err());
+    assisted::start(&f, (row.id, &row.checked), &roots, |_| Ok(())).unwrap();
+
+    // Renames in this temporary fixture simulate observations, with no Shell call.
+    let parked = tmp.path().join("Muestra apartada");
+    fs::rename(&f.path, &parked).unwrap();
+    assert!(assisted::observe(&f).unwrap().starts_with(assisted::ABSENT));
+    let absent = snapshot(&f, String::new()).unwrap();
+    assert!(absent.available.is_none());
+    assert_eq!(absent.sent, 0);
+    fs::create_dir(&f.path).unwrap();
+    fs::write(f.path.join(PIECE), &f.payload).unwrap();
+    assert!(assisted::observe(&f)
+        .unwrap()
+        .starts_with(assisted::UNCERTAIN));
+    fs::rename(&f.path, tmp.path().join("Sustituta")).unwrap();
+    fs::rename(&parked, &f.path).unwrap();
+    assert!(assisted::observe(&f)
+        .unwrap()
+        .starts_with(assisted::RESTORED));
+
+    let db = store::connect(&f.lab.db).unwrap();
+    assert_eq!(business_digest(&db).unwrap(), f.business_history);
+    let view = snapshot(&f, String::new()).unwrap();
+    assert_eq!((view.history.len(), view.sent), (4, 0));
+    assert!(view.rows.iter().all(|row| row.retired.is_none()));
+    let receipt = fs::read_to_string(save_receipt(&f, &view).unwrap()).unwrap();
+    assert!(receipt.contains("Liberación física sin medir"));
+    drop(db);
+    drop(f);
+
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "inventory::recycle_lab::supervised::tests::assisted_restart_reader",
+            "--ignored",
+        ])
+        .env("CW046C_TEST_FIXTURE", tmp.path().file_name().unwrap())
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
+#[test]
+#[ignore = "Proceso hijo que consulta un laboratorio ficticio iniciado por la regresión asistida"]
+fn assisted_restart_reader() {
+    let name = std::env::var("CW046C_TEST_FIXTURE").unwrap();
+    assert!(valid_session_name(&name));
+    let base = Dir::pin(&std::env::temp_dir().join(&name)).unwrap();
+    let report = inspect_trial(&base, &name).unwrap();
+    assert_eq!(report.len(), 5, "{report:?}");
+    assert!(report.iter().any(|line| line.contains(assisted::ABSENT)));
+    assert!(report.iter().any(|line| line.contains("testigo íntegro")));
+    assert!(report.last().unwrap().contains(assisted::RESTORED));
+    assert!(report
+        .iter()
+        .all(|line| !line.contains("Envío a Papelera confirmado")));
+}
+
+#[test]
 fn independent_recovery_copy_and_verified_delivery_are_both_required() {
     let tmp = tempfile::tempdir().unwrap();
     let f = session(&tmp);

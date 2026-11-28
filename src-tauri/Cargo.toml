@@ -1,6 +1,6 @@
 [package]
 name = "creative-workspace"
-version = "0.4.5"
+version = "0.4.6"
 edition = "2021"
 license = "MIT"
 
@@ -24,4 +24,5 @@ winreg = "0.56"
 
 sha2 = "0.11"
 
-windows = { version = "0.62", features = ["Win32_UI_Shell", "Win32_System_Com", "Win32_System_WinRT", "Storage_Provider"] }
+windows = { version = "0.62", features = ["Win32_UI_Shell_Common", "Win32_System_Com", "Win32_System_WinRT", "Storage_Provider"] }
+windows-collections = { version = "0.3", default-features = false }
