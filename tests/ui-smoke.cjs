@@ -29,6 +29,9 @@ function fixture() {
   const deliveries = [];
   const revisions = [];
   const related = [];
+  const addedScopes = [];
+  const creation = { calls: [] };
+  window.creation = creation;
   const job = {
     id: 1,
     name: "Portada de otoño",
@@ -91,11 +94,28 @@ function fixture() {
             { id: 2, name: "Cliente sin scopes", root: "Demo sin scopes" },
           ];
         case "new_scope_job": {
-          if (args.client !== 1 || args.scope !== 7 || args.input.relation.kind !== "based_on" ||
-              args.input.relation.source !== 1 || !args.input.folder) throw Error("Solicitud relacionada incorrecta");
-          related.unshift({...job,id:601,name:args.input.name,source_id:1,relation_kind:"based_on",
-            delivery:"none",production:"pending",link_id:null,retention:"review"});
-          return {id:601,warnings:[]};
+          const { name, token, relation, folder } = args.input;
+          creation.calls.push({ cmd, ...structuredClone(args) });
+          if (args.client !== 1 || !folder || !token) throw Error("Solicitud inválida");
+          if (relation?.kind === "adjustment" && !creation.release) {
+            await new Promise((resolve) => { creation.release = resolve; });
+            throw Error("Fallo recuperable ficticio");
+          }
+          const id = 601 + related.length;
+          related.unshift({
+            ...job, id, name, lifecycle: "current", delivery: "none", production: "pending",
+            link_id: null, retention: "review", scopes: args.scope ? String(args.scope) : "",
+            source_id: relation?.source ?? null, relation_kind: relation?.kind ?? null,
+          });
+          return { id, warnings: [] };
+        }
+        case "save_scope": {
+          creation.calls.push({ cmd, ...structuredClone(args) });
+          const [item] = args.items;
+          addedScopes.push({ id: 8, created: new Date().toISOString(), original: args.original, items: [] });
+          related.unshift({ ...job, id: 604, name: item.title, scopes: "8", link_id: null,
+            delivery: "none", production: "pending", availability: "unchecked", status: "pending" });
+          return { id: 8, warnings: ["Carpeta pendiente, aviso ficticio."] };
         }
         case "open_delivery":
           if (args.job !== 1 || args.id !== 1) throw Error("Destino histórico incorrecto");
@@ -123,6 +143,7 @@ function fixture() {
         case "list_scopes":
           if (args.client === 2) return [];
           return [
+            ...addedScopes,
             {
               id: 7,
               created: new Date().toISOString(),
@@ -348,8 +369,6 @@ async function exercise() {
         find(".badges", "Ruta no encontrada"),
     );
     fit();
-    const pick = find("label", "Scope del encargo").querySelector("select");
-    if (pick.value !== "7") throw Error("Falta sugerencia del día");
     const cards = [...document.querySelectorAll(".jobcard")]
       .slice(0, 2)
       .map((e) => e.getBoundingClientRect());
@@ -419,11 +438,107 @@ async function exercise() {
     await wait(() => !find("summary", "Vista previa · 1 carpetas"));
     await button("Encargos");
     await button("Por atender");
-    change(find("label","Tipo de solicitud").querySelector("select"),"based_on");
-    change((await wait(() => find("label","Trabajo de origen"))).querySelector("select"),"1");
-    const title = document.getElementById("job");
-    setInput(title, "Adaptación ficticia");
-    await button("Registrar encargo");
+    const launcher = await wait(() => find("button", "Nuevo encargo"));
+    const createDialog = () => document.querySelector(".jobCreateDialog[open]");
+    const openCreate = async () => {
+      launcher.click();
+      const dialog = await wait(createDialog);
+      const title = dialog.querySelector("input");
+      if (document.activeElement !== title) throw Error("El diálogo no enfocó el nombre");
+      return { dialog, title, form: dialog.querySelector("form") };
+    };
+    const createControl = (label, selector = "select") =>
+      find(".jobCreateDialog label", label)?.querySelector(selector);
+    const expand = (dialog) => dialog.querySelector("summary").click();
+    const closed = () => !createDialog() && document.activeElement === launcher;
+    const { calls } = window.creation;
+    if (document.querySelector(".jobCreateDialog form")) throw Error("Hay un formulario antes de solicitar un alta");
+    const draft = await openCreate();
+    if (draft.dialog.querySelector("details").open || createControl("Trabajo de origen"))
+      throw Error("El formulario rápido mostró campos adicionales");
+    draft.form.requestSubmit();
+    if (calls.length || !draft.title.validity.valueMissing) throw Error("Se aceptó un nombre vacío");
+    setInput(draft.title, "Borrador ficticio");
+    await button("Cancelar");
+    await wait(closed);
+    if (calls.length || find(".jobtitle", "Borrador ficticio")) throw Error("Cancelar tuvo efectos de registro");
+
+    const fresh = await openCreate();
+    if (fresh.title.value) throw Error("El diálogo conservó un borrador cancelado");
+    expand(fresh.dialog);
+    if (createControl("Scope del encargo").value !== "7") throw Error("Falta la sugerencia del día");
+    change(createControl("Scope del encargo"), "independent");
+    setInput(fresh.title, "Muestra independiente");
+    fresh.form.requestSubmit();
+    await wait(() => closed() && find(".jobtitle", "Muestra independiente"));
+    if (calls[0].scope !== null || calls[0].input.relation !== null) throw Error("El alta independiente cambió su destino o tipo");
+
+    setInput(input, "Ajuste ficticio");
+    await button("Filtros");
+    await wait(panel);
+    change(control("Producción"), "pending");
+    await button("Filtros");
+    const adjustment = await openCreate();
+    expand(adjustment.dialog);
+    change(createControl("Tipo de solicitud"), "adjustment");
+    change(createControl("Scope del encargo"), "7");
+    setInput(adjustment.title, "Ajuste ficticio");
+    adjustment.form.requestSubmit();
+    if (calls.length !== 1) throw Error("Se aceptó un ajuste sin origen");
+    const origin = createControl("Trabajo de origen");
+    if (origin.querySelector('option[value="1"]')) throw Error("El ajuste admite un origen abierto");
+    change(origin, "650");
+    adjustment.form.requestSubmit();
+    adjustment.form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await wait(() => window.creation.release);
+    if (calls.length !== 2 || !adjustment.dialog.querySelector("fieldset").disabled)
+      throw Error("Se enviaron dos altas simultáneas");
+    adjustment.dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+    if (!createDialog()) throw Error("Escape cerró un alta en curso");
+    window.creation.release();
+    await wait(() => find(".jobCreateDialog [role=alert]", "Fallo recuperable ficticio"));
+    if (adjustment.title.value !== "Ajuste ficticio" || origin.value !== "650" ||
+        createControl("Scope del encargo").value !== "7" || createControl("Tipo de solicitud").value !== "adjustment")
+      throw Error("El error perdió datos del formulario");
+    adjustment.form.requestSubmit();
+    await wait(() => closed() && matchOnly("Ajuste ficticio"));
+    if (calls.length !== 3 || calls[1].input.token !== calls[2].input.token || calls[2].scope !== 7 ||
+        calls[2].input.relation.kind !== "adjustment" || calls[2].input.relation.source !== 650 ||
+        input.value !== "Ajuste ficticio" || !chip("Producción"))
+      throw Error("El reintento cambió la solicitud o los filtros del listado");
+    chip("Producción").click();
+    setInput(input, "");
+
+    const derived = await openCreate();
+    expand(derived.dialog);
+    if (createControl("Scope del encargo").value !== "7") throw Error("Se perdió la elección previa del alcance");
+    change(createControl("Tipo de solicitud"), "based_on");
+    change(createControl("Trabajo de origen"), "1");
+    setInput(derived.title, "Adaptación ficticia");
+    derived.form.requestSubmit();
+    await wait(() => closed() && find(".jobtitle", "Adaptación ficticia"));
+    if (calls[3].scope !== 7 || calls[3].input.relation.kind !== "based_on" || calls[3].input.relation.source !== 1)
+      throw Error("Se perdió la relación de origen en el encargo derivado");
+
+    const newScope = await openCreate();
+    expand(newScope.dialog);
+    change(createControl("Scope del encargo"), "new");
+    const instructions = createControl("Instrucciones originales", "textarea");
+    if (!instructions) throw Error("Faltan las instrucciones del scope nuevo");
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(instructions, "Brief nuevo ficticio");
+    instructions.dispatchEvent(new Event("input", { bubbles: true }));
+    setInput(newScope.title, "Muestra con scope nuevo");
+    newScope.form.requestSubmit();
+    await wait(() => closed() && find(".jobtitle", "Muestra con scope nuevo"));
+    if (calls[4].cmd !== "save_scope" || calls[4].original !== "Brief nuevo ficticio" || !calls[4].items[0].folder ||
+        !find(".feedback", "Carpeta pendiente, aviso ficticio"))
+      throw Error("El alta de scope nuevo perdió datos o avisos");
+    const ambiguous = await openCreate();
+    if (createControl("Scope del encargo").value !== "" || !ambiguous.form.querySelector('button[type="submit"]').disabled)
+      throw Error("Se seleccionó un scope del día ambiguo");
+    ambiguous.dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+    await wait(closed);
+
     await button("Adaptación ficticia");
     await wait(() => find("article","Trabajo relacionado"));
     await button("Abrir entrega anterior");

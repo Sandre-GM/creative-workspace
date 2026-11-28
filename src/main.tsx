@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
-import { SourcePicker, requestLabels, type RequestKind } from "./JobRequest";
+import { JobCreate } from "./JobCreate";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { SupervisedLab } from "./SupervisedLab";
 import { Storage } from "./Storage";
@@ -9,7 +9,6 @@ import { JobBrowser } from "./JobBrowser";
 import { JobAdmin } from "./JobAdmin";
 import "./style.css";
 import { JobDetail } from "./JobDetail";
-import { dailyScope } from "./dailyScope";
 import { Scopes, type Scope } from "./Scopes";
 
 import { Startup, type Client } from "./Startup";
@@ -20,17 +19,7 @@ function ClientView({ client }: { client: Client }) {
 
   const [tab, setTab] = useState<"jobs" | "scopes" | "storage">("jobs");
   const [jobs, setJobs] = useState<Job[]>([]);
-  const [scopes, setScopes] = useState<Scope[]>([]),
-    [selection, setSelection] = useState<string | null>(null),
-    [instructions, setInstructions] = useState(""),
-    [token, setToken] = useState(() => crypto.randomUUID());
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 30000);
-    return () => clearInterval(id);
-  }, []);
-  const { today, suggested } = dailyScope(scopes, now);
-  const destination = selection ?? suggested;
+  const [scopes, setScopes] = useState<Scope[]>([]);
   const origin = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (detail !== null) {
@@ -48,11 +37,8 @@ function ClientView({ client }: { client: Client }) {
     origin.current = document.activeElement as HTMLElement;
     setTrail([id]);
   }
-  const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [kind, setKind] = useState<RequestKind>("new");
-  const [source, setSource] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
   const refreshSequence = useRef(0);
@@ -75,38 +61,24 @@ function ClientView({ client }: { client: Client }) {
       .catch((e) => setError(String(e)))
       .finally(() => setLoading(false));
   }, [client.id]);
-  async function change(command: string, args: Record<string, unknown>) {
+  async function refreshAfterChange() {
+    try {
+      await refresh();
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+  async function change(command: "retire_job" | "retry_job", args: Record<string, unknown>) {
     setBusy(true);
     setError("");
     setMessage("");
     try {
-      const result = await invoke<{ warnings?: string[] } | number>(
-        command,
-        args,
-      );
-      if (command === "retire_job") setMessage("Registro restaurado.");
-      else if (command !== "retry_job") {
-        setName("");
-        setMessage(
-          [
-            "Encargo registrado.",
-            ...(typeof result === "object" ? (result.warnings ?? []) : []),
-          ].join(" "),
-        );
-        setToken(crypto.randomUUID());
-        setInstructions("");
-        setKind("new");
-        setSource(null);
-        if (destination === "new") setSelection(null);
-      } else setMessage("Carpeta actualizada.");
+      await invoke(command, args);
+      setMessage(command === "retire_job" ? "Registro restaurado." : "Carpeta actualizada.");
     } catch (e) {
       setError(String(e));
     } finally {
-      try {
-        await refresh();
-      } catch (e) {
-        setError(String(e));
-      }
+      await refreshAfterChange();
       setBusy(false);
     }
   }
@@ -183,85 +155,6 @@ function ClientView({ client }: { client: Client }) {
           <Storage client={client.id} root={client.root} openJob={openJob} />
         )}
         <div hidden={tab !== "jobs"}>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!destination) return;
-              if (destination === "new")
-                void change("save_scope", {
-                  client: client.id,
-                  token,
-                  original: instructions,
-                  items: [
-                    {
-                      title: name,
-                      kind,
-                      job: source,
-                      priority: null,
-                      folder: true,
-                    },
-                  ],
-                });
-              else
-                void change("new_scope_job", {
-                  client: client.id,
-                  scope: destination === "independent" ? null : Number(destination),
-                  input: { name, token, folder: true, relation: kind === "new" ? null : { kind, source } },
-                });
-            }}
-          >
-            <label>Tipo de solicitud
-              <select value={kind} onChange={e => {setKind(e.target.value as RequestKind); setSource(null);}}>
-                {Object.entries(requestLabels).map(([value,label]) => <option key={value} value={value}>{label}</option>)}
-              </select>
-            </label>
-            {kind !== "new" && <SourcePicker key={kind} jobs={jobs} kind={kind} value={source} onChange={setSource} />}
-            <label htmlFor="job">Nombre del encargo</label>
-            <div className="flex flex-wrap gap-2">
-              <input
-                id="job"
-                required
-                maxLength={72}
-                value={name}
-                placeholder="Cartel de temporada"
-                onChange={(e) => setName(e.target.value)}
-              />
-            </div>
-            <label>
-              Scope del encargo
-              <select
-                required
-                value={destination}
-                onChange={(e) => setSelection(e.target.value)}
-              >
-                <option value="" disabled>
-                  Elige un scope o registro independiente
-                </option>
-                <option value="independent">Encargo independiente</option>
-                {scopes.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    Scope #{s.id} ·{" "}
-                    {new Date(s.created).toLocaleDateString("es-MX")}
-                    {today.some((t) => t.id === s.id) ? " · Hoy" : ""}
-                  </option>
-                ))}
-                <option value="new">Crear un scope nuevo</option>
-              </select>
-            </label>
-            {destination === "new" && (
-              <label>
-                Instrucciones originales del scope
-                <textarea
-                  maxLength={100000}
-                  value={instructions}
-                  onChange={(e) => setInstructions(e.target.value)}
-                />
-              </label>
-            )}
-            <button disabled={busy || loading || !destination}>
-              Registrar encargo
-            </button>
-          </form>
           <p role="status" className="feedback">
             {message}
           </p>
@@ -270,9 +163,22 @@ function ClientView({ client }: { client: Client }) {
               {error}
             </p>
           )}
-          <h2 id="jobs-heading" tabIndex={-1}>
-            Encargos <span>{jobs.length}</span>
-          </h2>
+          <div className="jobSectionHeading">
+            <h2 id="jobs-heading" tabIndex={-1}>
+              Encargos <span>{jobs.length}</span>
+            </h2>
+            <JobCreate
+              client={client.id}
+              jobs={jobs}
+              scopes={scopes}
+              disabled={loading || busy}
+              refresh={refreshAfterChange}
+              onRegistered={(warnings) => {
+                setError("");
+                setMessage(["Encargo registrado.", ...warnings].join(" "));
+              }}
+            />
+          </div>
           {loading ? (
             <p>Cargando…</p>
           ) : (
