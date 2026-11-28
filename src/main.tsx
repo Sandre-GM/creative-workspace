@@ -9,15 +9,20 @@ import { JobBrowser } from "./JobBrowser";
 import { JobAdmin } from "./JobAdmin";
 import "./style.css";
 import { JobDetail } from "./JobDetail";
-import { Scopes, type Scope } from "./Scopes";
+import { Scopes, type Scope, type ScopeDraft } from "./Scopes";
 
 import { Startup, type Client } from "./Startup";
 import { Badges, type Job } from "./JobState";
-function ClientView({ client }: { client: Client }) {
+function ClientView({ client, scopeDrafts, onScopeBusy }: {
+  client: Client;
+  scopeDrafts: Map<number, ScopeDraft>;
+  onScopeBusy: (busy: boolean) => void;
+}) {
   const [trail, setTrail] = useState<number[]>([]);
   const detail = trail.at(-1) ?? null;
 
-  const [tab, setTab] = useState<"jobs" | "scopes" | "storage">("jobs");
+  const [tab, setTab] = useState<"jobs" | "storage">("jobs");
+  const [originScope, setOriginScope] = useState<number | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [scopes, setScopes] = useState<Scope[]>([]);
   const origin = useRef<HTMLElement | null>(null);
@@ -33,8 +38,9 @@ function ClientView({ client }: { client: Client }) {
       )?.focus();
     }
   }, [detail]);
-  function openJob(id: number) {
-    origin.current = document.activeElement as HTMLElement;
+  function openJob(id: number, scope: number | null = null, trigger?: HTMLElement) {
+    origin.current = trigger ?? (document.activeElement as HTMLElement);
+    setOriginScope(scope);
     setTrail([id]);
   }
   const [error, setError] = useState("");
@@ -95,14 +101,14 @@ function ClientView({ client }: { client: Client }) {
               )
             }
           >
-            ← Volver a{" "}
+            ← Volver{" "}
             {trail.length > 1
-              ? "la ficha anterior"
-              : tab === "scopes"
-                ? "scopes"
+              ? "a la ficha anterior"
+              : originScope !== null
+                ? `al scope #${originScope}`
                 : tab === "storage"
-                  ? "archivos"
-                  : "encargos"}
+                  ? "a archivos"
+                  : "a encargos"}
           </button>
           <div className="context detailContext">
             {client.name} · #{selected.id} · {selected.day}
@@ -139,12 +145,6 @@ function ClientView({ client }: { client: Client }) {
             Encargos
           </button>
           <button
-            className={tab === "scopes" ? "" : "secondary"}
-            onClick={() => setTab("scopes")}
-          >
-            Scopes
-          </button>
-          <button
             className={tab === "storage" ? "" : "secondary"}
             onClick={() => setTab("storage")}
           >
@@ -179,6 +179,16 @@ function ClientView({ client }: { client: Client }) {
               }}
             />
           </div>
+          <Scopes
+            history={scopes}
+            openJob={openJob}
+            client={client.id}
+            jobs={jobs}
+            refreshJobs={refresh}
+            drafts={scopeDrafts}
+            loading={loading}
+            onBusy={onScopeBusy}
+          />
           {loading ? (
             <p>Cargando…</p>
           ) : (
@@ -203,21 +213,14 @@ function ClientView({ client }: { client: Client }) {
             }
           />
         </div>
-        <div hidden={tab !== "scopes"}>
-          <Scopes
-            history={scopes}
-            openJob={openJob}
-            client={client.id}
-            jobs={jobs}
-            refreshJobs={refresh}
-          />
-        </div>
       </main>
     </>
   );
 }
 
 function App({ initial }: { initial: Client[] }) {
+  const scopeDrafts = useRef(new Map<number, ScopeDraft>());
+  const [scopeBusy, setScopeBusy] = useState(false);
   const [clients, setClients] = useState<Client[]>(initial);
   const [active, setActive] = useState<number | null>(initial[0]?.id ?? null);
   const [creating, setCreating] = useState(!initial.length);
@@ -267,7 +270,7 @@ function App({ initial }: { initial: Client[] }) {
           {clients.map((c) => (
             <button
               key={c.id}
-              disabled={busy}
+              disabled={busy || scopeBusy}
               aria-current={!creating && c.id === active ? "page" : undefined}
               onClick={() => {
                 setCreating(false);
@@ -281,7 +284,7 @@ function App({ initial }: { initial: Client[] }) {
         </nav>
         <button
           className="add"
-          disabled={busy}
+          disabled={busy || scopeBusy}
           onClick={() => {
             setCreating(true);
             setError("");
@@ -338,7 +341,7 @@ function App({ initial }: { initial: Client[] }) {
             </form>
           </main>
         ) : current ? (
-          <ClientView key={current.id} client={current} />
+          <ClientView key={current.id} client={current} scopeDrafts={scopeDrafts.current} onScopeBusy={setScopeBusy} />
         ) : null}
       </section>
     </div>

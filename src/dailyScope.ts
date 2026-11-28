@@ -1,5 +1,5 @@
-export function dailyScope(
-  scopes: { id: number; created: string }[],
+export function dailyScope<T extends { id: number; created: string }>(
+  scopes: T[],
   now: Date,
 ) {
   const day = now.toDateString();

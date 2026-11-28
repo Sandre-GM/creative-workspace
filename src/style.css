@@ -165,4 +165,53 @@ dialog::backdrop{background:#27232299}dialog h2{margin-top:0}
 .jobCreateDialog details label { margin-top: 8px; }
 .jobCreateDialog textarea { display: block; }
 
+.contextualScopes {
+  margin-block: 12px 18px;
+}
+.dailyScopeCard {
+  padding: 10px 14px;
+  background: #fffcf6;
+  border: 1px solid #d6cdc0;
+  border-radius: 8px;
+}
+.dailyScopeCard h3 { color: #563941; font-weight: 650; }
+.dailyScopeCard h3 span, .dailyScopeCard li span { color: #6e645e; font-size: 13px; }
+.dailyScopeCard h3 span { margin-inline-start: 6px; }
+.dailyScopeCard li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 8px 0 0;
+}
+.dailyScopeCard li span { margin-inline-start: 5px; }
+.dailyScopeCard li button { margin: 0; padding: 5px 10px; }
+.scopeActions {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.scopeActions button { border-color: transparent; padding: 5px 0; }
+.scopeActions button:hover, .scopeActions button[aria-expanded=true] { text-decoration: underline; }
+.scopePanel { margin-top: 10px; padding: 12px; border: 1px solid #d6cdc0; border-radius: 8px; }
+.scopePanel > button { margin-bottom: 8px; }
+.scopePanel ol { padding-inline-start: 1.5rem; }
+.scopeNotice {
+  position: fixed;
+  z-index: 1;
+  inset: auto 16px 16px auto;
+  max-width: min(30rem, calc(100vw - 32px));
+  margin: 0;
+  padding: 10px 14px;
+  background: #fffcf6;
+  border: 1px solid #d6cdc0;
+  border-radius: 8px;
+  box-shadow: 0 4px 16px #29262522;
+}
+.scopeNotice button { margin-inline-start: 8px; }
+
 .inventoryRow details ul{padding-inline-start:1.25rem}
