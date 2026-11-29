@@ -7,9 +7,12 @@ import {
   folderLabel,
   type Job,
 } from "./JobState";
-import { deliveryCycleLabel } from "./jobContext";
+import { deliveryCycleLabel, deriveJobContext } from "./jobContext";
+import { JobSituation } from "./JobContextView";
+import { CleanupFolder, CleanupHistory, CleanupReview, type CleanupAssessment } from "./CleanupReview";
 import { formatSize } from "./presentation";
 import { DeliveryLink, openDelivery, type DeliveryReference } from "./JobAccess";
+import type { StorageScan } from "./useStorageScan";
 
 type Policy = {
   finished: boolean;
@@ -40,41 +43,97 @@ type Detail = {
   deliveries: Delivery[];
 };
 
-type Assessment = {
-  path: string;
-  state: string;
-  reason: string;
-  risk: string;
-  eligible: boolean;
-};
-
-function CleanupReasons({ client, record }: { client: number; record: Job }) {
-  const [rows, setRows] = useState<Assessment[] | null>(null);
+function CleanupReasons({ client, record, storageScan }: { client: number; record: Job; storageScan: StorageScan }) {
+  const launcher = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [assessment, setAssessment] = useState<{ observation: number; rows: CleanupAssessment[] } | null>(null);
   const [error, setError] = useState("");
+  const [update, setUpdate] = useState(0);
+  const [review, setReview] = useState<CleanupAssessment | null>(null);
+  const [stale, setStale] = useState(false);
+  const [outdatedEvidence, setOutdatedEvidence] = useState<number | null>(null);
+  const observation = storageScan.observations[client] ?? 0;
+  const observationChanged = assessment !== null && assessment.observation !== observation;
+  const rows = assessment?.observation === observation ? assessment.rows : null;
+  const activeScan = storageScan.active;
+  const clientScanning = activeScan?.client === client;
+  const scanningHere = clientScanning && activeScan.source === record.id;
+  const scanResult = storageScan.result?.client === client && storageScan.result.source === record.id
+    ? storageScan.result : null;
+  const needsAnalysis = rows !== null && (outdatedEvidence === observation || rows.length === 0 || rows.some(row =>
+    (row.eligible && !row.has_evidence) || row.measured === null || row.state === "Parcial" ||
+    row.reason === "Repetir el análisis después de verificar la entrega."));
   useEffect(() => {
+    if (!open) return;
     let active = true;
-    setRows(null);
+    if (observationChanged) {
+      setReview(null);
+      setStale(true);
+    }
+    setAssessment(null);
     setError("");
-    invoke<Assessment[]>("storage_assessment", { client, job: record.id })
-      .then(result => { if (active) setRows(result); })
+    invoke<CleanupAssessment[]>("storage_assessment", { client, job: record.id })
+      .then(rows => { if (active) setAssessment({ observation, rows }); })
       .catch(e => { if (active) setError(String(e)); });
     return () => { active = false; };
-  }, [client, record]);
+  }, [client, open, record, update, observation]);
   return (
     <section>
-      <h4>Evaluación de limpieza</h4>
-      {error && <p role="alert">{error}</p>}
-      {!error && rows === null && <p>Cargando evaluación…</p>}
-      {rows?.length === 0 && <p>Sin medición de una carpeta vinculada. Analiza este espacio en Archivos.</p>}
-      {rows && rows.length > 0 && (
-        <ul>
-          {rows.map(row => (
-            <li key={row.path}>
-              {row.path} · {row.state} · {row.eligible ? "Apta según el último análisis" : "Bloqueada"}
-              {" · "}{row.reason} {row.risk}
-            </li>
+      <button ref={launcher} className="secondary" aria-expanded={open} onClick={() => {
+        setAssessment(null);
+        setOpen(!open);
+      }}>Revisar archivos</button>
+      {open && (
+        <>
+          <h4>Evaluación de limpieza</h4>
+          <JobSituation context={deriveJobContext(record)} />
+          <p>Disponibilidad del encargo · {folderLabel(record)} · {retentionLabels[record.retention]}</p>
+          {stale && <p role="status">Revisa la evaluación actualizada antes de comprobar una carpeta.</p>}
+          {error && <p role="alert">{error}</p>}
+          {!error && rows === null && <p role="status">Cargando evaluación…</p>}
+          {rows?.length === 0 && <p>Sin medición de una carpeta vinculada.</p>}
+          {(needsAnalysis || scanningHere || scanResult) && (
+            <>
+              {needsAnalysis && <p>El análisis abarca todo el inventario del cliente.</p>}
+              <div className="actions">
+                {needsAnalysis && (
+                  <button className="secondary" disabled={activeScan !== null}
+                    onClick={() => void storageScan.start(client, record.id)}>Analizar carpetas del cliente</button>
+                )}
+                {scanningHere && (
+                  <button className="secondary" disabled={activeScan.cancelling}
+                    onClick={() => storageScan.cancel(client, record.id)}>Cancelar análisis</button>
+                )}
+              </div>
+              <p role="status">
+                {scanningHere
+                  ? activeScan.cancelling ? "Cancelando el análisis…" : "Analizando las carpetas del cliente…"
+                  : activeScan ? "Hay otro análisis en curso."
+                    : scanResult?.status !== "error" ? scanResult?.message : null}
+              </p>
+              {scanningHere && activeScan.cancelError && <p role="alert">{activeScan.cancelError}</p>}
+              {scanResult?.status === "error" && <p role="alert">{scanResult.message}</p>}
+            </>
+          )}
+          {rows?.map(row => (
+            <article key={row.id}>
+              <CleanupFolder row={row} job={record.id} />
+              <CleanupHistory events={row.history} />
+              <button className="secondary" disabled={clientScanning} onClick={() => setReview(row)}>Revisar carpeta</button>
+            </article>
           ))}
-        </ul>
+          {review && !observationChanged && (
+            <CleanupReview client={client} job={record.id} rows={[review]} sequential={false}
+              onClose={(outdated, _abandoned, needsAnalysis) => {
+                setStale(outdated.length > 0);
+                if (needsAnalysis) setOutdatedEvidence(observation);
+                setAssessment(null);
+                setReview(null);
+                setUpdate(previous => previous + 1);
+                launcher.current?.focus();
+              }} />
+          )}
+        </>
       )}
     </section>
   );
@@ -95,12 +154,14 @@ export function JobDetail({
   source,
   openSource,
   refresh,
+  storageScan,
 }: {
   client: number;
   record: Job;
   source?: Job;
   openSource: (id: number) => void;
   refresh: () => Promise<void>;
+  storageScan: StorageScan;
 }) {
   const job = record.id;
   const [tab, setTab] = useState("Entregas");
@@ -366,7 +427,6 @@ export function JobDetail({
           {tab === "Archivos" && (
             <article>
               <h3>Carpeta de trabajo</h3>
-              {record.retention === "review" && <CleanupReasons client={client} record={record} />}
               <p className="path">{data.original ?? "Sin ruta registrada"}</p>
               <p role="status">
                 {checking ? "Comprobando carpeta…" : folderLabel(record)} ·{" "}
@@ -406,6 +466,7 @@ export function JobDetail({
                 )}
               </div>
               {size && <p role="status">{size}</p>}
+              <CleanupReasons client={client} record={record} storageScan={storageScan} />
               {record.retention === "conflict" && (
                 <p role="status">
                   Opciones anteriores:{" "}

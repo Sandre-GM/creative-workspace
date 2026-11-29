@@ -56,11 +56,10 @@ pub struct Claim {
     link: Option<i64>,
     #[serde(skip)]
     path: String,
-    #[serde(skip)]
+    #[serde(rename = "current_revision")]
     current: Option<i64>,
     #[serde(skip)]
     production: String,
-    #[serde(skip)]
     retention: String,
     #[serde(skip)]
     delivery: String,
@@ -70,13 +69,14 @@ pub struct Claim {
     unverified: bool,
     #[serde(skip)]
     verified: Option<i64>,
-    #[serde(skip)]
     lifecycle: String,
 }
 fn claims(db: &Connection, client: i64) -> Result<Vec<Claim>> {
     let jobs = store::jobs(db, client)?;
     let mut revisions = db
-        .prepare("SELECT id,relative_folder FROM revisions WHERE client_id=? AND job_id=?")
+        .prepare(
+            "SELECT id,relative_folder FROM revisions WHERE client_id=? AND job_id=? ORDER BY id",
+        )
         .map_err(err)?;
     let mut verify=db.prepare("SELECT v.verified_at FROM deliveries d LEFT JOIN verifications v ON v.delivery_id=d.id WHERE d.client_id=? AND d.job_id=? AND d.revision_id IS ? ORDER BY delivered_on DESC,d.id DESC LIMIT 1").map_err(err)?;
     let mut claims = Vec::new();
@@ -159,6 +159,7 @@ pub struct Row {
     retired: Option<String>,
     claims: Vec<Claim>,
     eligible: bool,
+    has_evidence: bool,
     reason: String,
     #[serde(skip)]
     newest: Option<i64>,
@@ -168,7 +169,7 @@ fn beneath(a: &str, b: &str) -> bool {
 }
 fn list(db: &Connection, client: i64) -> Result<Vec<Row>> {
     let claims = claims(db, client)?;
-    let mut stmt=db.prepare("SELECT id,relative,checked,state,risk,bytes,files,measured,skipped,permanent,newest,retired_at FROM storage_paths WHERE client_id=? ORDER BY relative").map_err(err)?;
+    let mut stmt=db.prepare("SELECT id,relative,checked,state,risk,bytes,files,measured,skipped,permanent,newest,retired_at,digest IS NOT NULL FROM storage_paths WHERE client_id=? ORDER BY relative").map_err(err)?;
     let mut rows: Vec<_> = stmt
         .query_map([client], |r| {
             Ok(Row {
@@ -189,6 +190,7 @@ fn list(db: &Connection, client: i64) -> Result<Vec<Row>> {
                 retired: r.get(11)?,
                 claims: vec![],
                 eligible: false,
+                has_evidence: r.get(12)?,
                 reason: String::new(),
             })
         })
@@ -439,9 +441,14 @@ fn scan_with_roots(
 }
 fn view(lab: &Lab, db: &Connection, client: i64) -> Result<Vec<Row>> {
     let tx = db.unchecked_transaction().map_err(err)?;
-    let base = lab.arena.join(root(&tx, client)?);
-    let mut rows = list(&tx, client)?;
+    let rows = rows_with_paths(lab, &tx, client)?;
     tx.commit().map_err(err)?;
+    Ok(rows)
+}
+
+fn rows_with_paths(lab: &Lab, db: &Connection, client: i64) -> Result<Vec<Row>> {
+    let base = lab.arena.join(root(db, client)?);
+    let mut rows = list(db, client)?;
     for r in &mut rows {
         r.absolute = base.join(&r.path).to_string_lossy().into_owned();
     }
@@ -449,29 +456,24 @@ fn view(lab: &Lab, db: &Connection, client: i64) -> Result<Vec<Row>> {
 }
 #[derive(Serialize)]
 pub struct Assessment {
-    path: String,
-    state: String,
-    reason: String,
-    risk: String,
-    eligible: bool,
+    #[serde(flatten)]
+    row: Row,
+    history: Vec<cleanup::Event>,
 }
 
-fn job_assessments(db: &Connection, client: i64, job: i64) -> Result<Vec<Assessment>> {
+fn job_assessments(lab: &Lab, db: &Connection, client: i64, job: i64) -> Result<Vec<Assessment>> {
     let tx = db.unchecked_transaction().map_err(err)?;
     crate::delivery::require_job(&tx, client, job)?;
-    let rows = list(&tx, client)?;
-    tx.commit().map_err(err)?;
-    Ok(rows
+    let mut assessments = Vec::new();
+    for row in rows_with_paths(lab, &tx, client)?
         .into_iter()
         .filter(|row| row.claims.iter().any(|claim| claim.job == job))
-        .map(|row| Assessment {
-            path: row.path,
-            state: row.state,
-            reason: row.reason,
-            risk: row.risk,
-            eligible: row.eligible,
-        })
-        .collect())
+    {
+        let history = cleanup::folder_history(&tx, client, job, row.id)?;
+        assessments.push(Assessment { row, history });
+    }
+    tx.commit().map_err(err)?;
+    Ok(assessments)
 }
 
 #[tauri::command]
@@ -480,7 +482,7 @@ pub async fn storage_assessment(
     client: i64,
     job: i64,
 ) -> Result<Vec<Assessment>> {
-    job_assessments(&store::connect(&lab.db)?, client, job)
+    job_assessments(&lab, &store::connect(&lab.db)?, client, job)
 }
 
 #[tauri::command]

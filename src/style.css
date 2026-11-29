@@ -158,12 +158,19 @@ input[type=search]{margin-bottom:14px;max-width:48rem}
 .storageSummary{display:flex;flex-wrap:wrap;gap:1rem 3rem;margin:1rem 0;padding:1rem 0;border-block:1px solid #cbbdb2}
 .storageSummary dt{font-size:.85rem}.storageSummary dd{font-size:1.4rem;font-weight:650}
 .inventoryRow{padding:12px 16px}.inventoryRow summary{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}.inventoryRow summary strong{flex:1;min-width:min(18rem,100%)}.inventoryRow summary::before{content:"▸";color:#703e48}.inventoryRow details[open]>summary::before{content:"▾"}
+.cleanupInventoryRow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:start}
+.cleanupInventoryRow summary strong{overflow-wrap:anywhere}
+.cleanupInventoryRow .cleanupRowSelection{display:flex;align-items:center;gap:6px;margin:0;cursor:pointer}
+.cleanupRowSelection input{margin:0}
 
 .storageSummary{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;border:0}
 .storageSummary>div{padding:12px 16px;background:#fffcf6;border:1px solid #d6cdc0;border-radius:6px}
 .storageFilters input[type=search]{margin-bottom:0}.storageFilters label{margin:0}
 dialog{margin:auto;max-width:min(90vw,42rem);max-height:80vh;overflow:auto;background:#fffcf6;color:inherit;padding:24px;border:1px solid #b8aaa4;border-radius:8px}
 dialog::backdrop{background:#27232299}dialog h2{margin-top:0}
+.cleanupDialog{width:min(42rem, calc(100% - 24px));overflow-wrap:anywhere}
+.cleanupFolder .path{overflow-wrap:anywhere}
+.cleanupFolder ul{padding-inline-start:1.5rem}
 
 .jobSectionHeading {
   display: flex;

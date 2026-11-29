@@ -17,6 +17,7 @@ import type { HistoryEntry } from "./WorkHistory";
 import { Startup, type Client } from "./Startup";
 import type { Job } from "./JobState";
 import { JobContextSummary } from "./JobContextView";
+import { useStorageScan, type StorageScan } from "./useStorageScan";
 
 type Position = { element: HTMLElement | null; x: number; y: number };
 function currentPosition(element: HTMLElement | null = document.activeElement as HTMLElement | null): Position {
@@ -30,10 +31,11 @@ function restorePosition(position: Position | null, fallback: string) {
   if (position) window.scrollTo(position.x, position.y);
 }
 
-function ClientView({ client, scopeDrafts, onScopeBusy }: {
+function ClientView({ client, scopeDrafts, onScopeBusy, storageScan }: {
   client: Client;
   scopeDrafts: Map<number, ScopeDraft>;
   onScopeBusy: (busy: boolean) => void;
+  storageScan: StorageScan;
 }) {
   const [trail, setTrail] = useState<number[]>([]);
   const detail = trail.at(-1) ?? null;
@@ -187,6 +189,7 @@ function ClientView({ client, scopeDrafts, onScopeBusy }: {
                 );
               }}
               refresh={refresh}
+              storageScan={storageScan}
             />
           )}
         </main>
@@ -210,7 +213,7 @@ function ClientView({ client, scopeDrafts, onScopeBusy }: {
           </button>
         </div>
         {tab === "storage" && !selected && (
-          <Storage client={client.id} root={client.root} openJob={openJob} />
+          <Storage key={client.id} client={client.id} openJob={openJob} storageScan={storageScan} />
         )}
         <div hidden={tab !== "jobs"}>
           <p role="status" className="feedback">
@@ -284,6 +287,7 @@ function ClientView({ client, scopeDrafts, onScopeBusy }: {
 }
 
 function App({ initial }: { initial: Client[] }) {
+  const storageScan = useStorageScan();
   const scopeDrafts = useRef(new Map<number, ScopeDraft>());
   const [scopeBusy, setScopeBusy] = useState(false);
   const [clients, setClients] = useState<Client[]>(initial);
@@ -406,7 +410,8 @@ function App({ initial }: { initial: Client[] }) {
             </form>
           </main>
         ) : current ? (
-          <ClientView key={current.id} client={current} scopeDrafts={scopeDrafts.current} onScopeBusy={setScopeBusy} />
+          <ClientView key={current.id} client={current} scopeDrafts={scopeDrafts.current}
+            onScopeBusy={setScopeBusy} storageScan={storageScan} />
         ) : null}
       </section>
     </div>

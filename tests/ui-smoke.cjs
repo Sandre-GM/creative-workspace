@@ -26,6 +26,7 @@ const browser =
 function fixture() {
   let attempt = 0;
   let probes = 0;
+  let inventory = [];
   const deliveries = [];
   const revisions = [];
   const related = [];
@@ -85,19 +86,25 @@ function fixture() {
           if (!attempt++) throw Error("Bloqueo ficticio");
           return "ready";
         case "cleanup_review":
-          return args.selection.map(({id}) => ({id,status:"Comprobación correcta",detail:"Muestra comprobada"}));
+          return args.selection.map(({ id }) => ({
+            id,
+            status: { review: "Comprobación correcta", simulate: "Simulación", cancel: "Operación cancelada" }[args.action],
+            detail: args.action === "review" ? "Muestra comprobada" : "Muestra registrada",
+          }));
         case "storage_summary":
           return { total: 4096, warning: "", history: [] };
         case "storage_assessment":
-        case "storage_list":
           return [];
+        case "storage_list":
+          return inventory;
         case "storage_cancel":
           return;
         case "storage_scan":
-          return [
+          inventory = [
             {
               id: 1,
               path: "11-20-26/Portada",
+              absolute: "Laboratorio/Demo/11-20-26/Portada",
               kind: "Encargo",
               state: "Disponible",
               risk: "",
@@ -106,12 +113,15 @@ function fixture() {
               bytes: 4096,
               files: 1,
               skipped: 0,
-              claims: [{ job: 1, name: job.name, revision: null, link: null }],
+              claims: [{ job: 1, name: job.name, revision: null, current_revision: null, link: null,
+                retention: "review", lifecycle: "current" }],
               protected: false,
               eligible: true,
+              has_evidence: true,
               reason: "Entrega confirmada.",
             },
           ];
+          return inventory;
         case "clients":
           return [
             { id: 1, name: "Estudio ficticio", root: "Demo" },
@@ -486,30 +496,36 @@ async function exercise() {
         !find("button", "Analizar carpetas").disabled,
     );
     await button("Analizar carpetas");
-    (await wait(() => find("summary", "11-20-26 › Portada"))).click();
-    (await wait(() => find("label", "Incluir en simulación")))
-      .querySelector("input")
-      .click();
-    await wait(() => find("summary", "Vista previa · 1 carpetas"));
+    await wait(() => !find("button", "Limpiar archivos").disabled);
+    await button("Limpiar archivos");
+    const folderRow = (await wait(() => find("summary", "11-20-26 › Portada"))).closest(".inventoryRow");
+    const selection = folderRow.querySelector(".cleanupRowSelection input");
+    if (!selection?.checkVisibility()) throw Error("La carpeta contraída ocultó la selección");
+    selection.click();
+    if (folderRow.querySelector("details").open) throw Error("Seleccionar desplegó la carpeta");
+    await wait(() => find("summary", "Vista previa · 1 carpeta"));
     if (!find("dl", "Liberado físicamenteSin medición"))
       throw Error("La simulación indicó espacio liberado");
     fit();
     await button("Revisar selección");
     await wait(() => document.querySelector("dialog[open]"));
-    if (!find("button", "Enviar a Papelera")?.disabled)
-      throw Error("Traslado disponible sin validación nativa");
+    if (find("button", "Enviar a Papelera") || !find("dialog[open]", "Retirada no habilitada"))
+      throw Error("La revisión ofreció un traslado");
+    await button("Simular selección");
+    await wait(() => find("dialog[open]", "Simulación realizada"));
     await wait(() => !find("button","Comprobar selección")?.disabled);
     await button("Comprobar selección");
     await wait(() => document.querySelector("dialog[open]")?.textContent.includes("Muestra comprobada"));
     if (!find("button","Comprobar selección").disabled) throw Error("Reintento duplicado");
     await button("Cerrar");
     await wait(() => !document.querySelector("dialog[open]"));
+    await wait(() => !find("button", "Revisar selección").disabled);
     await button("Revisar selección");
     await wait(() => document.querySelector("dialog[open]") && !find("button","Cancelar").disabled);
     await button("Cancelar");
     await wait(() => !document.querySelector("dialog[open]"));
     await button("Quitar de la selección");
-    await wait(() => !find("summary", "Vista previa · 1 carpetas"));
+    await wait(() => !find("summary", "Vista previa · 1 carpeta"));
     await button("Encargos");
     await button("Por atender");
     const launcher = await wait(() => find("button", "Nuevo encargo"));
@@ -623,6 +639,7 @@ async function exercise() {
     await button("Volver a la ficha anterior");
     await wait(() => document.getElementById("detail-title")?.textContent === "Adaptación ficticia");
     await button("Archivos");
+    await button("Revisar archivos");
     await wait(() => find("p","Sin medición de una carpeta vinculada"));
     await button("Volver a encargos");
     await wait(() => dailyCard()?.querySelector("h3 span").textContent === "2");
@@ -749,6 +766,8 @@ const scenario = process.argv.includes("--related")
   : process.argv.includes("--supervised") ? require("./supervised-lab.cjs")
   : process.argv.includes("--memberships") ? require("./scope-memberships.cjs")
   : process.argv.includes("--job-context") ? require("./job-context.cjs")
+  : process.argv.includes("--cleanup") ? require("./cleanup-review.cjs")
+  : process.argv.includes("--storage-scan") ? require("./storage-scan.cjs")
   : process.argv.includes("--history") ? require("./work-history.cjs") : { fixture, exercise };
 const file = join(tmp, "layout.html");
 const html =
@@ -767,7 +786,7 @@ for (const [w, h, scale] of [
   [1366, 768, 1.25],
   [1920, 1080, 1],
   [1920, 1080, 1.5],
-  ...(process.argv.some((arg) => ["--history", "--memberships", "--job-context"].includes(arg)) ? [[760, 820, 1], [540, 760, 1]] : []),
+  ...(process.argv.some((arg) => ["--history", "--memberships", "--job-context", "--cleanup", "--storage-scan"].includes(arg)) ? [[760, 820, 1], [540, 760, 1]] : []),
 ]) {
   const result = spawnSync(
     browser,

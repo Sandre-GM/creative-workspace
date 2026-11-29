@@ -1,0 +1,309 @@
+function fixture() {
+  const day = "11-20-26";
+  const jobDefaults = {
+    day, folder: "Muestra", checked_at: null, availability: "available", status: "ready",
+    current_revision: null, admin_notes: "", priority: null, relation_kind: null, source_id: null,
+    link_id: null, scopes: "", production: "finished", close_rule: "verified", detail: "",
+    delivery: "verified", unverified: false, historical_delivery: null, retention: "review", lifecycle: "current",
+  };
+  const jobs = [
+    { id: 1, name: "Cartel archivado", lifecycle: "archived" },
+    { id: 2, name: "Folleto sin decisión", retention: "unspecified", production: "pending" },
+    { id: 3, name: "Muestra retirada", lifecycle: "removed" },
+    { id: 4, name: "Etiqueta sin huella" },
+  ].map(job => ({ ...jobDefaults, ...job }));
+  const rows = [
+    { id: 11, bytes: 0, eligible: true, has_evidence: true, reason: "Ciclo comprobable." },
+    { id: 12, bytes: null, eligible: false, has_evidence: false, reason: "La política de conservación bloquea la candidatura." },
+    { id: 13, bytes: 20, eligible: false, has_evidence: true, reason: "Registro en papelera. Requiere revisión." },
+    { id: 14, bytes: 200, eligible: true, has_evidence: false, reason: "Ciclo comprobable." },
+    { id: 15, bytes: null, eligible: true, has_evidence: false, reason: "Medición sin tamaño." },
+  ].map((row, index) => {
+    const job = jobs[index] ?? { ...jobDefaults, id: 5, name: "Muestra sin tamaño" };
+    return {
+      origin: day, kind: "Encargo", checked: "2026-11-22T12:00:00Z",
+      measured: row.bytes === null ? null : "2026-11-21T12:00:00Z", skipped: 0,
+      files: row.bytes === null ? null : 1, protected: false, retired: null, state: "Disponible", risk: "",
+      absolute: `Laboratorio/Demo/${day}/${job.name}`, path: `${day}\\${job.name}`,
+      claims: [{ job: job.id, name: job.name, revision: null, current_revision: null,
+        link: null, retention: job.retention, lifecycle: job.lifecycle }],
+      ...row,
+    };
+  });
+  const calls = [];
+  const events = [];
+  const receipts = new Map();
+  let failedOnce = false;
+  const control = {
+    calls, holdAssessment: false, holdScan: false, releaseAssessment: null, releaseScan: null,
+    addCandidates() {
+      for (let i = 1; i <= 105; i++) {
+        const name = "Lote visible " + String(i).padStart(3, "0");
+        rows.push({
+          ...rows[0], id: 100 + i, bytes: 1,
+          path: day + "\\" + name, absolute: "Laboratorio/Demo/" + day + "/" + name,
+          claims: [{ ...rows[0].claims[0], job: 100 + i, name }],
+        });
+      }
+    },
+  };
+  window.cleanupFixture = control;
+
+  window.__TAURI_INTERNALS__ = {
+    invoke: async (cmd, args) => {
+      calls.push({ cmd, args: structuredClone(args) });
+      switch (cmd) {
+        case "initialize": return "ready";
+        case "clients": return [
+          { id: 1, name: "Cliente ficticio A", root: "Demo" },
+          { id: 2, name: "Cliente ficticio B", root: "Demo B" },
+        ];
+        case "jobs": return args.client === 1 ? structuredClone(jobs) : [];
+        case "list_scopes":
+        case "list_scope_memberships": return [];
+        case "check_folder": return;
+        case "job_detail": return { policy: {}, original: "Laboratorio/Demo/Muestra", revisions: [], deliveries: [] };
+        case "storage_summary": return { total: args.client === 1 ? 220 : null, sent: 0, warning: "",
+          history: args.client === 1 ? structuredClone(events) : [] };
+        case "storage_list": return args.client === 1 ? structuredClone(rows) : [];
+        case "storage_scan":
+          if (control.holdScan) {
+            return new Promise((_, reject) => { control.releaseScan = () => reject(Error("Análisis cancelado")); });
+          }
+          rows.forEach(row => { row.checked = "2026-11-23T12:00:00Z"; });
+          return structuredClone(rows);
+        case "storage_cancel":
+          control.releaseScan?.();
+          return;
+        case "storage_assessment": {
+          const result = rows.filter(row => row.claims.some(claim => claim.job === args.job))
+            .map(row => ({ ...row, history: events.filter(event => event.path === row.path) }));
+          if (control.holdAssessment) {
+            return new Promise(resolve => { control.releaseAssessment = () => resolve(structuredClone(result)); });
+          }
+          return structuredClone(result);
+        }
+        case "cleanup_review": {
+          const outcomes = [];
+          for (const item of args.selection) {
+            const row = rows.find(row => row.id === item.id);
+            if (args.client !== 1 || !row || !item.expected ||
+                (item.expected.job !== null && item.expected.job !== row.claims[0].job)) {
+              throw Error("Contexto ficticio inválido");
+            }
+            const key = args.request + "/" + row.id;
+            if (item.checked !== row.checked) {
+              outcomes.push({ id: row.id, stale: true, status: "Selección desactualizada", detail: "Actualiza la evaluación." });
+              continue;
+            }
+            if (!receipts.has(key)) {
+              if (!failedOnce && args.action === "review" && args.selection.length > 1 && outcomes.length) {
+                failedOnce = true;
+                throw Error("Respuesta parcial ficticia");
+              }
+              const status = args.action === "review" ? (row.eligible ? "Comprobación correcta" : "Comprobación bloqueada")
+                : args.action === "simulate" ? "Simulación" : "Operación cancelada";
+              const detail = args.action === "review" ? row.reason : "Vista previa registrada.";
+              receipts.set(key, { id: row.id, status, detail });
+              events.push({ path: row.path, started: row.checked, result: status, detail });
+            }
+            outcomes.push(receipts.get(key));
+          }
+          return outcomes;
+        }
+        default: throw Error("IPC inesperado: " + cmd);
+      }
+    },
+  };
+}
+
+async function exercise() {
+  const state = window.cleanupFixture;
+  const assert = (condition, message) => { if (!condition) throw Error(message); };
+  const find = (selector, text, root = document) => [...root.querySelectorAll(selector)]
+    .find(node => node.checkVisibility() && node.textContent.includes(text));
+  const wait = async (read, label) => {
+    for (let i = 0; i < 120; i++) {
+      const result = read();
+      if (result) return result;
+      await new Promise(resolve => setTimeout(resolve, 16));
+    }
+    throw Error("Tiempo agotado: " + label);
+  };
+  const click = async (text, root = document, selector = "button") =>
+    (await wait(() => {
+      const element = find(selector, text, root);
+      return element && !element.disabled && element;
+    }, text)).click();
+  const dialog = () => document.querySelector(".cleanupDialog[open]");
+  const operations = () => state.calls.filter(call => call.cmd === "cleanup_review").map(call => call.args);
+  const fit = () => assert(document.documentElement.scrollWidth <= innerWidth + 1, "Desbordamiento horizontal");
+  function filter(value, index = 0) {
+    const select = document.querySelectorAll(".storageFilters select")[index];
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  function search(value) {
+    const input = document.querySelector(".storageFilters input[type=search]");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  const subtotal = () => find("dt", "Subtotal candidato de la selección").nextElementSibling.textContent;
+  const preview = () => find("summary", "Vista previa")?.textContent ?? "";
+  async function folderControl(name) {
+    const summary = await wait(() => find(".inventoryRow summary", name), name);
+    return { summary, box: summary.closest(".inventoryRow").querySelector(".cleanupRowSelection input") };
+  }
+  async function selectFolder(name) {
+    const { summary, box } = await folderControl(name);
+    const open = summary.parentElement.open;
+    assert(box?.checkVisibility() && box.getAttribute("aria-label").includes(name), "Casilla inaccesible: " + name);
+    box.focus();
+    assert(document.activeElement === box, "La casilla no recibe el foco");
+    box.click();
+    assert(summary.parentElement.open === open, "Seleccionar alteró el desplegable");
+  }
+
+  try {
+    await click("Archivados");
+    await click("Cartel archivado");
+    await click("Archivos");
+    assert(!state.calls.some(call => call.cmd === "storage_assessment"), "La evaluación se consultó antes de solicitarla");
+    await click("Revisar archivos");
+    await wait(() => find(".cleanupFolder", "Candidato para limpieza"), "dictamen del archivado");
+    assert(find(".cleanupFolder", "0 B") && find(".cleanupFolder", "Medición ·") &&
+      find(".cleanupFolder", "Ciclo vigente") && find(".cleanupFolder", "Archivado"),
+      "La ficha perdió tamaño cero, fechas o contexto");
+    await click("Revisar carpeta");
+    await click("Simular selección", dialog());
+    await wait(() => find(".cleanupDialog", "Simulación realizada"), "simulación de ficha");
+    assert(operations().at(-1).selection[0].expected.job === 1 &&
+      !find(".cleanupDialog", "Comprobación realizada"), "El resultado simulado se presentó como comprobado");
+    await click("Comprobar selección", dialog());
+    await wait(() => find(".cleanupDialog", "Comprobación realizada"), "comprobación del archivado");
+    await click("Cerrar", dialog());
+    await wait(() => document.activeElement?.textContent === "Revisar archivos", "retorno del foco a ficha");
+    await click("Resultados anteriores", document, "summary");
+    await wait(() => find("details p", "Comprobación correcta"), "historial de ficha");
+    await click("Volver a encargos");
+    await click("Archivos");
+    await click("Limpiar archivos");
+    assert(subtotal() === "Ninguna carpeta seleccionada", "Una selección vacía indicó falta de medición");
+    filter("undecided");
+    await wait(() => find(".inventoryRow summary", "Folleto sin decisión"), "carpeta sin decisión");
+    assert(find(".inventoryRow summary", "Sin medición") && !find(".inventoryRow summary", "Cartel archivado"), "Filtro o tamaño desconocido incorrectos");
+    filter("blocked");
+    await wait(() => find(".inventoryRow summary", "Muestra retirada"), "papelera bloqueada");
+    assert(find("button", "Seleccionar candidatos visibles").disabled, "El filtro de bloqueados admite selección conjunta");
+    await selectFolder("Muestra retirada");
+    await wait(() => subtotal() === "Sin candidatos elegibles", "subtotal de bloqueados con tamaño conocido");
+    await click("Revisar selección");
+    assert(find(".cleanupDialog", "Sin candidatos elegibles") && find("button", "Comprobar selección", dialog()).disabled,
+      "El diálogo presentó un bloqueado como candidato comprobable");
+    await click("Cancelar", dialog());
+    await wait(() => !dialog(), "cierre de candidatos bloqueados");
+    filter("all");
+    search("Muestra sin tamaño");
+    await click("Seleccionar candidatos visibles");
+    await wait(() => subtotal() === "Sin medición" && preview().includes("2 carpetas"), "subtotal de candidato sin tamaño");
+    assert(!find(".inventoryRow summary", "Cartel archivado"), "La selección conjunta ignoró la búsqueda");
+    await click("Limpiar selección");
+    await wait(() => subtotal() === "Ninguna carpeta seleccionada", "limpieza de selección");
+    search("");
+    await click("Etiqueta sin huella", document, ".inventoryRow summary");
+    assert(find(".cleanupFolder", "Actualiza el análisis para comprobar"), "No se pidió evidencia vigente");
+    await selectFolder("Cartel archivado");
+    await wait(() => subtotal() === "0 B", "candidato de cero bytes");
+    const { summary, box } = await folderControl("Cartel archivado");
+    assert(!summary.parentElement.open, "La selección solo funcionó con la fila abierta");
+    summary.click();
+    assert(summary.parentElement.open && box.checked, "Expandir perdió la selección");
+    summary.click();
+    assert(!summary.parentElement.open && box.checked, "Contraer perdió la selección");
+    box.click();
+    await wait(() => !box.checked && subtotal() === "Ninguna carpeta seleccionada", "deselección con fila contraída");
+    assert(!summary.parentElement.open, "Deseleccionar desplegó la fila");
+    box.click();
+    filter("undecided");
+    assert(find("button", "Seleccionar candidatos visibles").disabled, "Candidatos ocultos se podían seleccionar");
+    filter("all");
+    filter("origin", 1);
+    assert((await folderControl("Cartel archivado")).box.checked && preview().includes("1 carpeta"), "Filtrar u ordenar perdió la selección");
+    await selectFolder("Folleto sin decisión");
+    await click("Revisar selección");
+    await click("Comprobar selección", dialog());
+    await wait(() => find(".cleanupDialog [role=alert]", "Puede haber resultados registrados"), "respuesta parcial");
+    const partial = operations().at(-1);
+    await click("Reintentar solicitud", dialog());
+    await wait(() => find(".cleanupDialog", "Comprobación bloqueada"), "resultados recuperados");
+    assert(JSON.stringify(partial) === JSON.stringify(operations().at(-1)) &&
+      find(".cleanupDialog", "Comprobación correcta"), "El reintento cambió la solicitud o perdió un resultado");
+    fit();
+    await click("Cerrar", dialog());
+    await click("Analizar carpetas");
+    await wait(() => find("li", "Selección desactualizada"), "invalidación del análisis");
+    assert(find("button", "Revisar selección").disabled &&
+      find("summary", "Vista previa · 2 carpetas"), "La selección desapareció o quedó activa");
+    await click("Actualizar selección");
+    await click("Revisión secuencial");
+    assert(find(".cleanupDialog", "Carpeta 1 de 2"), "Progreso inicial incorrecto");
+    await click("Pausar", dialog());
+    await wait(() => find(".cleanupDialog", "Revisión en pausa"), "pausa de la secuencia");
+    await click("Reanudar", dialog());
+    await click("Omitir", dialog());
+    await wait(() => find(".cleanupDialog", "Carpeta 2 de 2"), "avance tras omisión");
+    await click("Simular carpeta", dialog());
+    await wait(() => find(".cleanupDialog", "Simulación realizada"), "simulación secuencial");
+    await click("Continuar", dialog());
+    await wait(() => find(".cleanupDialog", "Fin del recorrido"), "fin de la secuencia");
+    await click("Cerrar", dialog());
+    await click("Revisión secuencial");
+    await click("Salir de la revisión", dialog());
+    assert(find(".cleanupDialog", "perderás la selección temporal"), "Falta aviso de abandono");
+    await click("Abandonar revisión", dialog());
+    await wait(() => !dialog() && !find("summary", "Vista previa"), "abandono de la selección");
+    state.holdScan = true;
+    await click("Analizar carpetas");
+    await click("Cancelar análisis");
+    await wait(() => find("[role=status]", "Análisis cancelado"), "cancelación del análisis");
+    assert(find(".inventoryRow summary", "Cartel archivado"), "La cancelación perdió la instantánea");
+
+    state.addCandidates();
+    await click("Actualizar evaluación");
+    await wait(() => !find("button", "Actualizar evaluación").disabled, "carga del lote ficticio");
+    await selectFolder("Muestra retirada");
+    search("Lote visible");
+    await click("Seleccionar candidatos visibles");
+    await wait(() => preview().includes("41 carpetas"), "selección de las primeras filas mostradas");
+    await click("Mostrar más carpetas");
+    await click("Seleccionar candidatos visibles");
+    await wait(() => preview().includes("81 carpetas"), "selección sin duplicados");
+    await click("Mostrar más carpetas");
+    await click("Seleccionar candidatos visibles");
+    await wait(() => preview().includes("100 carpetas") && find("[role=status]", "Límite alcanzado"), "límite global de selección");
+    assert(subtotal() === "99 B" && find("button", "Seleccionar candidatos visibles").disabled &&
+      find("li", "Muestra retirada"), "El límite descartó la selección anterior o sumó una carpeta bloqueada");
+    await click("Limpiar selección");
+    await wait(() => !preview() && subtotal() === "Ninguna carpeta seleccionada", "limpieza del lote");
+
+    await click("Encargos");
+    await click("Cartel archivado");
+    await click("Archivos");
+    state.holdAssessment = true;
+    await click("Revisar archivos");
+    await wait(() => state.releaseAssessment, "consulta pendiente del primer cliente");
+    await click("Cliente ficticio B");
+    state.releaseAssessment();
+    await wait(() => find("main h1", "Cliente ficticio B"), "cambio de cliente");
+    assert(!find(".cleanupFolder", "Cartel archivado") && !dialog(), "La respuesta anterior apareció en otro cliente");
+    assert(!state.calls.some(({ cmd }) => ["storage_open", "open_job", "open_revision", "supervised_lab", "launch_lab", "open_recycle_bin"].includes(cmd)),
+      "La revisión invocó un acceso físico");
+    assert(new Set(operations().map(op => op.request)).size === operations().length - 1,
+      "Se reutilizó una solicitud fuera de su reintento");
+    document.title = `PASS limpieza contextual ${innerWidth}x${innerHeight} DPR ${devicePixelRatio}`;
+  } catch (error) {
+    document.title = "FAIL " + error.message;
+  }
+}
+
+module.exports = { fixture, exercise };

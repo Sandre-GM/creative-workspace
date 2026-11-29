@@ -364,10 +364,13 @@ fn four_marked_jobs_two_eligible_folders_with_two_historical_cycles() {
     let blocked: Vec<_> = rows.iter().filter(|r| r.claims.len() == 2).collect();
     assert_eq!(blocked.len(), 2);
     let id = blocked[0].claims[0].job;
-    let explanation = job_assessments(&db, c, id).unwrap();
+    let explanation = job_assessments(&lab, &db, c, id).unwrap();
     assert_eq!(explanation.len(), 1);
-    assert_eq!(explanation[0].reason, blocked[0].reason);
-    assert!(job_assessments(&db, c + 1, id).is_err());
+    assert_eq!(explanation[0].row.reason, blocked[0].reason);
+    assert_eq!(explanation[0].row.id, blocked[0].id);
+    assert_eq!(explanation[0].row.checked, blocked[0].checked);
+    assert_eq!(explanation[0].row.bytes, Some(4));
+    assert!(job_assessments(&lab, &db, c + 1, id).is_err());
     assert!(blocked
         .iter()
         .all(|r| !r.eligible && r.reason.contains("misma ruta")));
@@ -377,6 +380,63 @@ fn four_marked_jobs_two_eligible_folders_with_two_historical_cycles() {
             .map(|r| r.bytes.unwrap())
             .sum::<i64>(),
         8
+    );
+}
+
+#[test]
+fn contextual_assessment_keeps_inventory_and_administrative_states() {
+    let (_tmp, lab, c) = fixture();
+    let db = store::connect(&lab.db).unwrap();
+    let (archived, path) = job(&lab, c, "Archivo ficticio", 0);
+    let (removed, _) = job(&lab, c, "Retirada ficticia", 3);
+    let (undecided, _) = job(&lab, c, "Sin decisión", 2);
+    for (id, lifecycle) in [(archived, "archived"), (removed, "removed")] {
+        verified(&db, c, id);
+        crate::admin::change(&mut store::connect(&lab.db).unwrap(), c, id, lifecycle).unwrap();
+    }
+    fixture_scan(&lab, c, &AtomicBool::new(false)).unwrap();
+    let rows = view(&lab, &db, c).unwrap();
+    let archived_row = &job_assessments(&lab, &db, c, archived).unwrap()[0].row;
+    let same_row = rows.iter().find(|row| row.id == archived_row.id).unwrap();
+    assert_eq!(archived_row.absolute, path.to_string_lossy());
+    assert_eq!(archived_row.eligible, same_row.eligible);
+    assert_eq!(archived_row.reason, same_row.reason);
+    assert_eq!(archived_row.bytes, Some(0));
+    assert!(archived_row.has_evidence);
+    assert!(archived_row.eligible);
+    assert_eq!(archived_row.claims[0].lifecycle, "archived");
+    let removed_row = &job_assessments(&lab, &db, c, removed).unwrap()[0].row;
+    assert!(!removed_row.eligible);
+    assert!(removed_row.reason.contains("papelera"));
+    let undecided_row = &job_assessments(&lab, &db, c, undecided).unwrap()[0].row;
+    assert_eq!(undecided_row.claims[0].retention, "unspecified");
+    assert!(!undecided_row.eligible);
+    assert!(!undecided_row.has_evidence);
+    for (row, id) in [(archived_row, archived), (removed_row, removed)] {
+        db.execute(
+            "INSERT INTO cleanup_history(client_id,folder_id,path,job_id,started,result,detail)
+             VALUES (?,?,?,?,'2026-01-01','Simulación','Muestra ficticia')",
+            params![c, row.id, row.path, id],
+        )
+        .unwrap();
+    }
+    db.execute(
+        "INSERT INTO cleanup_history(client_id,folder_id,path,job_id,started,result,detail)
+         VALUES (?,?,?,?,'2026-01-01','Simulación','Otro encargo')",
+        params![c, archived_row.id, archived_row.path, removed],
+    )
+    .unwrap();
+    assert_eq!(
+        job_assessments(&lab, &db, c, archived).unwrap()[0]
+            .history
+            .len(),
+        1
+    );
+    assert_eq!(
+        job_assessments(&lab, &db, c, removed).unwrap()[0]
+            .history
+            .len(),
+        1
     );
 }
 
