@@ -6,6 +6,7 @@ import { requestLabels } from "./JobRequest";
 import { isClosed, pageSize, pagination } from "./jobFilters";
 import type { Scope } from "./Scopes";
 import { indexWorkHistory, searchWorkHistory, type HistoryIndex, type HistoryMode, type HistoryResult } from "./historyGroups";
+import { membershipDates, type ScopeMembership } from "./scopeMemberships";
 
 export type HistoryEntry = { scope: number | null };
 type OpenJob = (id: number, scope: number | null, trigger: HTMLElement) => void;
@@ -14,6 +15,9 @@ type Criteria = { query: string; includeRemoved: boolean; page: number; selected
 const initial: Criteria = { query: "", includeRemoved: false, page: 1, selected: null };
 const scopeDate = (scope: Scope) => new Date(scope.created).toLocaleString("es-MX");
 const jobCount = (count: number) => `${count} ${count === 1 ? "encargo" : "encargos"}`;
+const historyCount = ({ group, count, activeCount }: HistoryResult) => group.kind === "day" || count === 0
+  ? jobCount(count)
+  : `${jobCount(count)} · ${activeCount} ${activeCount === 1 ? "vigente" : "vigentes"}${count > activeCount ? ` · ${count - activeCount} solo con periodos anteriores` : ""}`;
 
 function HistoryLinks({ client, job }: { client: number; job: Job }) {
   const [links, setLinks] = useState<(DeliveryReference & { url: string })[] | null>(null);
@@ -63,16 +67,17 @@ function HistoryLinks({ client, job }: { client: number; job: Job }) {
   );
 }
 
-function HistoryJob({ job, client, scope, associations, source, onOpenJob, onOpenScope }: {
+function HistoryJob({ job, client, scope, formerScopes, source, onOpenJob, onOpenScope }: {
   job: Job;
   client: number;
   scope: number | null;
-  associations: ReadonlySet<number>;
+  formerScopes?: ReadonlySet<number>;
   source?: Job;
   onOpenJob: OpenJob;
   onOpenScope: OpenScope;
 }) {
   const [error, setError] = useState("");
+  const activeScopes = job.scopes ? job.scopes.split(",").map(Number) : [];
   return (
     <>
       <button className="jobtitle" onClick={(event) => onOpenJob(job.id, scope, event.currentTarget)}>
@@ -87,17 +92,18 @@ function HistoryJob({ job, client, scope, associations, source, onOpenJob, onOpe
         {job.lifecycle === "removed" && <span className="historyRemoved">Papelera administrativa</span>}
         {job.lifecycle === "current" && isClosed(job) && <span>Cerrado</span>}
       </div>
-      {scope === null && (
-        associations.size ? (
-          <div className="actions historyAssociations">
-            {associations.size > 1 && <span>Varios scopes</span>}
-            {[...associations].sort((a, b) => a - b).map((id) => (
-              <button key={id} id={`history-job-${job.id}-scope-${id}`} className="secondary"
-                onClick={(event) => onOpenScope(id, event.currentTarget)}>Scope #{id}</button>
-            ))}
-          </div>
-        ) : <p className="path">Encargo independiente</p>
-      )}
+      {scope === null && <>
+        {activeScopes.length ? <div className="actions historyAssociations">
+          <span>Scopes vigentes</span>
+          {activeScopes.map((id) => <button key={id} id={`history-job-${job.id}-scope-${id}`} className="secondary"
+            onClick={(event) => onOpenScope(id, event.currentTarget)}>Scope #{id}</button>)}
+        </div> : <p className="path">{formerScopes?.size ? "Sin scopes vigentes" : "Encargo independiente"}</p>}
+        {!!formerScopes?.size && <div className="actions historyAssociations">
+          <span>Scopes anteriores</span>
+          {[...formerScopes].sort((a, b) => a - b).map((id) => <button key={id} id={`history-job-${job.id}-former-scope-${id}`} className="secondary"
+            onClick={(event) => onOpenScope(id, event.currentTarget)}>Scope #{id}</button>)}
+        </div>}
+      </>}
       {job.source_id !== null && job.source_id !== undefined && (
         <p className="historyRelation">
           {job.relation_kind === "adjustment" ? "Ajuste de" : "Basado en"}{" "}
@@ -125,12 +131,12 @@ function HistoryDetail({ result, index, includeRemoved, client, onOpenJob, onOpe
   onOpenScope: OpenScope;
   renderAddition: (scope: Scope) => ReactNode;
 }) {
-  const { group, matches, originalMatch, groupMatch, count } = result;
+  const { group, matches, itemMatches, originalMatch, groupMatch, count } = result;
   const visibleJob = (job?: Job) => includeRemoved || job?.lifecycle !== "removed";
   const renderJob = (job: Job, scope: number | null) => {
     const source = index.byJob.get(job.source_id ?? -1);
     return <HistoryJob job={job} client={client} scope={scope} source={visibleJob(source) ? source : undefined}
-      associations={index.associations.get(job.id)!} onOpenJob={onOpenJob} onOpenScope={onOpenScope} />;
+      formerScopes={index.formerScopes.get(job.id)} onOpenJob={onOpenJob} onOpenScope={onOpenScope} />;
   };
 
   if (group.kind === "day") return (
@@ -148,42 +154,62 @@ function HistoryDetail({ result, index, includeRemoved, client, onOpenJob, onOpe
   );
 
   const { scope } = group;
+  const records = index.scopeJobs.get(scope.id);
+  const items = scope.items.filter((item) => visibleJob(index.byJob.get(item.job)));
   return (
     <article id="history-detail" data-scope-id={scope.id}>
-      <h3>Scope #{scope.id} · {jobCount(count)}</h3>
+      <h3>Scope #{scope.id} · {historyCount(result)}</h3>
       <p className="path">{scopeDate(scope)} {groupMatch && !originalMatch && <mark>Coincidencia</mark>}</p>
       {scope.original && <>
         <h4>Instrucciones originales {originalMatch && <mark>Coincidencia</mark>}</h4>
         <pre>{scope.original}</pre>
       </>}
-      {count === 0 && <p>{scope.items.length ? "Los encargos de este scope están en la papelera administrativa." : "Este scope no tiene encargos asociados."}</p>}
-      {count > 0 && (
-        <ol className="historyRecords">
-          {scope.items.map((item, position) => {
-            const job = index.byJob.get(item.job);
+      {items.length > 0 && <>
+        <h4>Elementos documentales</h4>
+        <ol className="historyDocuments">
+          {items.map((item) => <li key={item.position} value={item.position + 1}>
+            <strong>{item.title}</strong> {itemMatches.has(item.position) && <mark>Coincidencia</mark>}
+            <p className="path">
+              {item.job_name} (#{item.job}) · {item.priority ? `P${item.priority}` : "Sin prioridad"} · {item.kind === "revision" ? "Revisión histórica" : item.kind === "linked" ? "Vinculado" : requestLabels[item.kind as keyof typeof requestLabels] ?? "Nuevo"}
+              {item.added_at && ` · Incorporado ${new Date(item.added_at).toLocaleString("es-MX")}`}
+            </p>
+          </li>)}
+        </ol>
+      </>}
+      {count === 0 && <p>{records?.size ? "Los encargos de este scope están en la papelera administrativa." : "Este scope no tiene encargos asociados."}</p>}
+      {count > 0 && records && (
+        <ul className="historyRecords">
+          {[...records].map(([id, periods]) => {
+            const job = index.byJob.get(id);
             if (!visibleJob(job)) return null;
             return (
-              <li key={position} data-history-job={item.job}>
-                <strong>{item.title}</strong> {matches.has(position) && <mark>Coincidencia</mark>}
-                <p className="path">
-                  {item.priority ? `P${item.priority}` : "Sin prioridad"} · {item.kind === "revision" ? "Revisión histórica" : item.kind === "linked" ? "Vinculado" : requestLabels[item.kind as keyof typeof requestLabels] ?? "Nuevo"}
-                  {item.added_at && ` · Incorporado ${new Date(item.added_at).toLocaleString("es-MX")}`}
-                </p>
-                {job ? renderJob(job, scope.id) : <p>{item.job_name} (#{item.job}) · Sin estado disponible</p>}
+              <li key={id} data-history-job={id}>
+                {matches.has(id) && <mark>Coincidencia</mark>}
+                {job ? renderJob(job, scope.id) : <p>Encargo #{id} · Sin estado disponible</p>}
+                <div className="historyPeriods">{periods.map((period, order) => {
+                  const positions = index.positions.get(period.id);
+                  return <p className="path" key={period.id} data-membership-period={period.id}>
+                    {period.ended_at === null ? "Periodo vigente" : "Periodo cerrado"}
+                    {order > 0 && " · Reincorporación"} · {membershipDates(period)} · {positions?.length
+                      ? `${positions.length === 1 ? "Posición documental" : "Posiciones documentales"} ${positions.map((position) => position + 1).join(", ")}`
+                      : "Sin posición documental"}
+                  </p>;
+                })}</div>
               </li>
             );
           })}
-        </ol>
+        </ul>
       )}
       {renderAddition(scope)}
     </article>
   );
 }
 
-export function WorkHistory({ entry, jobs, scopes, client, onReturn, onResume, onOpenJob, onOpenScope, renderAddition }: {
+export function WorkHistory({ entry, jobs, scopes, periods, client, onReturn, onResume, onOpenJob, onOpenScope, renderAddition }: {
   entry: HistoryEntry | null;
   jobs: Job[];
   scopes: Scope[];
+  periods: ScopeMembership[];
   client: number;
   onReturn: () => void;
   onResume: () => void;
@@ -202,7 +228,7 @@ export function WorkHistory({ entry, jobs, scopes, client, onReturn, onResume, o
       ? direct.criteria
       : { ...initial, page: 0, selected: String(directScope) };
   const active = entry !== null;
-  const index = useMemo(() => active ? indexWorkHistory(jobs, scopes) : null, [active, jobs, scopes]);
+  const index = useMemo(() => active ? indexWorkHistory(jobs, scopes, periods) : null, [active, jobs, scopes, periods]);
   const { query, includeRemoved } = criteria;
   const results = useMemo(() => index ? searchWorkHistory(index, actualMode, query, includeRemoved) : [], [index, actualMode, query, includeRemoved]);
   if (!entry || !index) return null;
@@ -251,17 +277,20 @@ export function WorkHistory({ entry, jobs, scopes, client, onReturn, onResume, o
         <div className="historyLayout">
           <div className="historyMaster">
             <ul className="historyGroups" aria-label={actualMode === "day" ? "Jornadas" : "Scopes"}>
-              {items.map(({ group, count, matches, groupMatch }) => (
-                <li key={group.id}>
-                  <button type="button" className={group === selected.group ? "" : "secondary"}
-                    id={`history-group-${actualMode}-${group.id}`} aria-pressed={group === selected.group} aria-controls="history-detail" data-history-group={group.id}
-                    onClick={() => update({ selected: group.id })}>
-                    <strong>{group.kind === "day" ? group.id : `Scope #${group.id}`}</strong>
-                    <span>{group.kind === "scope" && `${scopeDate(group.scope)} · `}{jobCount(count)}</span>
-                    {Boolean(matches.size || groupMatch) && <mark>Coincidencia</mark>}
-                  </button>
-                </li>
-              ))}
+              {items.map((result) => {
+                const { group, matches, groupMatch } = result;
+                return (
+                  <li key={group.id}>
+                    <button type="button" className={group === selected.group ? "" : "secondary"}
+                      id={`history-group-${actualMode}-${group.id}`} aria-pressed={group === selected.group} aria-controls="history-detail" data-history-group={group.id}
+                      onClick={() => update({ selected: group.id })}>
+                      <strong>{group.kind === "day" ? group.id : `Scope #${group.id}`}</strong>
+                      <span>{group.kind === "scope" && `${scopeDate(group.scope)} · `}{historyCount(result)}</span>
+                      {Boolean(matches.size || groupMatch) && <mark>Coincidencia</mark>}
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
             {pages > 1 && <div className="actions">
               <button disabled={page === 1} onClick={() => update({ page: page - 1, selected: null })}>Anterior</button>

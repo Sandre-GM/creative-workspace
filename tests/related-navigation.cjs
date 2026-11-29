@@ -31,7 +31,10 @@ function fixture() {
       switch (command) {
         case "initialize": return "ready";
         case "clients": return [{ id: 1, name: "Estudio Bruma", root: "Demo" }];
-        case "list_scopes": return [{ id: 7, original: "Muestra", created: "2026-11-20", items: [] }];
+        case "list_scopes": return [{ id: 7, original: "Muestra", created: "2026-11-20", items: [], active_job_count: 3 }];
+        case "list_scope_memberships": return jobs.map(({ id }) => ({
+          id, job: id, scope: 7, started_at: "2026-11-20T10:00:00Z", ended_at: null, provenance: "administrative", inferred: false,
+        }));
         case "jobs": result = structuredClone(jobs); break;
         case "check_folder": break;
         case "job_detail":

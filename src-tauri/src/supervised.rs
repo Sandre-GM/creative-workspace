@@ -16,7 +16,8 @@ fn valid_session_name(name: &str) -> bool {
 pub(super) fn business_digest(db: &Connection) -> Result<String> {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
-    for query in [
+    let version:i64=db.query_row("PRAGMA user_version",[],|r|r.get(0)).map_err(err)?;
+    let legacy = [
         "SELECT json_array(id,name,root) FROM clients ORDER BY id",
         "SELECT json_array(id,client_id,day,name,folder,production,retention,priority,lifecycle,admin_notes,close_rule) FROM jobs ORDER BY id",
         "SELECT json_array(id,client_id,original,created,token) FROM scopes ORDER BY id",
@@ -25,7 +26,13 @@ pub(super) fn business_digest(db: &Connection) -> Result<String> {
         "SELECT json_array(client_id,job_id,source_id,kind) FROM job_relations ORDER BY job_id",
         "SELECT json_array(id,client_id,job_id,revision_id,delivered_on,medium,url,notes,token) FROM deliveries ORDER BY id",
         "SELECT json_array(delivery_id,verified_at,detail) FROM verifications ORDER BY delivery_id"
-    ]{
+    ];
+    let associations = [
+        "SELECT json_array(id,client_id,job_id,scope_id,started_at,ended_at,provenance,inferred) FROM scope_memberships ORDER BY id",
+        "SELECT json_array(client_id,job_id,scope_id,position,membership_id) FROM scope_item_memberships ORDER BY scope_id,position",
+        "SELECT json_array(client_id,job_id,token,operation,expected,destination,opened) FROM scope_membership_requests ORDER BY client_id,token",
+    ];
+    for query in legacy.into_iter().chain(associations.into_iter().filter(|_|version >= 11)) {
         hash.update(query.as_bytes());
         let mut stmt=db.prepare(query).map_err(err)?;
         let rows=stmt.query_map([],|r|r.get::<_,String>(0)).map_err(err)?;

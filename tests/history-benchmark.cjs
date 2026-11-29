@@ -70,11 +70,11 @@ async function main() {
   const { indexWorkHistory, searchWorkHistory } = await import("../src/historyGroups.ts");
   console.log(`${process.platform} ${release()} · ${process.arch} · ${cpus()[0].model} · Node ${process.version}`);
   for (const size of sizes) {
-    const { jobs, scopes } = fixture(size);
+    const { jobs, scopes, periods } = fixture(size);
     const samples = { group: [], day: [], scope: [] };
     for (let i = 0; i < 29; i++) {
       let start = performance.now();
-      const index = indexWorkHistory(jobs, scopes);
+      const index = indexWorkHistory(jobs, scopes, periods);
       const group = performance.now() - start;
       start = performance.now();
       searchWorkHistory(index, "day", "#1", false);

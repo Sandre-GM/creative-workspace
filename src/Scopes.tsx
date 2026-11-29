@@ -6,8 +6,11 @@ import { manualItem, parseScope, type Draft } from "./scopeParser";
 import type { Job } from "./JobState";
 import { requestLabels, SourcePicker, type RequestKind } from "./JobRequest";
 import { WorkHistory, type HistoryEntry } from "./WorkHistory";
+import { editScopeMembership, type ScopeMembership } from "./scopeMemberships";
 type Row = Draft & { key: string };
 type Entry = {
+  position: number;
+  membership_id: number;
   title: string;
   priority: number | null;
   kind: string;
@@ -16,6 +19,7 @@ type Entry = {
   added_at: string | null;
 };
 export type Scope = {
+  active_job_count: number;
   id: number;
   created: string;
   original: string;
@@ -27,6 +31,7 @@ type AdditionDraft = {
   title: string;
   folder: boolean;
   token: string;
+  membershipToken?: string;
 };
 export type ScopeDraft = {
   original: string;
@@ -52,7 +57,7 @@ const row = (draft: Draft): Row => ({
   key: crypto.randomUUID(),
 });
 function countJobs(scope: Scope) {
-  const count = new Set(scope.items.map((item) => item.job)).size;
+  const count = scope.active_job_count;
   return `${count} ${count === 1 ? "encargo" : "encargos"}`;
 }
 export function Scopes({
@@ -60,6 +65,7 @@ export function Scopes({
   jobs,
   refreshJobs,
   history,
+  periods,
   openJob,
   drafts,
   loading,
@@ -72,6 +78,7 @@ export function Scopes({
   client: number;
   jobs: Job[];
   history: Scope[];
+  periods: ScopeMembership[];
   openJob: (job: number, scope: number | null, trigger: HTMLElement) => void;
   refreshJobs: () => Promise<void>;
   drafts: Map<number, ScopeDraft>;
@@ -199,14 +206,21 @@ export function Scopes({
     }
   }
   async function incorporate(scope: number, addition: AdditionDraft) {
-    const { linked, title, source, folder, token } = addition;
+    const { linked, title, source, folder, token, membershipToken } = addition;
     if (saving.current || !linked) return;
+    const creatingJob = Object.hasOwn(requestLabels, linked);
+    const job = jobs.find(({ id }) => id === Number(linked));
+    if (!creatingJob) {
+      if (job?.lifecycle !== "current") return;
+      if (!membershipToken && job.scopes.split(",").includes(String(scope))) return;
+    }
     setSaving(true);
     setError("");
     setNotice(null);
+    let rejection: string | null = null;
     try {
       let warnings: string[] = [];
-      if (Object.hasOwn(requestLabels, linked)) {
+      if (creatingJob) {
         const result = await invoke<{ warnings: string[] }>("new_scope_job", {
           client,
           scope,
@@ -218,6 +232,10 @@ export function Scopes({
           },
         });
         warnings = result.warnings;
+      } else if (membershipToken || periods.some((period) => period.scope === scope && period.job === Number(linked))) {
+        const request = membershipToken ?? crypto.randomUUID();
+        editAddition(scope, { membershipToken: request });
+        await editScopeMembership(client, Number(linked), request, { operation: "associate", destination: scope });
       } else {
         await invoke("append_scope", {
           client,
@@ -229,9 +247,14 @@ export function Scopes({
       }
       clearAddition(scope);
       setNotice({ text: ["Encargo incorporado al scope.", ...warnings].join(" "), warning: warnings.length > 0 });
-      await refreshJobs();
     } catch (e) {
-      setError(String(e));
+      rejection = String(e);
+      setError(rejection);
+    }
+    try {
+      if (rejection === null || !creatingJob) await refreshJobs();
+    } catch (reason) {
+      setError([rejection, `No se pudo actualizar el scope. ${String(reason)}`].filter(Boolean).join(" · "));
     } finally {
       setSaving(false);
     }
@@ -240,7 +263,10 @@ export function Scopes({
     const addition = additions[scope.id];
     const linked = addition?.linked ?? "";
     const creatingJob = Object.hasOwn(requestLabels, linked);
-    const associatedJobs = adding === scope.id ? new Set(scope.items.map((item) => item.job)) : null;
+    const candidates = adding === scope.id ? jobs.filter((job) => job.lifecycle === "current" && !job.scopes.split(",").includes(String(scope.id))) : [];
+    const priorJobs = adding === scope.id ? new Set(periods.filter((period) => period.scope === scope.id && period.ended_at !== null).map(({ job }) => job)) : null;
+    const obsolete = linked !== "" && !creatingJob && !candidates.some(({ id }) => id === Number(linked));
+    const retry = obsolete && addition?.membershipToken && jobs.some((job) => job.id === Number(linked) && job.lifecycle === "current");
     return (
       <>
         <button
@@ -268,17 +294,16 @@ export function Scopes({
                 <select
                   value={linked}
                   required
-                  onChange={(e) => editAddition(scope.id, { linked: e.target.value, source: null })}
+                  onChange={(e) => editAddition(scope.id, { linked: e.target.value, source: null, membershipToken: undefined })}
                 >
                   <option value="">Seleccionar</option>
                   {Object.entries(requestLabels).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
-                  {jobs
-                    .filter((j) => j.lifecycle === "current" && !associatedJobs?.has(j.id))
-                    .map((j) => (
-                      <option key={j.id} value={j.id}>
-                        {j.name} · #{j.id}
-                      </option>
-                    ))}
+                  {obsolete && <option value={linked} disabled>{jobs.find(({ id }) => id === Number(linked))?.name ?? `Encargo #${linked}`} · Selección obsoleta</option>}
+                  {candidates.map((j) => (
+                    <option key={j.id} value={j.id}>
+                      {j.name} · #{j.id}{priorJobs?.has(j.id) ? " · Reincorporación" : ""}
+                    </option>
+                  ))}
                 </select>
               </label>
               {creatingJob ? (
@@ -304,7 +329,9 @@ export function Scopes({
                   {linked !== "new" && <SourcePicker key={linked} kind={linked as RequestKind} jobs={jobs} value={addition.source} onChange={(source) => editAddition(scope.id, { source })} />}
                 </>
               ) : null}
-              <button>Guardar incorporación</button>
+              {obsolete && <p role="status">La selección cambió. {retry ? "Puedes reintentar el envío anterior o elegir otro encargo." : "Elige otro encargo para continuar."}</p>}
+              {retry ? <button type="button" onClick={() => void incorporate(scope.id, addition)}>Reintentar incorporación</button>
+                : <button disabled={obsolete}>Guardar incorporación</button>}
               <DiscardDraft onDiscard={() => clearAddition(scope.id)} />
             </fieldset>
           </form>
@@ -515,7 +542,7 @@ export function Scopes({
           <button type="button" className="secondary" onClick={() => setNotice(null)}>Cerrar aviso</button>
         )}
       </div>
-      <WorkHistory entry={entry} jobs={jobs} scopes={history} client={client} onReturn={returnToJobs}
+      <WorkHistory entry={entry} jobs={jobs} scopes={history} periods={periods} client={client} onReturn={returnToJobs}
         onResume={resumeHistory} onOpenJob={openJob} onOpenScope={(id, trigger) => openHistory(trigger, id)} renderAddition={renderAddition} />
     </div>
   );

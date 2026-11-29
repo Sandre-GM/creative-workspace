@@ -31,6 +31,29 @@ function fixture() {
   const related = [];
   const addedScopes = [];
   const appended = new Map();
+  const scopeCreated = new Date().toISOString();
+  const initialScopes = [
+    { id: 7, created: scopeCreated, original: "Brief ficticio", items: [
+      { title: "Ajuste", priority: 1, kind: "linked", job: 1, job_name: "Portada de otoño", added_at: null },
+      { title: "Otro elemento", priority: null, kind: "linked", job: 600, job_name: "Estudio 600", added_at: null },
+    ] },
+    { id: 4, created: "2025-01-01T15:00:00Z", original: "Brief histórico ficticio", items: [
+      { title: "Archivo", priority: null, kind: "linked", job: 651, job_name: "Archivo ficticio", added_at: null },
+      { title: "Retiro", priority: null, kind: "linked", job: 652, job_name: "Retiro ficticio", added_at: null },
+    ] },
+    { id: 3, created: "2024-01-01T15:00:00Z", original: "Scope sin vínculos", items: [] },
+  ];
+  const memberships = [];
+  function addPeriod(scope, job, started_at, ended_at = null, inferred = false) {
+    const id = memberships.length + 1;
+    memberships.push({ id, job, scope, started_at, ended_at, inferred, provenance: inferred ? "migration" : "item" });
+    return id;
+  }
+  addPeriod(7, 1, scopeCreated, scopeCreated, true);
+  addPeriod(7, 600, scopeCreated, null, true);
+  addPeriod(4, 651, initialScopes[1].created, null, true);
+  addPeriod(4, 652, initialScopes[1].created, null, true);
+  const currentScopes = (job) => memberships.filter((period) => period.job === job && period.ended_at === null).map(({ scope }) => scope).sort((a, b) => a - b).join(",");
   const creation = { calls: [] };
   window.creation = creation;
   const job = {
@@ -113,6 +136,7 @@ function fixture() {
             const item = { title: name, priority: null, kind: relation?.kind ?? "new", job: id, job_name: name,
               added_at: new Date().toISOString() };
             appended.set(args.scope, [...(appended.get(args.scope) ?? []), item]);
+            addPeriod(args.scope, id, item.added_at);
           }
           return { id, warnings: [] };
         }
@@ -122,6 +146,7 @@ function fixture() {
           if (entries.some((item) => item.job === args.job)) throw Error("Incorporación duplicada");
           appended.set(args.scope, [...entries, { title: "Estudio 2", priority: null, kind: "linked", job: 2,
             job_name: "Estudio 2", added_at: new Date().toISOString() }]);
+          addPeriod(args.scope, args.job, appended.get(args.scope).at(-1).added_at);
           return;
         }
         case "save_scope": {
@@ -135,7 +160,9 @@ function fixture() {
             }
             return { ...item, job: jobId, job_name: item.kind === "linked" ? job.name : item.title, added_at: null };
           });
-          addedScopes.unshift({ id, created: new Date().toISOString(), original: args.original, items });
+          const created = new Date().toISOString();
+          for (const item of items) addPeriod(id, item.job, created);
+          addedScopes.unshift({ id, created, original: args.original, items });
           return { id, warnings: id === 8 ? ["Carpeta pendiente, aviso ficticio."] : [] };
         }
         case "open_delivery":
@@ -155,45 +182,25 @@ function fixture() {
               production: i === 598 ? "waiting" : "pending",
               availability: i === 0 ? "available" : job.availability,
               retention: i === 598 ? "review" : "keep",
-              scopes: i === 598 ? "7" : "",
               delivery: "none",
               lifecycle: "current",
             })),
             { ...job, id: 650, name: "Campaña cerrada", production: "finished", close_rule: "production", lifecycle: "current" },
             { ...job, id: 651, name: "Archivo ficticio", scopes: "4", lifecycle: "archived" },
             { ...job, id: 652, name: "Retiro ficticio", scopes: "4", lifecycle: "removed" },
-          ];
+          ].map((row) => ({ ...row, scopes: currentScopes(row.id) }));
+        case "list_scope_memberships":
+          return args.client === 1 ? structuredClone(memberships.filter(({ job }) => args.job === null || args.job === job)) : [];
         case "list_scopes":
           if (args.client === 2) return [];
-          if (args.client === 3) return [{ id: 31, created: "2024-01-01T15:00:00Z", original: "Alcance histórico aislado", items: [] }];
-          return [
-            ...addedScopes,
-            {
-              id: 7,
-              created: new Date().toISOString(),
-              original: "Brief ficticio",
-              items: [
-                {
-                  title: "Ajuste",
-                  priority: 1,
-                  kind: "linked",
-                  job: 1,
-                  job_name: job.name,
-                  added_at: null,
-                },
-              ],
-            },
-            {
-              id: 4,
-              created: "2025-01-01T15:00:00Z",
-              original: "Brief histórico ficticio",
-              items: [
-                { title: "Archivo", priority: null, kind: "linked", job: 651, job_name: "Archivo ficticio", added_at: null },
-                { title: "Retiro", priority: null, kind: "linked", job: 652, job_name: "Retiro ficticio", added_at: null },
-              ],
-            },
-            { id: 3, created: "2024-01-01T15:00:00Z", original: "Scope sin vínculos", items: [] },
-          ].map(scope => ({ ...scope, items: [...scope.items, ...(appended.get(scope.id) ?? [])] }));
+          if (args.client === 3) return [{ id: 31, created: "2024-01-01T15:00:00Z", original: "Alcance histórico aislado", items: [], active_job_count: 0 }];
+          return [...addedScopes, ...initialScopes].map((scope) => ({
+            ...scope,
+            active_job_count: memberships.filter((period) => period.scope === scope.id && period.ended_at === null).length,
+            items: [...scope.items, ...(appended.get(scope.id) ?? [])].map((item, position) => ({
+              ...item, position, membership_id: memberships.find((period) => period.scope === scope.id && period.job === item.job).id,
+            })),
+          }));
         case "open_job":
           if (args.client !== 1 || args.job !== 2) throw Error("Carpeta inesperada");
           window.openedScopeFolder = true;
@@ -740,6 +747,7 @@ async function exercise() {
 const scenario = process.argv.includes("--related")
   ? require("./related-navigation.cjs")
   : process.argv.includes("--supervised") ? require("./supervised-lab.cjs")
+  : process.argv.includes("--memberships") ? require("./scope-memberships.cjs")
   : process.argv.includes("--history") ? require("./work-history.cjs") : { fixture, exercise };
 const file = join(tmp, "layout.html");
 const html =
@@ -758,7 +766,7 @@ for (const [w, h, scale] of [
   [1366, 768, 1.25],
   [1920, 1080, 1],
   [1920, 1080, 1.5],
-  ...(process.argv.includes("--history") ? [[760, 820, 1], [540, 760, 1]] : []),
+  ...(process.argv.some((arg) => arg === "--history" || arg === "--memberships") ? [[760, 820, 1], [540, 760, 1]] : []),
 ]) {
   const result = spawnSync(
     browser,

@@ -54,7 +54,7 @@ pub fn init(path: &Path) -> Result<()> {
     let version: i64 = tx
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(err)?;
-    if version > 10 {
+    if version > 11 {
         return Err("Versión de base de datos más reciente.".into());
     }
     if version == 0 {
@@ -97,6 +97,9 @@ pub fn init(path: &Path) -> Result<()> {
         tx.execute_batch(include_str!("../sql/v10.sql"))
             .map_err(err)?;
     }
+    if version < 11 {
+        tx.execute_batch(include_str!("../sql/v11.sql")).map_err(err)?;
+    }
     tx.commit().map_err(err)
 }
 pub fn err(e: rusqlite::Error) -> String {
@@ -130,7 +133,7 @@ pub fn jobs(db: &Connection, client: i64) -> Result<Vec<Job>> {
         .prepare(
             "SELECT j.id,day,name,status,detail,folder,production,retention,availability,checked_at,
             COALESCE((SELECT CASE WHEN v.delivery_id IS NULL THEN 'delivered' ELSE 'verified' END FROM deliveries d LEFT JOIN verifications v ON d.id=v.delivery_id WHERE d.client_id=j.client_id AND d.job_id=j.id AND d.revision_id IS j.current_revision ORDER BY d.delivered_on DESC,d.id DESC LIMIT 1),'none'),lifecycle,priority,admin_notes,
-            COALESCE((SELECT group_concat(DISTINCT scope_id) FROM scope_items WHERE client_id=j.client_id AND job_id=j.id),''),
+            COALESCE((SELECT group_concat(scope_id) FROM scope_memberships WHERE client_id=j.client_id AND job_id=j.id AND ended_at IS NULL),''),
             (SELECT id FROM deliveries WHERE client_id=j.client_id AND job_id=j.id AND url IS NOT NULL ORDER BY delivered_on DESC,id DESC LIMIT 1),
             EXISTS(SELECT 1 FROM deliveries d LEFT JOIN verifications v ON d.id=v.delivery_id WHERE d.client_id=j.client_id AND d.job_id=j.id AND d.revision_id IS j.current_revision AND v.delivery_id IS NULL),
             j.current_revision,j.close_rule,

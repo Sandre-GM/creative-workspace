@@ -30,8 +30,25 @@ function fixture(size = 600) {
   scopes[0].items.push(item(album, "revision"));
   scopes[1].items.push(item(album, "linked", "2026-01-03T16:00:00Z"));
   scopes.push({ id: 100, created: new Date().toISOString(), original: "Brief de hoy", items: [] });
+  const periods = [];
+  for (const scope of scopes) {
+    const seen = new Map();
+    scope.active_job_count = 0;
+    scope.items.forEach((item, position) => {
+      if (!seen.has(item.job)) {
+        const ended_at = item.job === 1 && scope.id === 2 ? "2026-01-05T16:00:00Z" : null;
+        const period = { id: periods.length + 1, job: item.job, scope: scope.id, started_at: item.added_at ?? scope.created,
+          ended_at, provenance: "migration", inferred: item.added_at === null };
+        seen.set(item.job, period.id);
+        periods.push(period);
+        if (ended_at === null) scope.active_job_count++;
+      }
+      item.position = position;
+      item.membership_id = seen.get(item.job);
+    });
+  }
   const calls = [];
-  const data = { jobs, scopes, calls, copied: null };
+  const data = { jobs, scopes, periods, calls, copied: null };
   if (typeof window === "undefined") return data;
   window.historyFixture = data;
   Object.defineProperty(navigator, "clipboard", { value: { writeText: async (value) => { data.copied = value; } } });
@@ -43,6 +60,7 @@ function fixture(size = 600) {
         case "clients": return [{ id: 1, name: "Taller ficticio", root: "Taller" }, { id: 2, name: "Segundo cliente", root: "Segundo" }];
         case "jobs": return args.client === 1 ? jobs : [{ ...jobs[0], id: 1, scopes: "", name: "Registro aislado" }];
         case "list_scopes": return args.client === 1 ? scopes : [];
+        case "list_scope_memberships": return args.client === 1 ? periods.filter(({ job }) => args.job === null || job === args.job) : [];
         case "check_folder": return;
         case "open_job":
           if (args.client === 1 && args.job === 1) return;
@@ -100,10 +118,10 @@ async function exercise() {
       await wait(() => day("12-01-25") && record(1)?.querySelector("mark"), text);
       assert(record(50)?.textContent.includes("Archivado") && !record(99) && record(148)?.textContent.includes("Encargo independiente"), "No se mantuvo el contexto elegible de la jornada");
     }
-    assert(detail().querySelectorAll('[data-history-job="1"]').length === 1 && record(1).textContent.includes("Varios scopes"), "Asociaciones múltiples incorrectas");
+    assert(detail().querySelectorAll('[data-history-job="1"]').length === 1 && record(1).textContent.includes("Scopes vigentes") && record(1).textContent.includes("Scopes anteriores"), "Asociaciones históricas y vigentes incorrectas");
     assert(record(148).textContent.includes("Sin carpeta vinculada"), "Falta el estado sin carpeta");
     assert(record(197).textContent.includes("Cerrado"), "El historial omitió un encargo cerrado");
-    assert(calls.every(({ cmd }) => ["initialize", "clients", "jobs", "list_scopes"].includes(cmd)), "La consulta disparó comandos de disco o de fichas");
+    assert(calls.every(({ cmd }) => ["initialize", "clients", "jobs", "list_scopes", "list_scope_memberships"].includes(cmd)), "La consulta disparó comandos de disco o de fichas");
     history().querySelector('input[type="checkbox"]').click();
     await wait(() => record(99)?.textContent.includes("Papelera administrativa"), "papelera incluida");
     record(1).querySelector("button.jobtitle").focus();

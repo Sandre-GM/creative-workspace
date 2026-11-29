@@ -1,5 +1,6 @@
 import type { Job } from "./JobState";
 import type { Scope } from "./Scopes";
+import type { ScopeMembership } from "./scopeMemberships";
 
 export type HistoryMode = "day" | "scope";
 export type HistoryGroup =
@@ -25,9 +26,11 @@ function scopeDateTerms(value: string) {
   return dateTerms(`${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`);
 }
 
-export function indexWorkHistory(jobs: readonly Job[], scopes: readonly Scope[]) {
+export function indexWorkHistory(jobs: readonly Job[], scopes: readonly Scope[], periods: readonly ScopeMembership[]) {
   const byJob = new Map<number, Job>();
-  const associations = new Map<number, Set<number>>();
+  const formerScopes = new Map<number, Set<number>>();
+  const scopeJobs = new Map<number, Map<number, ScopeMembership[]>>();
+  const periodText = new Map<number, string[]>();
   const dayBuckets = new Map<string, Map<number, Job>>();
   const jobText = new Map<number, string[]>();
 
@@ -37,18 +40,35 @@ export function indexWorkHistory(jobs: readonly Job[], scopes: readonly Scope[])
     bucket.set(job.id, job);
     dayBuckets.set(job.day, bucket);
     jobText.set(job.id, [fold(job.name), ...dateTerms(dateKey(job.day)), String(job.id)]);
-    const ids = associations.get(job.id) ?? new Set<number>();
-    for (const id of job.scopes.split(",")) if (id) ids.add(Number(id));
-    associations.set(job.id, ids);
   }
 
+  for (const period of periods) {
+    const records = scopeJobs.get(period.scope) ?? new Map<number, ScopeMembership[]>();
+    const jobPeriods = records.get(period.job) ?? [];
+    jobPeriods.push(period);
+    records.set(period.job, jobPeriods);
+    scopeJobs.set(period.scope, records);
+    periodText.set(period.id, [
+      ...scopeDateTerms(period.started_at),
+      ...(period.ended_at ? scopeDateTerms(period.ended_at) : []),
+    ]);
+    if (period.ended_at !== null) {
+      const previous = formerScopes.get(period.job) ?? new Set<number>();
+      previous.add(period.scope);
+      formerScopes.set(period.job, previous);
+    }
+  }
+
+  const positions = new Map<number, number[]>();
   const scopeText = new Map<number, { original: string; date: string[]; items: string[][] }>();
   for (const scope of scopes) {
     scopeText.set(scope.id, {
       original: fold(scope.original),
       date: scopeDateTerms(scope.created),
       items: scope.items.map((item) => {
-        associations.get(item.job)?.add(scope.id);
+        const linked = positions.get(item.membership_id) ?? [];
+        linked.push(item.position);
+        positions.set(item.membership_id, linked);
         return [fold(item.title), fold(item.job_name), ...(jobText.get(item.job) ?? [String(item.job)]),
           ...(item.added_at ? scopeDateTerms(item.added_at) : [])];
       }),
@@ -61,14 +81,16 @@ export function indexWorkHistory(jobs: readonly Job[], scopes: readonly Scope[])
   const byScope: HistoryGroup[] = [...scopes]
     .sort((a, b) => Date.parse(b.created) - Date.parse(a.created) || b.id - a.id)
     .map((scope) => ({ kind: "scope", id: String(scope.id), scope }));
-  return { byJob, associations, days, byScope, jobText, scopeText };
+  return { byJob, formerScopes, scopeJobs, positions, days, byScope, jobText, scopeText, periodText };
 }
 
 export type HistoryIndex = ReturnType<typeof indexWorkHistory>;
 export type HistoryResult = {
   group: HistoryGroup;
   count: number;
+  activeCount: number;
   matches: Set<number>;
+  itemMatches: Set<number>;
   groupMatch: boolean;
   originalMatch: boolean;
 };
@@ -81,9 +103,11 @@ export function searchWorkHistory(index: HistoryIndex, mode: HistoryMode, query:
   const results: HistoryResult[] = [];
   for (const group of mode === "day" ? index.days : index.byScope) {
     const matches = new Set<number>();
+    const itemMatches = new Set<number>();
     let groupMatch = false;
     let originalMatch = false;
     let count = 0;
+    let activeCount = 0;
     if (group.kind === "day") {
       groupMatch = contains(dateTerms(dateKey(group.id)));
       for (const job of group.jobs) {
@@ -97,15 +121,22 @@ export function searchWorkHistory(index: HistoryIndex, mode: HistoryMode, query:
       const text = index.scopeText.get(scope.id)!;
       originalMatch = term !== "" && text.original.includes(term);
       groupMatch = originalMatch || matchesIdOrText(scope.id, [`scope #${scope.id}`, ...text.date]);
-      const seen = new Set<number>();
-      scope.items.forEach((item, position) => {
+      for (const [job, periods] of index.scopeJobs.get(scope.id) ?? []) {
+        if (!includeRemoved && index.byJob.get(job)?.lifecycle === "removed") continue;
+        count++;
+        if (periods.some((period) => period.ended_at === null)) activeCount++;
+        if (matchesIdOrText(job, index.jobText.get(job) ?? [String(job)]) ||
+          (exactId === null && term && periods.some(({ id }) => contains(index.periodText.get(id)!)))) matches.add(job);
+      }
+      scope.items.forEach((item, indexInScope) => {
         if (!includeRemoved && index.byJob.get(item.job)?.lifecycle === "removed") return;
-        seen.add(item.job);
-        if (matchesIdOrText(item.job, text.items[position])) matches.add(position);
+        if (matchesIdOrText(item.job, text.items[indexInScope])) {
+          itemMatches.add(item.position);
+          matches.add(item.job);
+        }
       });
-      count = seen.size;
     }
-    if (!term || groupMatch || matches.size) results.push({ group, count, matches, groupMatch, originalMatch });
+    if (!term || groupMatch || matches.size) results.push({ group, count, activeCount, matches, itemMatches, groupMatch, originalMatch });
   }
   return results;
 }

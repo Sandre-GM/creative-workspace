@@ -3,6 +3,7 @@ mod admin;
 mod delivery;
 mod fsops;
 mod inventory;
+mod memberships;
 mod provision;
 mod recovery;
 mod scopes;
@@ -13,6 +14,8 @@ mod store;
 mod tests;
 #[cfg(test)]
 mod tests_delivery;
+#[cfg(test)]
+mod tests_memberships;
 #[cfg(test)]
 mod tests_scopes;
 mod upgrade;
@@ -176,10 +179,7 @@ async fn initialize(app: tauri::AppHandle, action: String) -> Result<String> {
         let base = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
         fs::create_dir_all(&base).map_err(|e| e.to_string())?;
         let guard = Dir::pin_app_data(&base)?;
-        let existing = base
-            .join("workspace-v10.sqlite3")
-            .try_exists()
-            .map_err(|e| e.to_string())?;
+        let existing = upgrade::database_exists(&base.join(upgrade::ACTIVE))?;
         let mut source = None;
         if !existing {
             source = upgrade::legacy(&base)?;
@@ -300,6 +300,8 @@ fn main() {
             admin::edit_job,
             admin::retire_job,
             scopes::append_scope,
+            memberships::list_scope_memberships,
+            memberships::edit_scope_membership,
             scopes::new_scope_job,
             inventory::cleanup::storage_summary,
             inventory::cleanup::cleanup_review,

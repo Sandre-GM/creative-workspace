@@ -15,6 +15,8 @@ pub struct Draft {
 }
 #[derive(Serialize)]
 pub struct Entry {
+    pub membership_id: i64,
+    pub position: i64,
     pub title: String,
     pub priority: Option<i64>,
     pub kind: String,
@@ -24,6 +26,7 @@ pub struct Entry {
 }
 #[derive(Serialize)]
 pub struct Scope {
+    pub active_job_count: i64,
     pub id: i64,
     pub created: String,
     pub original: String,
@@ -32,9 +35,9 @@ pub struct Scope {
 
 pub fn list(db: &Connection, client: i64) -> Result<Vec<Scope>> {
     let mut q = db
-        .prepare("SELECT id,created,original FROM scopes WHERE client_id=? ORDER BY id DESC")
+        .prepare("SELECT id,created,original,(SELECT count(*) FROM scope_memberships m WHERE m.client_id=s.client_id AND m.scope_id=s.id AND m.ended_at IS NULL) FROM scopes s WHERE client_id=? ORDER BY id DESC")
         .map_err(store::err)?;
-    let mut items=db.prepare("SELECT i.title,i.priority,CASE WHEN i.kind='new' THEN coalesce(rel.kind,i.kind) ELSE i.kind END,j.id,j.name,i.added_at FROM scope_history i JOIN jobs j ON j.id=i.job_id LEFT JOIN job_relations rel ON rel.job_id=j.id WHERE i.scope_id=? AND i.client_id=? ORDER BY position").map_err(store::err)?;
+    let mut items=db.prepare("SELECT i.title,i.priority,CASE WHEN i.kind='new' THEN coalesce(rel.kind,i.kind) ELSE i.kind END,j.id,j.name,i.added_at,m.membership_id,i.position FROM scope_history i JOIN scope_item_memberships m USING(client_id,job_id,scope_id,position) JOIN jobs j ON j.id=i.job_id LEFT JOIN job_relations rel ON rel.job_id=j.id WHERE i.scope_id=? AND i.client_id=? ORDER BY i.position").map_err(store::err)?;
     let mut rows = q.query([client]).map_err(store::err)?;
     let mut scopes = Vec::new();
     while let Some(row) = rows.next().map_err(store::err)? {
@@ -48,10 +51,13 @@ pub fn list(db: &Connection, client: i64) -> Result<Vec<Scope>> {
                     job: r.get(3)?,
                     job_name: r.get(4)?,
                     added_at: r.get(5)?,
+                    membership_id: r.get(6)?,
+                    position: r.get(7)?,
                 })
             })
             .map_err(store::err)?;
         scopes.push(Scope {
+            active_job_count: row.get(3).map_err(store::err)?,
             id,
             created: row.get(1).map_err(store::err)?,
             original: row.get(2).map_err(store::err)?,
@@ -194,7 +200,8 @@ pub fn save(
 }
 
 fn eligible(db: &Connection, client: i64, scope: i64, job: i64) -> Result<()> {
-    let allowed:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE client_id=?1 AND id=?2 AND lifecycle='current') AND NOT EXISTS(SELECT 1 FROM scope_items WHERE client_id=?1 AND scope_id=?3 AND job_id=?2)",params![client,job,scope],|r|r.get(0)).map_err(store::err)?;
+    // A tokenless legacy append cannot distinguish a retry from a reassociation.
+    let allowed:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE client_id=?1 AND id=?2 AND lifecycle='current') AND NOT EXISTS(SELECT 1 FROM scope_memberships WHERE client_id=?1 AND scope_id=?3 AND job_id=?2)",params![client,job,scope],|r|r.get(0)).map_err(store::err)?;
     if !allowed {
         return Err(
             "Selecciona un encargo vigente de este cliente que todavía no esté en el scope.".into(),

@@ -9,7 +9,9 @@ import { JobBrowser } from "./JobBrowser";
 import { JobAdmin } from "./JobAdmin";
 import "./style.css";
 import { JobDetail } from "./JobDetail";
+import { JobScopes } from "./JobScopes";
 import { Scopes, type Scope, type ScopeDraft } from "./Scopes";
+import type { ScopeMembership } from "./scopeMemberships";
 import type { HistoryEntry } from "./WorkHistory";
 
 import { Startup, type Client } from "./Startup";
@@ -40,6 +42,14 @@ function ClientView({ client, scopeDrafts, onScopeBusy }: {
   const [historyEntry, setHistoryEntry] = useState<HistoryEntry | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [scopes, setScopes] = useState<Scope[]>([]);
+  const [periods, setPeriods] = useState<ScopeMembership[]>([]);
+  const [scopeWriting, setScopeWriting] = useState(false);
+  const scopeWrite = useRef(false);
+  function setScopeBusy(busy: boolean) {
+    scopeWrite.current = busy;
+    setScopeWriting(busy);
+    onScopeBusy(busy);
+  }
   const detailOrigin = useRef<Position | null>(null);
   const jobsPosition = useRef<Position | null>(null);
   const historyPosition = useRef<Position | null>(null);
@@ -89,13 +99,15 @@ function ClientView({ client, scopeDrafts, onScopeBusy }: {
   const refresh = async () => {
     const sequence = ++refreshSequence.current;
     try {
-      const [rows, history] = await Promise.all([
+      const [rows, history, memberships] = await Promise.all([
         invoke<Job[]>("jobs", { client: client.id }),
         invoke<Scope[]>("list_scopes", { client: client.id }),
+        invoke<ScopeMembership[]>("list_scope_memberships", { client: client.id, job: null }),
       ]);
       if (sequence !== refreshSequence.current) return;
       setJobs(rows);
       setScopes(history);
+      setPeriods(memberships);
     } catch (e) {
       if (sequence === refreshSequence.current) throw e;
     }
@@ -133,11 +145,13 @@ function ClientView({ client, scopeDrafts, onScopeBusy }: {
         <main key={selected.id}>
           <button
             className="secondary"
-            onClick={() =>
+            disabled={scopeWriting}
+            onClick={() => {
+              if (scopeWrite.current) return;
               setTrail((path) =>
                 path.at(-1) === selected.id ? path.slice(0, -1) : path,
-              )
-            }
+              );
+            }}
           >
             ← Volver{" "}
             {trail.length > 1
@@ -157,6 +171,8 @@ function ClientView({ client, scopeDrafts, onScopeBusy }: {
             {selected.name}
           </h1>
           <Badges job={selected} />
+          <JobScopes client={client.id} job={selected} scopes={scopes}
+            periods={periods.filter((period) => period.job === selected.id)} refresh={refresh} onBusy={setScopeBusy} />
           <JobAdmin job={selected} client={client.id} refresh={refresh} />
           {selected.lifecycle !== "removed" && (
             <JobDetail
@@ -164,6 +180,7 @@ function ClientView({ client, scopeDrafts, onScopeBusy }: {
               record={selected}
               source={jobs.find(j => j.id === selected.source_id)}
               openSource={(id) => {
+                if (scopeWrite.current) return;
                 setTrail((path) =>
                   path.at(-1) === selected.id ? [...path, id] : path,
                 );
@@ -221,13 +238,14 @@ function ClientView({ client, scopeDrafts, onScopeBusy }: {
           </div>
           <Scopes
             history={scopes}
+            periods={periods}
             openJob={openJob}
             client={client.id}
             jobs={jobs}
             refreshJobs={refresh}
             drafts={scopeDrafts}
             loading={loading}
-            onBusy={onScopeBusy}
+            onBusy={setScopeBusy}
             entry={historyEntry}
             openHistory={openHistory}
             returnToJobs={returnToJobs}

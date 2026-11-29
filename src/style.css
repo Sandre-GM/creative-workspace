@@ -200,6 +200,10 @@ dialog::backdrop{background:#27232299}dialog h2{margin-top:0}
 .scopePanel { margin-top: 10px; padding: 12px; border: 1px solid #d6cdc0; border-radius: 8px; }
 .scopePanel > button { margin-bottom: 8px; }
 .scopePanel ol { padding-inline-start: 1.5rem; }
+.jobScopes h2 { margin: 0 0 8px; font-size: 22px; }
+.jobScopes li { margin-block: 6px; overflow-wrap: anywhere; }
+.jobScopes form { margin-block: 12px; padding: 12px; }
+.jobScopes li .actions > button { margin-inline-start: 0; }
 .scopeNotice {
   position: fixed;
   z-index: 1;
@@ -229,6 +233,7 @@ dialog::backdrop{background:#27232299}dialog h2{margin-top:0}
 .historyLayout h3, .historyLayout h4 { font-weight: 650; }
 .historyLayout mark { width: fit-content; padding: 1px 5px; border-radius: 3px; background: #f3deac; color: #503915; font-size: 12px; font-weight: 650; }
 .historyRecords { padding-inline-start: 0; }
+.historyDocuments { list-style: decimal; padding-inline-start: 1.5rem; }
 .historyRecords li { padding-block: 12px 2px; border-top: 1px solid #e5dcd0; overflow-wrap: anywhere; }
 .historyRecords li button { margin-inline-start: 0; }
 .historyRecords li > .jobtitle { display: block; }
