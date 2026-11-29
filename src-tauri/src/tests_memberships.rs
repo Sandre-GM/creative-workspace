@@ -340,6 +340,63 @@ fn migration_rejects_a_junction_in_the_source_path() {
 }
 
 #[test]
+fn v12_migration_preserves_v11_documents_and_rejects_partial_ddl() {
+    let tmp = tempfile::Builder::new()
+        .prefix("CW-Laboratorio-")
+        .tempdir()
+        .unwrap();
+    let source = tmp.path().join("workspace-v11.sqlite3");
+    v10(&source);
+    let mut db = store::connect(&source).unwrap();
+    db.execute_batch(include_str!("../sql/v11.sql")).unwrap();
+    let first = scalar(&db, "SELECT id FROM scope_memberships WHERE scope_id=1");
+    change(&mut db, 30, Edit::Unlink { expected: first }).unwrap();
+    change(&mut db, 31, Edit::Associate { destination: 1 }).unwrap();
+    db.execute_batch("INSERT INTO storage_paths(client_id,relative,checked,state,risk) VALUES(1,'histórica','2025','Ruta no encontrada','');
+        INSERT INTO cleanup_history(client_id,folder_id,path,job_id,started,result,detail)
+        VALUES(1,1,'histórica',1,'2025','Simulación','Muestra v11');").unwrap();
+    drop(db);
+    let original = fs::read(&source).unwrap();
+    assert_eq!(upgrade::legacy(tmp.path()).unwrap(), Some(source.clone()));
+    let active = upgrade::prepare(tmp.path(), Some(&source)).unwrap();
+    let db = store::connect(&active).unwrap();
+    assert_eq!(scalar(&db, "PRAGMA user_version"), 12);
+    assert_eq!(
+        db.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))
+            .unwrap(),
+        "ok"
+    );
+    for table in [
+        "assistance_attempts",
+        "assistance_events",
+        "pragma_foreign_key_check",
+    ] {
+        assert_eq!(scalar(&db, &format!("SELECT count(*) FROM {table}")), 0);
+    }
+    assert_eq!(
+        scalar(
+            &db,
+            "SELECT count(*) FROM scope_memberships WHERE ended_at IS NOT NULL"
+        ),
+        1
+    );
+    assert_eq!(scalar(&db, "SELECT count(*) FROM cleanup_history"), 1);
+    assert_eq!(fs::read(&source).unwrap(), original);
+    assert_eq!(upgrade::prepare(tmp.path(), None).unwrap(), active);
+
+    let damaged = tmp.path().join("colisión-ficticia.sqlite3");
+    fs::write(&damaged, original).unwrap();
+    store::connect(&damaged)
+        .unwrap()
+        .execute_batch("CREATE TABLE assistance_events(ficticio TEXT)")
+        .unwrap();
+    assert!(store::init(&damaged).is_err());
+    let db = store::connect(&damaged).unwrap();
+    assert_eq!(scalar(&db, "PRAGMA user_version"), 11);
+    assert_eq!(scalar(&db,"SELECT count(*) FROM sqlite_master WHERE name IN ('assistance_attempts','storage_client_folder')"),0);
+}
+
+#[test]
 fn interrupted_v11_migration_keeps_original_and_validated_backup() {
     let tmp = tempfile::tempdir().unwrap();
     let source = tmp.path().join("workspace-v10.sqlite3");

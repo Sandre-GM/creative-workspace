@@ -1,3 +1,7 @@
+// Internal journal. G3-C must supply a validated native adapter before exposing an IPC.
+#[cfg_attr(not(test), allow(dead_code))]
+#[path = "assistance.rs"]
+mod assistance;
 #[path = "cleanup.rs"]
 pub(crate) mod cleanup;
 #[path = "inventory_eligibility.rs"]

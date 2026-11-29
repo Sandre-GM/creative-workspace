@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
 };
-pub const ACTIVE: &str = "workspace-v11.sqlite3";
+pub const ACTIVE: &str = "workspace-v12.sqlite3";
 
 pub fn database_exists(path: &Path) -> Result<bool> {
     match std::fs::symlink_metadata(path) {
@@ -36,11 +36,13 @@ pub fn prepare(base: &Path, source: Option<&Path>) -> Result<PathBuf> {
     if database_exists(&dest)? {
         let _pin = pin_database(&dest, FILE_SHARE_READ | FILE_SHARE_WRITE)?;
         let db = readonly(&dest)?;
-        if version(&db)? != 11 {
+        if version(&db)? != 12 {
             return Err("La base activa tiene una versión inesperada.".into());
         }
         validate(&db)?;
         validate_memberships(&db)?;
+        count(&db, "assistance_attempts")?;
+        count(&db, "assistance_events")?;
         store::jobs(&db, -1)?;
         store::clients(&db)?;
         return Ok(dest);
@@ -53,7 +55,7 @@ pub fn prepare(base: &Path, source: Option<&Path>) -> Result<PathBuf> {
     if let Some(source) = source {
         let db = readonly(source)?;
         let v = version(&db)?;
-        if !(1..=11).contains(&v) {
+        if !(1..=12).contains(&v) {
             return Err("Selecciona un respaldo de Creative Workspace compatible.".into());
         }
         let backup = tempfile::Builder::new()
@@ -86,6 +88,8 @@ pub fn prepare(base: &Path, source: Option<&Path>) -> Result<PathBuf> {
             ("scope_memberships", 11),
             ("scope_item_memberships", 11),
             ("scope_membership_requests", 11),
+            ("assistance_attempts", 12),
+            ("assistance_events", 12),
         ] {
             if v >= min {
                 counts.push((table, count(&snapshot, table)?));
@@ -234,7 +238,7 @@ mod tests {
                 .unwrap();
             let reservation = lock_source(&path).unwrap();
             assert!(other.execute_batch("BEGIN IMMEDIATE").is_err());
-            assert_eq!(version(&readonly(&path).unwrap()).unwrap(), 11);
+            assert_eq!(version(&readonly(&path).unwrap()).unwrap(), 12);
             drop(reservation);
             other.execute_batch("BEGIN IMMEDIATE; ROLLBACK").unwrap();
         }
@@ -263,6 +267,7 @@ fn validate(db: &Connection) -> Result<()> {
 }
 pub fn legacy(base: &Path) -> Result<Option<PathBuf>> {
     for name in [
+        "workspace-v11.sqlite3",
         "workspace-v10.sqlite3",
         "workspace-v9.sqlite3",
         "workspace-v8.sqlite3",
