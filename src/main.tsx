@@ -10,9 +10,23 @@ import { JobAdmin } from "./JobAdmin";
 import "./style.css";
 import { JobDetail } from "./JobDetail";
 import { Scopes, type Scope, type ScopeDraft } from "./Scopes";
+import type { HistoryEntry } from "./WorkHistory";
 
 import { Startup, type Client } from "./Startup";
 import { Badges, type Job } from "./JobState";
+
+type Position = { element: HTMLElement | null; x: number; y: number };
+function currentPosition(element: HTMLElement | null = document.activeElement as HTMLElement | null): Position {
+  return { element, x: window.scrollX, y: window.scrollY };
+}
+function restorePosition(position: Position | null, fallback: string) {
+  const element = position?.element;
+  const target = (element?.isConnected ? element : element?.id ? document.getElementById(element.id) : null)
+    ?? document.getElementById(fallback);
+  target?.focus({ preventScroll: position !== null });
+  if (position) window.scrollTo(position.x, position.y);
+}
+
 function ClientView({ client, scopeDrafts, onScopeBusy }: {
   client: Client;
   scopeDrafts: Map<number, ScopeDraft>;
@@ -23,25 +37,49 @@ function ClientView({ client, scopeDrafts, onScopeBusy }: {
 
   const [tab, setTab] = useState<"jobs" | "storage">("jobs");
   const [originScope, setOriginScope] = useState<number | null>(null);
+  const [historyEntry, setHistoryEntry] = useState<HistoryEntry | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [scopes, setScopes] = useState<Scope[]>([]);
-  const origin = useRef<HTMLElement | null>(null);
+  const detailOrigin = useRef<Position | null>(null);
+  const jobsPosition = useRef<Position | null>(null);
+  const historyPosition = useRef<Position | null>(null);
+  const historyNavigation = useRef(false);
   useLayoutEffect(() => {
     if (detail !== null) {
       document.getElementById("detail-title")?.focus();
-    } else if (origin.current) {
-      const previous = origin.current;
-      origin.current = null;
-      (previous.isConnected
-        ? previous
-        : document.getElementById("jobs-heading")
-      )?.focus();
+    } else if (detailOrigin.current) {
+      restorePosition(detailOrigin.current, historyEntry && tab === "jobs" ? "history-heading" : "jobs-heading");
+      detailOrigin.current = null;
     }
   }, [detail]);
+  useLayoutEffect(() => {
+    if (!historyNavigation.current) return;
+    historyNavigation.current = false;
+    if (historyEntry) {
+      restorePosition(historyEntry.scope === null ? historyPosition.current : null, "history-heading");
+    } else {
+      restorePosition(jobsPosition.current, "jobs-heading");
+    }
+  }, [historyEntry]);
   function openJob(id: number, scope: number | null = null, trigger?: HTMLElement) {
-    origin.current = trigger ?? (document.activeElement as HTMLElement);
+    detailOrigin.current = currentPosition(trigger);
     setOriginScope(scope);
     setTrail([id]);
+  }
+  function openHistory(trigger: HTMLElement, scope?: number) {
+    if (!historyEntry) jobsPosition.current = currentPosition(trigger);
+    else if (historyEntry.scope === null) historyPosition.current = currentPosition(trigger);
+    historyNavigation.current = true;
+    setHistoryEntry({ scope: scope ?? null });
+  }
+  function returnToJobs() {
+    if (historyEntry?.scope === null) historyPosition.current = currentPosition();
+    historyNavigation.current = true;
+    setHistoryEntry(null);
+  }
+  function resumeHistory() {
+    historyNavigation.current = true;
+    setHistoryEntry({ scope: null });
   }
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -106,9 +144,11 @@ function ClientView({ client, scopeDrafts, onScopeBusy }: {
               ? "a la ficha anterior"
               : originScope !== null
                 ? `al scope #${originScope}`
-                : tab === "storage"
-                  ? "a archivos"
-                  : "a encargos"}
+                : historyEntry && tab === "jobs"
+                  ? "al historial"
+                  : tab === "storage"
+                    ? "a archivos"
+                    : "a encargos"}
           </button>
           <div className="context detailContext">
             {client.name} · #{selected.id} · {selected.day}
@@ -163,7 +203,7 @@ function ClientView({ client, scopeDrafts, onScopeBusy }: {
               {error}
             </p>
           )}
-          <div className="jobSectionHeading">
+          <div className="jobSectionHeading" hidden={historyEntry !== null}>
             <h2 id="jobs-heading" tabIndex={-1}>
               Encargos <span>{jobs.length}</span>
             </h2>
@@ -188,30 +228,36 @@ function ClientView({ client, scopeDrafts, onScopeBusy }: {
             drafts={scopeDrafts}
             loading={loading}
             onBusy={onScopeBusy}
+            entry={historyEntry}
+            openHistory={openHistory}
+            returnToJobs={returnToJobs}
+            resumeHistory={resumeHistory}
           />
-          {loading ? (
-            <p>Cargando…</p>
-          ) : (
-            !error &&
-            !jobs.length && <p>Aún no hay encargos en este espacio.</p>
-          )}
-          <JobBrowser
-            jobs={jobs}
-            scopes={scopes}
-            client={client.id}
-            open={openJob}
-            onError={setError}
-            restore={(job) =>
-              void change("retire_job", {
-                client: client.id,
-                job,
-                target: "current",
-              })
-            }
-            retry={(job) =>
-              void change("retry_job", { client: client.id, job })
-            }
-          />
+          <div hidden={historyEntry !== null}>
+            {loading ? (
+              <p>Cargando…</p>
+            ) : (
+              !error &&
+              !jobs.length && <p>Aún no hay encargos en este espacio.</p>
+            )}
+            <JobBrowser
+              jobs={jobs}
+              scopes={scopes}
+              client={client.id}
+              open={openJob}
+              onError={setError}
+              restore={(job) =>
+                void change("retire_job", {
+                  client: client.id,
+                  job,
+                  target: "current",
+                })
+              }
+              retry={(job) =>
+                void change("retry_job", { client: client.id, job })
+              }
+            />
+          </div>
         </div>
       </main>
     </>

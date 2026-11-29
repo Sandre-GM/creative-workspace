@@ -3,10 +3,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { dailyScope } from "./dailyScope";
 import { manualItem, parseScope, type Draft } from "./scopeParser";
 
-import { productionLabels } from "./JobState";
-
-import { type Job } from "./JobState";
+import type { Job } from "./JobState";
 import { requestLabels, SourcePicker, type RequestKind } from "./JobRequest";
+import { WorkHistory, type HistoryEntry } from "./WorkHistory";
 type Row = Draft & { key: string };
 type Entry = {
   title: string;
@@ -65,19 +64,24 @@ export function Scopes({
   drafts,
   loading,
   onBusy,
+  entry,
+  openHistory,
+  returnToJobs,
+  resumeHistory,
 }: {
   client: number;
   jobs: Job[];
   history: Scope[];
-  openJob: (job: number, scope: number, trigger: HTMLElement) => void;
+  openJob: (job: number, scope: number | null, trigger: HTMLElement) => void;
   refreshJobs: () => Promise<void>;
   drafts: Map<number, ScopeDraft>;
   loading: boolean;
   onBusy: (busy: boolean) => void;
+  entry: HistoryEntry | null;
+  openHistory: (trigger: HTMLElement, scope?: number) => void;
+  returnToJobs: () => void;
+  resumeHistory: () => void;
 }) {
-  const productionByJob = new Map(
-    jobs.map((j) => [j.id, productionLabels[j.production]]),
-  );
   const saved = drafts.get(client);
   const [adding, setAdding] = useState<number | null>(null);
   const [additions, setAdditions] = useState(() => saved?.additions ?? {});
@@ -87,13 +91,9 @@ export function Scopes({
   const [token, setToken] = useState(() => saved?.token ?? crypto.randomUUID());
   const [now, setNow] = useState(() => new Date());
   const { today } = dailyScope(history, now);
-  const [panel, setPanel] = useState<"compose" | "browse" | null>(null);
-  const [scopeId, setScopeId] = useState<number | null>(null);
-  const scope = history.find((entry) => entry.id === scopeId) ?? history[0];
+  const [composing, setComposing] = useState(false);
   const panelTrigger = useRef<HTMLButtonElement | null>(null);
   const scopeInstructions = useRef<HTMLTextAreaElement>(null);
-  const scopeSelect = useRef<HTMLSelectElement>(null);
-  const focusPanel = useRef(false);
   const saving = useRef(false);
   const hasDraft = original.length > 0 || rows.length > 0;
 
@@ -111,14 +111,14 @@ export function Scopes({
   }, [drafts, client, hasDraft, original, rows, token, additions]);
 
   useLayoutEffect(() => {
-    if (panel === null && panelTrigger.current) {
+    if (entry || !panelTrigger.current) return;
+    if (composing) {
+      scopeInstructions.current?.focus();
+    } else {
       panelTrigger.current.focus();
       panelTrigger.current = null;
-    } else if (focusPanel.current) {
-      (panel === "compose" ? scopeInstructions.current : scopeSelect.current)?.focus();
     }
-    focusPanel.current = false;
-  }, [panel, scopeId]);
+  }, [composing]);
 
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; warning: boolean } | null>(null);
@@ -129,20 +129,6 @@ export function Scopes({
     return () => clearTimeout(timer);
   }, [notice]);
 
-  function showPanel(next: "compose" | "browse", trigger: HTMLButtonElement, id?: number) {
-    panelTrigger.current = trigger;
-    if (panel === next && id === undefined) {
-      setPanel(null);
-      return;
-    }
-    if (panel === next && id === scopeId) {
-      scopeSelect.current?.focus();
-      return;
-    }
-    focusPanel.current = true;
-    if (id !== undefined) setScopeId(id);
-    setPanel(next);
-  }
   function edit(key: string, patch: Partial<Row>) {
     setRows((all) => all.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   }
@@ -161,7 +147,7 @@ export function Scopes({
     setOriginal("");
     setReplacePreview(false);
     setToken(crypto.randomUUID());
-    setPanel((current) => current === "compose" ? null : current);
+    setComposing(false);
   }
   function editAddition(scope: number, patch: Partial<AdditionDraft>) {
     setAdditions((all) => ({ ...all, [scope]: { ...all[scope], ...patch } }));
@@ -250,10 +236,86 @@ export function Scopes({
       setSaving(false);
     }
   }
+  function renderAddition(scope: Scope) {
+    const addition = additions[scope.id];
+    const linked = addition?.linked ?? "";
+    const creatingJob = Object.hasOwn(requestLabels, linked);
+    const associatedJobs = adding === scope.id ? new Set(scope.items.map((item) => item.job)) : null;
+    return (
+      <>
+        <button
+          className="secondary"
+          disabled={busy}
+          onClick={() => {
+            if (!addition) {
+              editAddition(scope.id, { title: "", folder: true, linked: "", source: null, token: crypto.randomUUID() });
+            }
+            setAdding(adding === scope.id ? null : scope.id);
+          }}
+        >
+          {adding === scope.id ? "Ocultar incorporación" : "Añadir encargo"}
+        </button>
+        {adding === scope.id && addition && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void incorporate(scope.id, addition);
+            }}
+          >
+            <fieldset disabled={busy}>
+              <label>
+                Encargo
+                <select
+                  value={linked}
+                  required
+                  onChange={(e) => editAddition(scope.id, { linked: e.target.value, source: null })}
+                >
+                  <option value="">Seleccionar</option>
+                  {Object.entries(requestLabels).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
+                  {jobs
+                    .filter((j) => j.lifecycle === "current" && !associatedJobs?.has(j.id))
+                    .map((j) => (
+                      <option key={j.id} value={j.id}>
+                        {j.name} · #{j.id}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              {creatingJob ? (
+                <>
+                  <label>
+                    Nombre del encargo nuevo
+                    <input
+                      required
+                      value={addition.title}
+                      maxLength={linked !== "new" || addition.folder ? 72 : 240}
+                      onChange={(e) => editAddition(scope.id, { title: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      disabled={linked !== "new"}
+                      checked={linked !== "new" || addition.folder}
+                      onChange={(e) => editAddition(scope.id, { folder: e.target.checked })}
+                    />{" "}
+                    Crear carpeta
+                  </label>
+                  {linked !== "new" && <SourcePicker key={linked} kind={linked as RequestKind} jobs={jobs} value={addition.source} onChange={(source) => editAddition(scope.id, { source })} />}
+                </>
+              ) : null}
+              <button>Guardar incorporación</button>
+              <DiscardDraft onDiscard={() => clearAddition(scope.id)} />
+            </fieldset>
+          </form>
+        )}
+      </>
+    );
+  }
   return (
     <div className="contextualScopes">
       {today.length > 0 && (
-        <section className="dailyScopeCard" aria-labelledby="daily-scope-heading">
+        <section className="dailyScopeCard" aria-labelledby="daily-scope-heading" hidden={entry !== null}>
           <h3 id="daily-scope-heading">Scopes del día <span>{today.length}</span></h3>
           <ul>
             {today.map((entry) => (
@@ -263,9 +325,7 @@ export function Scopes({
                   type="button"
                   className="secondary"
                   aria-label={`Ver scope #${entry.id}`}
-                  aria-controls="scope-browser"
-                  aria-expanded={panel === "browse" && scope?.id === entry.id}
-                  onClick={(event) => showPanel("browse", event.currentTarget, entry.id)}
+                  onClick={(event) => openHistory(event.currentTarget, entry.id)}
                 >
                   Ver scope
                 </button>
@@ -274,29 +334,30 @@ export function Scopes({
           </ul>
         </section>
       )}
-      <div className="scopeActions">
+      <div className="scopeActions" hidden={entry !== null}>
         <button
           type="button"
           className="secondary"
-          aria-expanded={panel === "compose"}
+          aria-expanded={composing}
           aria-controls="scope-composer"
-          onClick={(event) => showPanel("compose", event.currentTarget)}
+          onClick={(event) => {
+            panelTrigger.current = event.currentTarget;
+            setComposing(!composing);
+          }}
         >
           + Nuevo scope{hasDraft && " · Borrador"}
         </button>
-        {history.length > 0 && (
+        {(history.length > 0 || jobs.length > 0) && (
           <button
             type="button"
             className="secondary"
-            aria-expanded={panel === "browse"}
-            aria-controls="scope-browser"
-            onClick={(event) => showPanel("browse", event.currentTarget)}
+            onClick={(event) => openHistory(event.currentTarget)}
           >
-            Consultar scopes
+            Historial de trabajo
           </button>
         )}
       </div>
-      <section id="scope-composer" className="scopeComposer scopePanel" hidden={panel !== "compose"} aria-label="Nuevo scope">
+      <section id="scope-composer" className="scopeComposer scopePanel" hidden={entry !== null || !composing} aria-label="Nuevo scope">
         <fieldset disabled={busy || loading}>
           <label htmlFor="instructions">Instrucciones originales</label>
           <textarea
@@ -441,7 +502,7 @@ export function Scopes({
             setError("");
           }} />}
         </fieldset>
-        <button type="button" className="secondary" onClick={() => setPanel(null)}>Ocultar formulario</button>
+        <button type="button" className="secondary" onClick={() => setComposing(false)}>Ocultar formulario</button>
       </section>
       {error && (
         <p className="error" role="alert">
@@ -454,142 +515,8 @@ export function Scopes({
           <button type="button" className="secondary" onClick={() => setNotice(null)}>Cerrar aviso</button>
         )}
       </div>
-      <section id="scope-browser" className="scopePanel" hidden={panel !== "browse"} aria-label="Consulta de scopes">
-        <button type="button" className="secondary" onClick={() => setPanel(null)}>Cerrar consulta</button>
-        <label>
-          Scope registrado
-          <select ref={scopeSelect} value={scope?.id ?? ""} onChange={(event) => setScopeId(Number(event.target.value))}>
-            {history.map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                Scope #{entry.id} · {new Date(entry.created).toLocaleString("es-MX")}
-              </option>
-            ))}
-          </select>
-        </label>
-          {history.map((s) => {
-            const addition = additions[s.id];
-            const linked = addition?.linked ?? "";
-            const creatingJob = Object.hasOwn(requestLabels, linked);
-            return (
-              <article key={s.id} data-scope-id={s.id} hidden={scope?.id !== s.id}>
-                  <h3>Scope #{s.id} · {countJobs(s)}</h3>
-                  {s.original && <pre>{s.original}</pre>}
-                  <ol>
-                    {s.items.map((it, i) => (
-                      <li key={i}>
-                        <strong>{it.title}</strong> ·{" "}
-                        {it.priority ? "P" + it.priority : "Sin prioridad"} ·{" "}
-                        <span
-                          className="pill"
-                          data-tone={it.kind === "revision" ? "delivered" : undefined}
-                        >
-                          {it.kind === "revision"
-                            ? "Revisión histórica"
-                            : it.kind === "linked"
-                              ? "Vinculado"
-                              : requestLabels[it.kind as keyof typeof requestLabels] ?? "Nuevo"}
-                        </span>{" "}
-                        <span className="pill">
-                          {productionByJob.get(it.job) ?? "Sin estado disponible"}
-                        </span>
-                        {it.added_at
-                          ? " · Incorporado " +
-                            new Date(it.added_at).toLocaleString("es-MX")
-                          : ""}{" "}
-                        ·{" "}
-                        <button className="jobtitle" onClick={(event) => openJob(it.job, s.id, event.currentTarget)}>
-                          {it.job_name} (#{it.job})
-                        </button>
-                        {jobs.find((j) => j.id === it.job)?.availability ===
-                          "available" && (
-                          <button
-                            className="secondary"
-                            onClick={() =>
-                              invoke("open_job", { client, job: it.job }).catch((e) =>
-                                setError(String(e)),
-                              )
-                            }
-                          >
-                            Abrir carpeta
-                          </button>
-                        )}
-                      </li>
-                    ))}
-                  </ol>
-                  <button
-                    className="secondary"
-                    disabled={busy}
-                    onClick={() => {
-                      if (!addition) {
-                        editAddition(s.id, { title: "", folder: true, linked: "", source: null, token: crypto.randomUUID() });
-                      }
-                      setAdding(adding === s.id ? null : s.id);
-                    }}
-                  >
-                    {adding === s.id ? "Ocultar incorporación" : "Añadir encargo"}
-                  </button>
-                  {adding === s.id && addition && (
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        void incorporate(s.id, addition);
-                      }}
-                    >
-                      <fieldset disabled={busy}>
-                        <label>
-                          Encargo
-                          <select
-                            value={linked}
-                            required
-                            onChange={(e) => editAddition(s.id, { linked: e.target.value, source: null })}
-                          >
-                            <option value="">Seleccionar</option>
-                            {Object.entries(requestLabels).map(([k,v]) => <option key={k} value={k}>{v}</option>)}
-                            {jobs
-                              .filter(
-                                (j) =>
-                                  j.lifecycle === "current" &&
-                                  !s.items.some((it) => it.job === j.id),
-                              )
-                              .map((j) => (
-                                <option key={j.id} value={j.id}>
-                                  {j.name} · #{j.id}
-                                </option>
-                              ))}
-                          </select>
-                        </label>
-                        {creatingJob ? (
-                          <>
-                            <label>
-                              Nombre del encargo nuevo
-                              <input
-                                required
-                                value={addition.title}
-                                maxLength={linked !== "new" || addition.folder ? 72 : 240}
-                                onChange={(e) => editAddition(s.id, { title: e.target.value })}
-                              />
-                            </label>
-                            <label>
-                              <input
-                                type="checkbox"
-                                disabled={linked !== "new"}
-                                checked={linked !== "new" || addition.folder}
-                                onChange={(e) => editAddition(s.id, { folder: e.target.checked })}
-                              />{" "}
-                              Crear carpeta
-                            </label>
-                            {linked !== "new" && <SourcePicker key={linked} kind={linked as RequestKind} jobs={jobs} value={addition.source} onChange={(source) => editAddition(s.id, { source })} />}
-                          </>
-                        ) : null}
-                        <button>Guardar incorporación</button>
-                        <DiscardDraft onDiscard={() => clearAddition(s.id)} />
-                      </fieldset>
-                    </form>
-                  )}
-              </article>
-            );
-          })}
-      </section>
+      <WorkHistory entry={entry} jobs={jobs} scopes={history} client={client} onReturn={returnToJobs}
+        onResume={resumeHistory} onOpenJob={openJob} onOpenScope={(id, trigger) => openHistory(trigger, id)} renderAddition={renderAddition} />
     </div>
   );
 }

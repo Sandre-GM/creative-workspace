@@ -267,13 +267,17 @@ async function exercise() {
     document.querySelectorAll(".jobcard").length === 1 && find(".jobtitle", name);
   const dailyCard = () => document.querySelector(".dailyScopeCard");
   const dailyScopeRow = (id) => dailyCard()?.querySelector(`[data-daily-scope="${id}"]`);
-  const scopeCard = (id) => document.querySelector(`#scope-browser:not([hidden]) [data-scope-id="${id}"]:not([hidden])`);
+  const scopeCard = (id) => document.querySelector(`#work-history [data-scope-id="${id}"]`);
   const visitDailyScope = async (id) => {
+    if (find("#work-history", "Historial de trabajo")) await button("Volver al listado de encargos");
     const row = await wait(() => dailyScopeRow(id));
     row.querySelector("button").click();
     return await wait(() => scopeCard(id), `contenido del scope #${id}`);
   };
-  const scopePicker = () => document.querySelector("#scope-browser select");
+  const pickScope = async (id) => {
+    (await wait(() => document.querySelector(`[data-history-group="${id}"]`))).click();
+    return await wait(() => scopeCard(id));
+  };
   const scopeComposer = () => document.querySelector(".scopeComposer");
   try {
     await button("Reintentar");
@@ -419,9 +423,9 @@ async function exercise() {
     const scopeActions = document.querySelector(".scopeActions");
     const [createScopeButton, browseScopesButton] = scopeActions.querySelectorAll("button");
     const heading = document.querySelector(".jobSectionHeading");
-    if (heading.nextElementSibling?.firstElementChild !== dailyCard() || dailyCard().nextElementSibling !== scopeActions ||
+    if (!heading.nextElementSibling?.contains(dailyCard()) || dailyCard().nextElementSibling !== scopeActions ||
         dailyCard().querySelector("h3 span").textContent !== "1" || !dailyScopeRow(7).textContent.includes("1 encargo") ||
-        !createScopeButton.textContent.includes("+ Nuevo scope") || !browseScopesButton.textContent.includes("Consultar scopes") ||
+        !createScopeButton.textContent.includes("+ Nuevo scope") || !browseScopesButton.textContent.includes("Historial de trabajo") ||
         createScopeButton.getBoundingClientRect().right >= browseScopesButton.getBoundingClientRect().left)
       throw Error("La tarjeta o las acciones de scopes no respetan la distribución");
     await button("Todos");
@@ -441,11 +445,11 @@ async function exercise() {
     scopeTitle.click();
     await button("Volver al scope #7");
     await wait(() => document.activeElement === scopeTitle);
+    await button("Volver al listado de encargos");
+    await wait(() => document.activeElement === dailyScopeRow(7).querySelector("button"));
     if (!find('[role="status"]', "Página 2 de") || !find(".compactjobs", "Estudio 26") ||
         !find('button[aria-pressed=true]', "Todos") || input.value !== "Estudio" || !chip("Producción"))
       throw Error("La ficha de un scope cambió la vista, la página, la búsqueda o los filtros");
-    await button("Cerrar consulta");
-    await wait(() => document.activeElement === dailyScopeRow(7).querySelector("button"));
     chip("Producción").click();
     setInput(input, "");
     await button("Ver tarjetas");
@@ -618,7 +622,7 @@ async function exercise() {
     await visitDailyScope(7);
     await visitDailyScope(8);
     if (scopeCard(7) || !dailyScopeRow(8).textContent.includes("1 encargo")) throw Error("No se puede consultar cada scope del día");
-    await button("Cerrar consulta");
+    await button("Volver al listado de encargos");
 
     const composer = scopeComposer();
     await button("+ Nuevo scope");
@@ -648,9 +652,10 @@ async function exercise() {
       throw Error("La navegación interna perdió el borrador");
 
     await button("Cliente histórico");
-    await button("Consultar scopes");
+    await button("Historial de trabajo");
+    await button("Por scope");
     await wait(() => scopeCard(31));
-    if (dailyCard() || scopeComposer().querySelector("textarea").value || scopePicker().options.length !== 1)
+    if (dailyCard() || scopeComposer().querySelector("textarea").value || document.querySelectorAll("[data-history-group]").length !== 1)
       throw Error("El cliente histórico recibió un resumen o borrador ajeno");
     await button("Estudio ficticio");
     await button("Nuevo scope · Borrador");
@@ -675,8 +680,7 @@ async function exercise() {
     await visitDailyScope(9);
     if (!scopeCard(9).textContent.includes(brief)) throw Error("Se perdió el texto original tras guardar");
 
-    change(scopePicker(), "4");
-    const historical = await wait(() => scopeCard(4));
+    const historical = await pickScope(4);
     async function linkSample(card) {
       card.querySelector(":scope > button").click();
       const form = await wait(() => card.querySelector("form"), "formulario de incorporación");
@@ -686,10 +690,10 @@ async function exercise() {
     }
     await linkSample(historical);
     await linkSample(await visitDailyScope(9));
-    if (!dailyScopeRow(9).textContent.includes("3 encargos") ||
-        !historical.textContent.includes("Incorporado")) throw Error("No se actualizó el resumen o el historial");
-    change(scopePicker(), "4");
-    const historicalJob = [...historical.querySelectorAll(".jobtitle")].find((b) => b.textContent.includes("Estudio 2"));
+    if (!dailyScopeRow(9).textContent.includes("3 encargos")) throw Error("No se actualizó el resumen");
+    const updatedHistorical = await pickScope(4);
+    if (!updatedHistorical.textContent.includes("Incorporado")) throw Error("No se actualizó el historial");
+    const historicalJob = [...updatedHistorical.querySelectorAll(".jobtitle")].find((b) => b.textContent.includes("Estudio 2"));
     historicalJob.closest("li").querySelector("button.secondary").click();
     await wait(() => window.openedScopeFolder);
     historicalJob.click();
@@ -697,23 +701,24 @@ async function exercise() {
     await button("Volver al scope #4");
     await wait(() => document.activeElement === historicalJob);
     if (!scopeCard(4)) throw Error("Se cerró el scope histórico al volver");
-    historical.querySelector(":scope > button").click();
-    const addition = await wait(() => historical.querySelector("form"), "alta en scope histórico");
+    updatedHistorical.querySelector(":scope > button").click();
+    const addition = await wait(() => updatedHistorical.querySelector("form"), "alta en scope histórico");
     change(addition.querySelector("select"), "new");
     setInput(addition.querySelector("input"), "Lámina sin carpeta");
     addition.querySelector('input[type="checkbox"]').click();
-    historical.querySelector(":scope > button").click();
-    await wait(() => !historical.querySelector("form"));
-    historical.querySelector(":scope > button").click();
-    const resumedAddition = await wait(() => historical.querySelector("form"), "incorporación reanudada");
+    updatedHistorical.querySelector(":scope > button").click();
+    await wait(() => !updatedHistorical.querySelector("form"));
+    updatedHistorical.querySelector(":scope > button").click();
+    const resumedAddition = await wait(() => updatedHistorical.querySelector("form"), "incorporación reanudada");
     if (resumedAddition.querySelector("input").value !== "Lámina sin carpeta" || resumedAddition.querySelector('input[type="checkbox"]').checked)
       throw Error("Ocultar la incorporación descartó su borrador");
     resumedAddition.requestSubmit();
-    await wait(() => !historical.querySelector("form") && historical.textContent.includes("Lámina sin carpeta"));
+    await wait(() => !updatedHistorical.querySelector("form") && updatedHistorical.textContent.includes("Lámina sin carpeta"));
     const historicalCreation = window.creation.calls.at(-1);
     if (historicalCreation.scope !== 4 || historicalCreation.input.folder || historicalCreation.input.relation)
       throw Error("El alta histórica cambió el destino o la opción de carpeta");
 
+    await button("Volver al listado de encargos");
     await button("+ Nuevo scope");
     await button("Añadir elemento manual");
     await button("Descartar borrador");
@@ -721,7 +726,7 @@ async function exercise() {
     if (!scopeComposer().hidden || scopeComposer().querySelector("form")) throw Error("El descarte confirmado dejó un borrador");
     await button("Cliente sin scopes");
     await wait(() => matchOnly("Encargo independiente"));
-    if (!find("button", "+ Nuevo scope") || dailyCard() || find("button", "Consultar scopes"))
+    if (!find("button", "+ Nuevo scope") || dailyCard() || !find("button", "Historial de trabajo"))
       throw Error("La creación se ocultó o se mostraron scopes ajenos en un cliente sin scopes");
     await button("Filtros");
     await wait(panel);
@@ -734,7 +739,8 @@ async function exercise() {
 }
 const scenario = process.argv.includes("--related")
   ? require("./related-navigation.cjs")
-  : process.argv.includes("--supervised") ? require("./supervised-lab.cjs") : { fixture, exercise };
+  : process.argv.includes("--supervised") ? require("./supervised-lab.cjs")
+  : process.argv.includes("--history") ? require("./work-history.cjs") : { fixture, exercise };
 const file = join(tmp, "layout.html");
 const html =
   '<!doctype html><meta charset="utf-8"><style>' +
@@ -752,6 +758,7 @@ for (const [w, h, scale] of [
   [1366, 768, 1.25],
   [1920, 1080, 1],
   [1920, 1080, 1.5],
+  ...(process.argv.includes("--history") ? [[760, 820, 1], [540, 760, 1]] : []),
 ]) {
   const result = spawnSync(
     browser,

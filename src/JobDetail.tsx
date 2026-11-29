@@ -8,6 +8,7 @@ import {
   type Job,
 } from "./JobState";
 import { formatSize } from "./presentation";
+import { DeliveryLink, openDelivery, type DeliveryReference } from "./JobAccess";
 
 type Policy = {
   finished: boolean;
@@ -23,12 +24,9 @@ type Revision = {
   scope: number | null;
   accessible: boolean;
 };
-type Delivery = {
-  id: number;
-  revision: number | null;
+type Delivery = DeliveryReference & {
   date: string;
   medium: string;
-  url: string | null;
   notes: string;
   verified_at: string | null;
   verification: string | null;
@@ -537,19 +535,7 @@ export function JobDetail({
                       : "Encargo original"}
                   </p>
                   {d.notes && <p>{d.notes}</p>}
-                  {d.url && (
-                    <div>
-                      <p className="path">{d.url}</p>
-                      <button
-                        className="secondary"
-                        onClick={() =>
-                          void act(() => command("open_delivery", { id: d.id }))
-                        }
-                      >
-                        Abrir enlace de entrega
-                      </button>
-                    </div>
-                  )}
+                  {d.url && <DeliveryLink url={d.url} open={() => void act(() => openDelivery(client, job, d.id))} />}
                   <p>
                     {d.verified_at
                       ? "Verificada manualmente · " +

@@ -1,5 +1,5 @@
 import { useId, useMemo, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { openDelivery, openJobFolder } from "./JobAccess";
 import {
   availabilityLabels,
   deliveryLabels,
@@ -141,9 +141,9 @@ export function JobBrowser({
     setFilters((old) => ({ ...old, [key]: value }));
     setPage(1);
   }
-  function action(command: string, args: Record<string, unknown>) {
+  function action(task: Promise<unknown>) {
     onError("");
-    void invoke(command, { client, ...args }).catch((e) => onError(String(e)));
+    void task.catch((e) => onError(String(e)));
   }
   return (
     <div>
@@ -339,7 +339,7 @@ export function JobBrowser({
               {j.folder && j.availability === "available" && (
                 <button
                   className="secondary"
-                  onClick={() => action("open_job", { job: j.id })}
+                  onClick={() => action(openJobFolder(client, j.id))}
                 >
                   Abrir carpeta
                 </button>
@@ -347,9 +347,7 @@ export function JobBrowser({
               {j.link_id && (
                 <button
                   className="secondary"
-                  onClick={() =>
-                    action("open_delivery", { job: j.id, id: j.link_id })
-                  }
+                  onClick={() => action(openDelivery(client, j.id, j.link_id!))}
                 >
                   {j.availability === "missing"
                     ? "Recuperar desde entrega"
