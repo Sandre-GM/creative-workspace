@@ -394,7 +394,7 @@ async function exercise() {
     );
     select.value = "waiting";
     select.dispatchEvent(new Event("change", { bubbles: true }));
-    await wait(() => find(".badges", "En espera"));
+    await wait(() => find(".jobSituation strong", "En espera"));
     if (find("button","Historial de revisiones")) throw Error("Pestaña histórica en un encargo independiente");
     await button("Entregas");
     await button("Registrar entrega");
@@ -403,19 +403,19 @@ async function exercise() {
     if (find("form", "Registrar revisión"))
       throw Error("Formularios mezclados");
     await button("Guardar entrega");
-    await wait(() => find(".badges", "Entregado"));
+    await wait(() => find(".jobCurrentDelivery", "Entregado"));
     await button("Verificar manualmente");
     await button("Confirmar disponibilidad");
-    await wait(() => find(".badges", "Verificado"));
+    await wait(() => find(".jobCurrentDelivery", "Verificado"));
     await button("Archivos");
     await button("Comprobar carpeta");
-    await wait(() => find(".badges", "Ruta no encontrada"));
+    await wait(() => find(".jobLocalContext[data-warning]", "Ruta no encontrada"));
     await button("Volver a encargos");
     await wait(
       () =>
-        find(".badges", "En espera") &&
-        find(".pill", "Verificado") &&
-        find(".badges", "Ruta no encontrada"),
+        find(".jobcard .jobSituation strong", "En espera") &&
+        find(".jobcard .jobCurrentDelivery", "Verificado") &&
+        find(".jobcard .jobLocalContext[data-warning]", "Ruta no encontrada"),
     );
     fit();
     const cards = [...document.querySelectorAll(".jobcard")]
@@ -615,7 +615,7 @@ async function exercise() {
 
     await button("Adaptación ficticia");
     await wait(() => find("article","Trabajo relacionado"));
-    await button("Abrir entrega anterior");
+    await button("Abrir último enlace registrado del origen");
     await wait(() => window.openedHistorical === true);
     await wait(() => { const control=find("button","Portada de otoño · #1"); return control && !control.matches(":disabled"); });
     await button("Portada de otoño · #1");
@@ -748,6 +748,7 @@ const scenario = process.argv.includes("--related")
   ? require("./related-navigation.cjs")
   : process.argv.includes("--supervised") ? require("./supervised-lab.cjs")
   : process.argv.includes("--memberships") ? require("./scope-memberships.cjs")
+  : process.argv.includes("--job-context") ? require("./job-context.cjs")
   : process.argv.includes("--history") ? require("./work-history.cjs") : { fixture, exercise };
 const file = join(tmp, "layout.html");
 const html =
@@ -766,7 +767,7 @@ for (const [w, h, scale] of [
   [1366, 768, 1.25],
   [1920, 1080, 1],
   [1920, 1080, 1.5],
-  ...(process.argv.some((arg) => arg === "--history" || arg === "--memberships") ? [[760, 820, 1], [540, 760, 1]] : []),
+  ...(process.argv.some((arg) => ["--history", "--memberships", "--job-context"].includes(arg)) ? [[760, 820, 1], [540, 760, 1]] : []),
 ]) {
   const result = spawnSync(
     browser,

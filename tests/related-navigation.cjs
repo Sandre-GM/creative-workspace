@@ -6,7 +6,8 @@ function fixture() {
     { id: 3, name: "Derivado C", priority: 3, production: "active", delivery: "none", source_id: 2, relation_kind: "based_on" },
   ].map(job => ({
     lifecycle: "current", close_rule: "verified", status: "ready", availability: "available",
-    retention: "keep", day: "11-20-26", scopes: "7",
+    retention: "keep", day: "11-20-26", scopes: "7", current_revision: null,
+    unverified: job.delivery === "delivered",
     folder: job.name, admin_notes: "Ficha de " + job.id,
     link_id: job.id === 3 ? null : 100 + job.id,
     ...job,
@@ -120,10 +121,10 @@ async function exercise() {
   }
   async function ready(id, priority = id) {
     const view = await admin(id, priority);
-    const production = ["Finalizado", "En revisión", "En proceso"][id - 1];
+    const situation = ["Cerrado", "En revisión", "En proceso"][id - 1];
     const delivery = ["Entrega de 1", "Entrega de 2", "Aún no hay entregas."][id - 1];
     await wait(() => find("button", "Registrar entrega", view), "cargar contenido de #" + id);
-    assert(find(".badges", production, view), "Estado de producción incorrecto en #" + id);
+    assert(find(".jobSituation strong", situation, view), "Situación operativa incorrecta en #" + id);
     assert(view.textContent.includes(delivery), "Entrega incorrecta en #" + id);
     for (const other of [1, 2].filter(other => other !== id))
       assert(!view.textContent.includes("Entrega de " + other), "Entrega antigua en #" + id);
@@ -193,7 +194,7 @@ async function exercise() {
     view = await ready(2, 7);
     await click("Abrir carpeta local", view);
     await click("Abrir enlace · entrega #102", view);
-    await click("Abrir entrega anterior", view);
+    await click("Abrir último enlace registrado del origen", view);
     const opens = calls.filter(c => ["open_job", "open_delivery"].includes(c.command));
     assert(JSON.stringify(opens.map(c => [c.command, c.args.client, c.args.job, c.args.id ?? null]))
       === JSON.stringify([["open_job", 1, 2, null], ["open_delivery", 1, 2, 102],

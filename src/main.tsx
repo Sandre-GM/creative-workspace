@@ -15,7 +15,8 @@ import type { ScopeMembership } from "./scopeMemberships";
 import type { HistoryEntry } from "./WorkHistory";
 
 import { Startup, type Client } from "./Startup";
-import { Badges, type Job } from "./JobState";
+import type { Job } from "./JobState";
+import { JobContextSummary } from "./JobContextView";
 
 type Position = { element: HTMLElement | null; x: number; y: number };
 function currentPosition(element: HTMLElement | null = document.activeElement as HTMLElement | null): Position {
@@ -170,7 +171,7 @@ function ClientView({ client, scopeDrafts, onScopeBusy }: {
           <h1 id="detail-title" tabIndex={-1}>
             {selected.name}
           </h1>
-          <Badges job={selected} />
+          <JobContextSummary job={selected} />
           <JobScopes client={client.id} job={selected} scopes={scopes}
             periods={periods.filter((period) => period.job === selected.id)} refresh={refresh} onBusy={setScopeBusy} />
           <JobAdmin job={selected} client={client.id} refresh={refresh} />

@@ -2,11 +2,11 @@ import { useId, useMemo, useRef, useState } from "react";
 import { openDelivery, openJobFolder } from "./JobAccess";
 import {
   availabilityLabels,
-  deliveryLabels,
   productionLabels,
-  folderLabel,
   type Job,
 } from "./JobState";
+import { deriveJobContext } from "./jobContext";
+import { JobContextNotices, JobCurrentDelivery, JobLocalContext, JobSituation } from "./JobContextView";
 import { defaults, pagination, selectJobs, type Filters } from "./jobFilters";
 import type { Scope } from "./Scopes";
 
@@ -278,91 +278,66 @@ export function JobBrowser({
             : jobs.length > 0 && "No hay encargos en esta vista."}
       </p>
       <div className={compact ? "compactjobs" : "jobgrid"}>
-        {items.map((j) => (
-          <article
-            key={j.id}
-            className="jobcard"
-            data-production={j.production}
-          >
-            <div className="jobhead">
-              <button
-                id={"job-" + j.id}
-                className="jobtitle"
-                onClick={() => open(j.id)}
-              >
-                {j.name}
-              </button>
-              <span className="pill" data-tone={j.delivery}>
-                {j.current_revision
-                  ? "Rev. #" + j.current_revision + " · "
-                  : ""}
-                {deliveryLabels[j.delivery]}
-              </span>
-            </div>
-            <p className="path">
-              #{j.id} · {j.day}
-              {j.priority ? " · P" + j.priority : ""}
-              {j.lifecycle !== "current"
-                ? " · " + lifecycleLabels[j.lifecycle]
-                : ""}
-            </p>
-            <div className="badges">
-              <span data-tone={j.production}>
-                Producción · {productionLabels[j.production]}
-              </span>
-              <span data-tone={j.availability}>
-                Archivos · {folderLabel(j)}
-              </span>
-              {j.retention !== "unspecified" && (
-                <span>
-                  {
-                    {
-                      keep: "Conservado",
-                      protect: "Protegido",
-                      review: "Revisar limpieza",
-                      conflict: "Conservación por resolver",
-                    }[j.retention]
-                  }
-                </span>
-              )}
-              {j.delivery === "verified" && j.unverified && (
-                <span>Verificación anterior pendiente</span>
-              )}
-            </div>
-            {j.detail && <small>{j.detail}</small>}
-            <div className="actions jobactions">
-              {j.lifecycle !== "current" && (
-                <button className="secondary" onClick={() => restore(j.id)}>
-                  Restaurar
-                </button>
-              )}
-              {j.folder && j.availability === "available" && (
+        {items.map((j) => {
+          const context = deriveJobContext(j);
+          return (
+            <article
+              key={j.id}
+              className="jobcard"
+              data-production={j.production}
+            >
+              <div className="jobhead">
                 <button
-                  className="secondary"
-                  onClick={() => action(openJobFolder(client, j.id))}
+                  id={"job-" + j.id}
+                  className="jobtitle"
+                  onClick={() => open(j.id)}
                 >
-                  Abrir carpeta
+                  {j.name}
                 </button>
-              )}
-              {j.link_id && (
-                <button
-                  className="secondary"
-                  onClick={() => action(openDelivery(client, j.id, j.link_id!))}
-                >
-                  {j.availability === "missing"
-                    ? "Recuperar desde entrega"
-                    : "Abrir entrega"}
-                </button>
-              )}
-              {j.lifecycle === "current" &&
-                ["error", "pending"].includes(j.status) && (
-                  <button className="secondary" onClick={() => retry(j.id)}>
-                    Reintentar carpeta
+                <p className="path">
+                  #{j.id} · {j.day}
+                  {j.priority && <> · <strong>P{j.priority}</strong></>}
+                </p>
+              </div>
+              <JobSituation context={context} />
+              <JobCurrentDelivery delivery={context.delivery} />
+              <JobLocalContext local={context.local} />
+              <JobContextNotices context={context} />
+              <div className="actions jobactions">
+                {j.lifecycle !== "current" && (
+                  <button className="secondary" onClick={() => restore(j.id)}>
+                    Restaurar
                   </button>
                 )}
-            </div>
-          </article>
-        ))}
+                {j.folder && j.availability === "available" && (
+                  <button
+                    className="secondary"
+                    onClick={() => action(openJobFolder(client, j.id))}
+                  >
+                    Abrir carpeta
+                  </button>
+                )}
+                {j.link_id && (
+                  <div className="jobDeliveryAccess">
+                    <button
+                      className="secondary"
+                      onClick={() => action(openDelivery(client, j.id, j.link_id!))}
+                    >
+                      Abrir último enlace registrado
+                    </button>
+                    {context.local.kind === "missing" && <small>Consultar para intentar recuperar archivos</small>}
+                  </div>
+                )}
+                {j.lifecycle === "current" &&
+                  ["error", "pending"].includes(j.status) && (
+                    <button className="secondary" onClick={() => retry(j.id)}>
+                      Reintentar carpeta
+                    </button>
+                  )}
+              </div>
+            </article>
+          );
+        })}
       </div>
       {pages > 1 && (
         <div className="actions">

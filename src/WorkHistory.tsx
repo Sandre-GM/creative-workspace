@@ -1,9 +1,11 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { DeliveryLink, openDelivery, openJobFolder, type DeliveryReference } from "./JobAccess";
-import { folderLabel, deliveryLabels, productionLabels, type Job } from "./JobState";
+import type { Job } from "./JobState";
+import { JobContextSummary } from "./JobContextView";
+import { deliveryCycleLabel } from "./jobContext";
 import { requestLabels } from "./JobRequest";
-import { isClosed, pageSize, pagination } from "./jobFilters";
+import { pageSize, pagination } from "./jobFilters";
 import type { Scope } from "./Scopes";
 import { indexWorkHistory, searchWorkHistory, type HistoryIndex, type HistoryMode, type HistoryResult } from "./historyGroups";
 import { membershipDates, type ScopeMembership } from "./scopeMemberships";
@@ -53,8 +55,7 @@ function HistoryLinks({ client, job }: { client: number; job: Job }) {
           {links?.length === 0 && !loading && <p>Sin enlaces registrados.</p>}
           {!loading && links?.map((link) => (
             <div key={link.id}>
-              <p>Entrega #{link.id} · {link.revision === job.current_revision ? "Ciclo vigente" : "Entrega histórica"}
-                {link.revision !== null && ` · Revisión #${link.revision}`}</p>
+              <p>Entrega #{link.id} · {deliveryCycleLabel(link.revision, job.current_revision)}</p>
               <DeliveryLink url={link.url} open={() => {
                 setError("");
                 void openDelivery(client, job.id, link.id).catch((e) => setError(String(e)));
@@ -83,15 +84,7 @@ function HistoryJob({ job, client, scope, formerScopes, source, onOpenJob, onOpe
       <button className="jobtitle" onClick={(event) => onOpenJob(job.id, scope, event.currentTarget)}>
         {job.name} (#{job.id})
       </button>
-      <div className="badges historyBadges">
-        <span data-tone={job.production}>Producción · {productionLabels[job.production]}</span>
-        <span data-tone={job.delivery}>{job.current_revision ? `Revisión #${job.current_revision}` : "Original"} · {deliveryLabels[job.delivery]}</span>
-        {job.historical_delivery && <span>Entrega anterior · {deliveryLabels[job.historical_delivery]}</span>}
-        <span data-tone={job.availability}>{folderLabel(job)}</span>
-        {job.lifecycle === "archived" && <span className="historyArchived">Archivado</span>}
-        {job.lifecycle === "removed" && <span className="historyRemoved">Papelera administrativa</span>}
-        {job.lifecycle === "current" && isClosed(job) && <span>Cerrado</span>}
-      </div>
+      <JobContextSummary job={job} />
       {scope === null && <>
         {activeScopes.length ? <div className="actions historyAssociations">
           <span>Scopes vigentes</span>

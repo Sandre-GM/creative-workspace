@@ -53,20 +53,3 @@ export function folderLabel(job: Job) {
     ? availabilityLabels[job.availability]
     : "Sin carpeta vinculada";
 }
-export function Badges({ job }: { job: Job }) {
-  return (
-    <div className="badges">
-      <span data-tone={job.production}>
-        ◷ Producción · {productionLabels[job.production]}
-      </span>
-      <span data-tone={job.delivery}>
-        ↗ Entrega · {deliveryLabels[job.delivery]}
-      </span>
-      <span data-tone={job.availability}>
-        ▣ Archivos · {folderLabel(job)}
-        {job.retention !== "unspecified" &&
-          " · " + retentionLabels[job.retention]}
-      </span>
-    </div>
-  );
-}

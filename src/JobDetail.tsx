@@ -7,6 +7,7 @@ import {
   folderLabel,
   type Job,
 } from "./JobState";
+import { deliveryCycleLabel } from "./jobContext";
 import { formatSize } from "./presentation";
 import { DeliveryLink, openDelivery, type DeliveryReference } from "./JobAccess";
 
@@ -168,6 +169,83 @@ export function JobDetail({
     return invoke(name, { client, job, ...args });
   }
   const latest = data?.deliveries.find((d) => d.url);
+  const currentDeliveries = data?.deliveries.filter((d) => d.revision === record.current_revision) ?? [];
+  const historicalDeliveries = data?.deliveries.filter((d) => d.revision !== record.current_revision) ?? [];
+  function renderDelivery(d: Delivery) {
+    const requiredForClose = d.revision === record.current_revision && record.close_rule === "verified";
+    const revisionTitle = data?.revisions.find((r) => r.id === d.revision)?.title;
+    return (
+      <article key={d.id}>
+        <strong>
+          Entrega #{d.id} · {d.medium}
+        </strong>
+        <p>
+          {d.date} · {deliveryCycleLabel(d.revision, record.current_revision)}
+          {revisionTitle && ` · ${revisionTitle}`}
+        </p>
+        {d.notes && <p>{d.notes}</p>}
+        {d.url && <DeliveryLink url={d.url} open={() => void act(() => openDelivery(client, job, d.id))} />}
+        <p>
+          {d.verified_at
+            ? "Verificada manualmente · " +
+              new Date(d.verified_at).toLocaleString("es-MX")
+            : requiredForClose
+              ? "Pendiente de verificación manual para el cierre"
+              : "Verificación manual disponible (opcional para el cierre)"}
+        </p>
+        {d.verification && <p>{d.verification}</p>}
+        {!d.verified_at &&
+          (confirm === d.id ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void act(async () => {
+                  await command("verify_delivery", {
+                    id: d.id,
+                    note: evidence,
+                  });
+                  setConfirm(null);
+                  setEvidence("");
+                }, "Entrega verificada manualmente.");
+              }}
+            >
+              <label>
+                Materiales que comprobaste (opcional)
+                <textarea
+                  maxLength={2000}
+                  value={evidence}
+                  onChange={(e) => setEvidence(e.target.value)}
+                />
+              </label>
+              <p>
+                Confirma que los materiales acordados están
+                disponibles en el destino de esta entrega.
+              </p>
+              <button>Confirmar disponibilidad</button>{" "}
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => setConfirm(null)}
+              >
+                Cancelar
+              </button>
+            </form>
+          ) : (
+            <button
+              className="secondary"
+              onClick={() => {
+                setForm("");
+                setConfirm(d.id);
+                setEvidence("");
+              }}
+            >
+              Verificar manualmente
+            </button>
+          ))}
+      </article>
+    );
+  }
+
   function update(field: string, value: string) {
     void act(
       () => command("update_state", { field, value }),
@@ -218,19 +296,6 @@ export function JobDetail({
                 ))}
               </select>
             </label>
-            <span>
-              {record.current_revision
-                ? "Revisión vigente #" + record.current_revision
-                : "Encargo original"}
-            </span>
-            {record.historical_delivery && (
-              <span>
-                Entrega anterior ·{" "}
-                {record.historical_delivery === "verified"
-                  ? "Verificada"
-                  : "Entregada"}
-              </span>
-            )}
           </div>
           <div className="actions">
             {data.revisions[0]?.folder && data.revisions[0].accessible && (
@@ -260,7 +325,7 @@ export function JobDetail({
                   void act(() => command("open_delivery", { id: latest.id }))
                 }
               >
-                Abrir enlace · entrega #{latest.id}
+                Abrir enlace · entrega #{latest.id} · {deliveryCycleLabel(latest.revision, record.current_revision)}
               </button>
             )}
           </div>
@@ -270,7 +335,7 @@ export function JobDetail({
               <button className="jobtitle" onClick={() => openSource(source.id)}>{source.name} · #{source.id}</button>
               {" · "}{source.day} · {productionLabels[source.production]}
             </p>
-            {source.link_id && <button className="secondary" onClick={() => void invoke("open_delivery", {client, job:source.id, id:source.link_id}).catch(e => setError(String(e)))}>Abrir entrega anterior</button>}
+            {source.link_id && <button className="secondary" onClick={() => void invoke("open_delivery", {client, job:source.id, id:source.link_id}).catch(e => setError(String(e)))}>Abrir último enlace registrado del origen</button>}
           </article>}
           <div
             className="actions tabs"
@@ -434,7 +499,6 @@ export function JobDetail({
                   {form ? "Cerrar formulario" : "Registrar entrega"}
                 </button>
               </div>
-              {!data.deliveries.length && <p>Aún no hay entregas.</p>}
               {form === "delivery" && (
                 <form
                   onSubmit={(e) => {
@@ -520,79 +584,16 @@ export function JobDetail({
                   <button>Guardar entrega</button>
                 </form>
               )}
-              {data.deliveries.map((d) => (
-                <article key={d.id}>
-                  <strong>
-                    Entrega #{d.id} · {d.medium}
-                  </strong>
-                  <p>
-                    {d.date} ·{" "}
-                    {d.revision
-                      ? "Revisión #" +
-                        d.revision +
-                        " · " +
-                        data.revisions.find((r) => r.id === d.revision)?.title
-                      : "Encargo original"}
-                  </p>
-                  {d.notes && <p>{d.notes}</p>}
-                  {d.url && <DeliveryLink url={d.url} open={() => void act(() => openDelivery(client, job, d.id))} />}
-                  <p>
-                    {d.verified_at
-                      ? "Verificada manualmente · " +
-                        new Date(d.verified_at).toLocaleString("es-MX")
-                      : "Entrega realizada · pendiente de verificación manual"}
-                  </p>
-                  {d.verification && <p>{d.verification}</p>}
-                  {!d.verified_at &&
-                    (confirm === d.id ? (
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          void act(async () => {
-                            await command("verify_delivery", {
-                              id: d.id,
-                              note: evidence,
-                            });
-                            setConfirm(null);
-                            setEvidence("");
-                          }, "Entrega verificada manualmente.");
-                        }}
-                      >
-                        <label>
-                          Materiales que comprobaste (opcional)
-                          <textarea
-                            maxLength={2000}
-                            value={evidence}
-                            onChange={(e) => setEvidence(e.target.value)}
-                          />
-                        </label>
-                        <p>
-                          Confirma que los materiales acordados están
-                          disponibles en el destino de esta entrega.
-                        </p>
-                        <button>Confirmar disponibilidad</button>{" "}
-                        <button
-                          type="button"
-                          className="secondary"
-                          onClick={() => setConfirm(null)}
-                        >
-                          Cancelar
-                        </button>
-                      </form>
-                    ) : (
-                      <button
-                        className="secondary"
-                        onClick={() => {
-                          setForm("");
-                          setConfirm(d.id);
-                          setEvidence("");
-                        }}
-                      >
-                        Verificar manualmente
-                      </button>
-                    ))}
-                </article>
-              ))}
+              <h4>Entregas del ciclo vigente</h4>
+              {currentDeliveries.length ? currentDeliveries.map(renderDelivery) : (
+                <p>{historicalDeliveries.length ? "Aún no hay entregas en el ciclo vigente." : "Aún no hay entregas."}</p>
+              )}
+              {historicalDeliveries.length > 0 && (
+                <details className="historicalDeliveries">
+                  <summary>Entregas históricas</summary>
+                  {historicalDeliveries.map(renderDelivery)}
+                </details>
+              )}
             </>
           )}
         </fieldset>

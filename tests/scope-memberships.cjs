@@ -184,7 +184,7 @@ async function exercise() {
     await wait(() => find("#job-scopes p", "Sin scopes vigentes") && !document.querySelector("#job-scopes form"), "desvincular el último scope");
     await button("Ver periodos anteriores", "#job-scopes button");
     assert(manager().querySelectorAll("#job-scopes-previous li").length === 3, "Faltan periodos cerrados en la ficha");
-    assert(find(".recordAdmin p", "Prioridad 3") && find(".badges", "En revisión") && find(".badges", "Verificado"), "La edición alteró la prioridad, producción o entrega");
+    assert(find(".recordAdmin p", "Prioridad 3") && find(".jobSituation strong", "En revisión") && find(".jobCurrentDelivery", "Verificado"), "La edición alteró la prioridad, producción o entrega");
     await button("Muestra de origen · #2");
     await wait(() => find("#detail-title", "Muestra de origen"), "navegación al origen");
     await button("Volver a la ficha anterior");
