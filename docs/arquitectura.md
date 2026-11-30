@@ -71,3 +71,22 @@ Los ciclos de revisión anteriores conservan sus identificadores y sus entregas.
 ## Limpieza asistida del laboratorio 0.4.6
 
 La ventana independiente tiene su propia lista de comandos, una base SQLite temporal y una única muestra ficticia elegible. Rust revalida la muestra y solicita al Explorador que la muestre seleccionada. La intervención sobre la carpeta queda a cargo de la persona. El historial registra asistencia y observaciones del origen. La consulta de sesiones anteriores es de solo lectura. Las bases de cliente utilizan el esquema 10. [Protocolo](poc-0.4.6-c.md) · [Límites de la versión](poc-0.4.6.md).
+
+## Limpieza 1.0 del MVP
+
+La ficha del encargo y Archivos del cliente comparten el diálogo de revisión. En una revisión individual o en el paso actual de una secuencia, **Abrir carpeta para revisar** solicita a Explorer que abra el directorio del candidato. Cada apertura se solicita por separado. Rust coteja los identificadores, el ciclo y el análisis con SQLite y vuelve a comprobar la elegibilidad, la ubicación y la evidencia local de esa carpeta. La apertura sirve para consultar los materiales. Cualquier retirada queda a cargo de la persona en Windows.
+
+**Comprobar disponibilidad local** consulta la misma carpeta y muestra si está disponible, ausente, modificada o en estado desconocido. Si la evidencia difiere o la lectura queda incompleta, la observación invalida la selección y conserva la última medición. **Analizar carpetas** renueva explícitamente el inventario y el total del cliente. Una ausencia solo describe la ruta observada. El destino y el espacio físico liberado quedan sin confirmar. SQLite v12 conserva la ruta histórica, el estado administrativo y los documentos del encargo.
+
+### Validación manual en CW-Laboratorio
+
+1. En una sesión de prueba con clientes y materiales ficticios, prepara dos carpetas elegibles con nombres similares. Analiza el cliente.
+2. Desde **Ficha del encargo → Archivos → Revisar archivos → Revisar carpeta**, abre una de ellas y confirma en Explorer que se abrió la ruta de ese encargo. Vuelve y comprueba que figura como disponible.
+3. Repite desde **Archivos → Limpiar archivos → Revisar carpeta**. Prueba también una secuencia y comprueba que pausar, omitir y continuar solo cambian el recorrido.
+4. En una validación física autorizada, aparta manualmente la candidata ficticia y pulsa **Comprobar disponibilidad local** en la revisión que dejaste abierta. Comprueba la ausencia y la invalidación de la selección. Consulta la ficha, el historial y el enlace de entrega. Si Windows propone una eliminación permanente, cancela.
+
+### Limpieza 2.0
+
+La investigación de selección nativa acreditó la resolución exacta de un elemento por el Shell y la identidad de la raíz y los objetos en una sesión de laboratorio. Los handles protegieron los objetos existentes frente a las aperturas probadas para escritura o renombrado. Otro hilo pudo crear nuevas entradas en el árbol fijado antes de entregar la selección. Se conservan el informe y la regresión de esa prueba. [Viabilidad de la selección individual](poc-0.5-g3-c.md)
+
+G3-B2/B3 conserva el diario simulado con persistencia durable y reconciliación tras interrupciones. Si se retoma la asistencia nativa, una futura migración deberá distinguir sus registros de los simulados. El reciclaje directo, las operaciones múltiples, los permisos específicos y la restauración acreditable quedan como líneas de investigación. [Diario de asistencia](poc-0.5-g3-b2-b3.md)

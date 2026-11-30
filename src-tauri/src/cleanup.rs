@@ -189,6 +189,157 @@ pub struct Outcome {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     stale: bool,
 }
+
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LocalAction {
+    Open,
+    Check,
+}
+
+fn local_folder(
+    lab: &Lab,
+    client: i64,
+    selection: Selection,
+    action: LocalAction,
+    sync_roots: impl FnOnce() -> Result<storage_scan::SyncRoots>,
+    open: impl FnOnce(&Path) -> Result<()>,
+) -> Result<Outcome> {
+    use rusqlite::TransactionBehavior::Immediate;
+
+    let _guard = lab
+        .scan
+        .try_lock()
+        .map_err(|_| "Hay otra operación en curso.")?;
+    let mut db = store::connect(&lab.db)?;
+    let tx = db.transaction_with_behavior(Immediate).map_err(err)?;
+    let row = list(&tx, client)?
+        .into_iter()
+        .find(|row| row.id == selection.id)
+        .ok_or("Carpeta ajena o desconocida.")?;
+    let expected = selection
+        .expected
+        .ok_or("Falta el contexto de la revisión.")?;
+    if row.checked != selection.checked
+        || !expected.matches(&row)
+        || expected
+            .job
+            .is_some_and(|job| !row.claims.iter().any(|claim| claim.job == job))
+    {
+        return Err("Actualiza la evaluación de la carpeta seleccionada.".into());
+    }
+    if !row.eligible {
+        return Err(row.reason);
+    }
+    let client_root = root(&tx, client)?;
+    let relative = relative(&row.path)?;
+    let digest: Option<String> = tx
+        .query_row(
+            "SELECT digest FROM storage_paths WHERE client_id=? AND id=?",
+            params![client, row.id],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+
+    let inspected = sync_roots().and_then(|roots| {
+        let pins = match inventory_pins(lab, &client_root, &relative, &roots) {
+            Ok(pins) => pins,
+            Err(error) => {
+                // A missing client root is an unavailable location. Confirm the
+                // client root before classifying a missing path within it.
+                let arena = Dir::pin(&lab.arena)?;
+                let base = arena.child(&client_root, false)?;
+                storage_scan::safe_ancestors(&base.path, &roots)?;
+                storage_scan::check_markers(&base.path)?;
+                let parts: Vec<_> = std::iter::once(client_root.as_str())
+                    .chain(relative.split('\\'))
+                    .collect();
+                return if fsops::availability(&lab.arena, &parts) == "missing" {
+                    Ok(None)
+                } else {
+                    Err(error)
+                };
+            }
+        };
+        let dir = pins.last().unwrap();
+        let cancel = AtomicBool::new(false);
+        let m = if digest.is_some() {
+            storage_scan::evidence(dir, &cancel, &roots)
+        } else {
+            storage_scan::measure(dir, &cancel, &roots)
+        }?;
+        if m.skipped != 0 || !m.risk.is_empty() {
+            return Err(m.risk);
+        }
+        Ok(Some((pins, m)))
+    });
+    let (state, status, detail) = match inspected {
+        Ok(Some((_, m))) if digest.is_some() && m.digest != digest
+            || row.newest.is_some_and(|newest| m.newest != newest)
+            || row.bytes.is_some_and(|bytes| m.bytes != bytes)
+            || row.files.is_some_and(|files| m.files != files) => (
+                "Requiere revisión",
+                "Carpeta modificada",
+                "La evidencia local difiere del último análisis.".into(),
+            ),
+        Ok(Some((pins, _))) => {
+            let (status, detail) = match action {
+                LocalAction::Open => {
+                    open(&pins.last().unwrap().path)?;
+                    ("Apertura solicitada", "Revisa los archivos en Explorer.")
+                }
+                LocalAction::Check => ("Carpeta disponible", "Se pudo consultar la carpeta registrada."),
+            };
+            return Ok(Outcome { id: row.id, status: status.into(), detail: detail.into(), stale: false });
+        }
+        Ok(None) => (
+            "Ruta no encontrada",
+            "Carpeta ausente",
+            "La ruta no se encontró dentro de la raíz del cliente. Se conserva su vínculo histórico.".into(),
+        ),
+        Err(error) => ("Inaccesible", "Estado desconocido o inaccesible", error),
+    };
+    tx.execute(
+        "UPDATE storage_paths SET checked=?,state=?,risk=?,digest=NULL WHERE client_id=? AND id=?",
+        params![
+            chrono::Utc::now().to_rfc3339(),
+            state,
+            detail,
+            client,
+            row.id
+        ],
+    )
+    .map_err(err)?;
+    tx.commit().map_err(err)?;
+    Ok(Outcome {
+        id: row.id,
+        status: status.into(),
+        detail,
+        stale: true,
+    })
+}
+
+#[tauri::command]
+pub async fn cleanup_local_folder(
+    app: tauri::AppHandle,
+    client: i64,
+    selection: Selection,
+    action: LocalAction,
+) -> Result<Outcome> {
+    tauri::async_runtime::spawn_blocking(move || {
+        local_folder(
+            &app.state::<Lab>(),
+            client,
+            selection,
+            action,
+            storage_scan::SyncRoots::read,
+            open_in_explorer,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn review(
     lab: &Lab,
     client: i64,
@@ -390,6 +541,197 @@ mod tests {
                     .collect(),
             }),
         }
+    }
+
+    #[test]
+    fn local_cleanup_opens_only_the_current_candidate_and_preserves_history() {
+        use LocalAction::{Check, Open};
+        let (_tmp, lab, client) = crate::tests::fixture();
+        let mut db = store::connect(&lab.db).unwrap();
+        let job = crate::scopes::save(
+            &mut db,
+            client,
+            "038795dd-0074-4d68-8a45-0bb578d34837",
+            "Portada ficticia",
+            &[crate::scopes::Draft {
+                title: "Portada".into(),
+                priority: None,
+                kind: "new".into(),
+                job: None,
+                folder: true,
+            }],
+            chrono::Local::now(),
+        )
+        .unwrap()
+        .1[0];
+        lab.provision(job).unwrap();
+        let path = lab.folders(job).unwrap()[3].path.clone();
+        fs::create_dir(path.with_file_name("Portada copia")).unwrap();
+        let piece = path.join("muestra.txt");
+        fs::write(&piece, b"Muestra ficticia").unwrap();
+        super::super::tests::verified(&db, client, job);
+        let neighbor = store::insert_job(&db, client, "11-21-26", "Portada copia", false).unwrap();
+        db.execute(
+            "INSERT INTO job_relations VALUES(?,?,?,'based_on')",
+            params![client, neighbor, job],
+        )
+        .unwrap();
+        let other = store::add_client(&db, "Otro ficticio", "Otro").unwrap();
+        let roots = || Ok(storage_scan::SyncRoots::default());
+        let scan = || {
+            scan_with_roots(
+                &lab,
+                client,
+                &AtomicBool::new(false),
+                &roots().unwrap(),
+                None,
+            )
+            .unwrap()
+        };
+        let candidate = || {
+            list(&db, client)
+                .unwrap()
+                .into_iter()
+                .find(|r| r.claims.iter().any(|c| c.job == job))
+                .unwrap()
+        };
+        scan();
+        let row = candidate();
+        assert!(row.eligible && row.has_evidence);
+        let fail_open = |_: &Path| -> Result<()> { panic!("Apertura inesperada") };
+        for (target_client, selection) in [
+            (other, contextual(&row, job)),
+            (client, contextual(&row, neighbor)),
+            (
+                client,
+                Selection {
+                    expected: None,
+                    ..contextual(&row, job)
+                },
+            ),
+            (
+                client,
+                Selection {
+                    checked: "desactualizada".into(),
+                    ..contextual(&row, job)
+                },
+            ),
+        ] {
+            assert!(local_folder(&lab, target_client, selection, Open, roots, fail_open).is_err());
+        }
+        let protect = |value: bool| {
+            db.execute(
+                "UPDATE storage_paths SET permanent=? WHERE client_id=? AND relative=?",
+                params![
+                    value,
+                    client,
+                    path.parent()
+                        .unwrap()
+                        .file_name()
+                        .unwrap()
+                        .to_str()
+                        .unwrap()
+                ],
+            )
+            .unwrap();
+        };
+        protect(true);
+        assert!(!candidate().eligible);
+        assert!(local_folder(&lab, client, contextual(&row, job), Open, roots, fail_open).is_err());
+        protect(false);
+        for job_context in [Some(job), None] {
+            let mut selection = contextual(&row, job);
+            selection.expected.as_mut().unwrap().job = job_context;
+            let opened = local_folder(&lab, client, selection, Open, roots, |target| {
+                assert_eq!(target, path);
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(opened.status, "Apertura solicitada");
+        }
+        let check = |row: &Row| {
+            local_folder(&lab, client, contextual(row, job), Check, roots, fail_open).unwrap()
+        };
+        assert_eq!(check(&row).status, "Carpeta disponible");
+        fs::hard_link(&piece, path.join("enlace.txt")).unwrap();
+        assert_eq!(
+            local_folder(&lab, client, contextual(&row, job), Open, roots, fail_open)
+                .unwrap()
+                .status,
+            "Estado desconocido o inaccesible",
+        );
+        fs::remove_file(path.join("enlace.txt")).unwrap();
+        // Restoring the original fixture re-establishes a verified inventory baseline.
+        let refresh_verification = || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            db.execute(
+                "UPDATE verifications SET verified_at=?",
+                [chrono::Utc::now().to_rfc3339()],
+            )
+            .unwrap();
+        };
+        refresh_verification();
+        scan();
+        let baseline = candidate();
+        fs::write(&piece, b"Cambio ficticio").unwrap();
+        assert_eq!(check(&baseline).status, "Carpeta modificada");
+        assert!(!candidate().has_evidence);
+
+        refresh_verification();
+        scan();
+        let baseline = candidate();
+        assert!(baseline.eligible);
+        let snapshot = || {
+            [
+                "jobs",
+                "revisions",
+                "deliveries",
+                "verifications",
+                "job_relations",
+                "scopes",
+                "scope_items",
+                "storage_totals",
+                "cleanup_history",
+                "assistance_attempts",
+                "assistance_events",
+            ]
+            .map(|table| {
+                let mut stmt = db
+                    .prepare(&format!("SELECT * FROM {table} ORDER BY 1"))
+                    .unwrap();
+                let columns = stmt.column_count();
+                stmt.query_map([], |r| {
+                    (0..columns)
+                        .map(|i| r.get::<_, rusqlite::types::Value>(i))
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+            })
+        };
+        let before = snapshot();
+        // An external change to the synthetic fixture. The command can only observe it.
+        fs::rename(&path, path.with_file_name("Apartada")).unwrap();
+        let absent = check(&baseline);
+        assert_eq!(absent.status, "Carpeta ausente");
+        assert!(absent.stale);
+        let recorded = candidate();
+        assert_eq!(recorded.path, baseline.path);
+        assert_eq!(recorded.state, "Ruta no encontrada");
+        assert_eq!(recorded.measured, baseline.measured);
+        assert_eq!(recorded.bytes, baseline.bytes);
+        assert!(recorded.retired.is_none() && !recorded.eligible && !recorded.has_evidence);
+        assert_eq!(snapshot(), before);
+        assert_eq!(
+            crate::delivery::registered_url(&db, client, job, 1).unwrap(),
+            "https://example.invalid/archivo"
+        );
+        assert_eq!(
+            db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            12
+        );
     }
 
     #[test]

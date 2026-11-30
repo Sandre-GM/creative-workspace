@@ -305,18 +305,27 @@ fn observe(
     roots: &storage_scan::SyncRoots,
     content: bool,
 ) -> Result<Measure> {
-    relative(path)?;
-    let held = recovery::pins(lab, root, Path::new(path))?;
+    let held = inventory_pins(lab, root, path, roots)?;
     let dir = held.last().unwrap();
-    storage_scan::safe_ancestors(&dir.path, roots)?;
-    for ancestor in &held[1..] {
-        storage_scan::check_markers(&ancestor.path)?;
-    }
     if content {
         storage_scan::evidence(dir, cancel, roots)
     } else {
         storage_scan::measure(dir, cancel, roots)
     }
+}
+fn inventory_pins(
+    lab: &Lab,
+    root: &str,
+    path: &str,
+    roots: &storage_scan::SyncRoots,
+) -> Result<Vec<Dir>> {
+    let relative = relative(path)?;
+    let held = recovery::pins(lab, root, Path::new(&relative))?;
+    storage_scan::safe_ancestors(&held.last().unwrap().path, roots)?;
+    for ancestor in &held[1..] {
+        storage_scan::check_markers(&ancestor.path)?;
+    }
+    Ok(held)
 }
 fn scan(lab: &Lab, client: i64, cancel: &AtomicBool) -> Result<()> {
     match storage_scan::SyncRoots::read() {
@@ -563,6 +572,10 @@ pub async fn storage_open(lab: State<'_, Lab>, client: i64, id: i64) -> Result<(
     let pins = recovery::pins(&lab, &root(&db, client)?, Path::new(&rel))?;
     let path = &pins.last().unwrap().path;
     storage_scan::safe_ancestors(path, &storage_scan::SyncRoots::read().unwrap_or_default())?;
+    open_in_explorer(path)
+}
+
+fn open_in_explorer(path: &Path) -> Result<()> {
     std::process::Command::new(
         PathBuf::from(std::env::var_os("SystemRoot").ok_or("Falta SystemRoot")?)
             .join("explorer.exe"),

@@ -177,3 +177,7 @@ fn assisted_native_shell_resolves_only_the_generated_sample() {
     f.contents().unwrap();
     assert!(similar.is_dir());
 }
+
+#[cfg(test)]
+#[path = "tests_assisted_tree.rs"]
+mod tree_tests;

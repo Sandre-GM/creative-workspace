@@ -36,6 +36,7 @@ function fixture() {
   let failedOnce = false;
   const control = {
     calls, holdAssessment: false, holdScan: false, releaseAssessment: null, releaseScan: null,
+    folderAbsent: false,
     addCandidates() {
       for (let i = 1; i <= 105; i++) {
         const name = "Lote visible " + String(i).padStart(3, "0");
@@ -82,6 +83,23 @@ function fixture() {
             return new Promise(resolve => { control.releaseAssessment = () => resolve(structuredClone(result)); });
           }
           return structuredClone(result);
+        }
+        case "cleanup_local_folder": {
+          const { selection, action } = args;
+          const row = rows.find(row => row.id === selection.id);
+          if (args.client !== 1 || !row?.eligible || row.checked !== selection.checked ||
+              (selection.expected.job !== null && selection.expected.job !== row.claims[0].job) ||
+              "path" in selection || !["open", "check"].includes(action)) {
+            throw Error("Destino ficticio inválido");
+          }
+          if (action === "check" && control.folderAbsent) {
+            row.checked = "2026-11-24T12:00:00Z";
+            row.state = "Ruta no encontrada";
+            row.eligible = false;
+            row.has_evidence = false;
+            return { id: row.id, stale: true, status: "Carpeta ausente", detail: "Se conserva su vínculo histórico." };
+          }
+          return { id: row.id, status: action === "open" ? "Apertura solicitada" : "Carpeta disponible", detail: "" };
         }
         case "cleanup_review": {
           const outcomes = [];
@@ -137,6 +155,7 @@ async function exercise() {
     }, text)).click();
   const dialog = () => document.querySelector(".cleanupDialog[open]");
   const operations = () => state.calls.filter(call => call.cmd === "cleanup_review").map(call => call.args);
+  const local = () => state.calls.filter(call => call.cmd === "cleanup_local_folder").map(call => call.args);
   const fit = () => assert(document.documentElement.scrollWidth <= innerWidth + 1, "Desbordamiento horizontal");
   function filter(value, index = 0) {
     const select = document.querySelectorAll(".storageFilters select")[index];
@@ -175,6 +194,13 @@ async function exercise() {
       find(".cleanupFolder", "Ciclo vigente") && find(".cleanupFolder", "Archivado"),
       "La ficha perdió tamaño cero, fechas o contexto");
     await click("Revisar carpeta");
+    assert(local().length === 0, "La ficha abrió o comprobó la carpeta automáticamente");
+    await click("Abrir carpeta para revisar", dialog());
+    await wait(() => find(".cleanupDialog", "Apertura solicitada"), "apertura de ficha");
+    assert(local().at(-1).selection.id === 11 && local().at(-1).selection.expected.job === 1, "Apertura de ficha ajena");
+    await click("Comprobar disponibilidad local", dialog());
+    await wait(() => find(".cleanupDialog", "Carpeta disponible"), "disponibilidad en ficha");
+    assert(!state.calls.some(({ cmd }) => cmd === "storage_scan"), "La apertura o consulta inició un análisis completo");
     await click("Simular selección", dialog());
     await wait(() => find(".cleanupDialog", "Simulación realizada"), "simulación de ficha");
     assert(operations().at(-1).selection[0].expected.job === 1 &&
@@ -200,6 +226,7 @@ async function exercise() {
     await click("Revisar selección");
     assert(find(".cleanupDialog", "Sin candidatos elegibles") && find("button", "Comprobar selección", dialog()).disabled,
       "El diálogo presentó un bloqueado como candidato comprobable");
+    assert(!find("button", "Abrir carpeta para revisar", dialog()), "Una carpeta bloqueada admitió apertura contextual");
     await click("Cancelar", dialog());
     await wait(() => !dialog(), "cierre de candidatos bloqueados");
     filter("all");
@@ -231,6 +258,7 @@ async function exercise() {
     assert((await folderControl("Cartel archivado")).box.checked && preview().includes("1 carpeta"), "Filtrar u ordenar perdió la selección");
     await selectFolder("Folleto sin decisión");
     await click("Revisar selección");
+    assert(!find("button", "Abrir carpeta para revisar", dialog()), "La revisión conjunta admitió apertura");
     await click("Comprobar selección", dialog());
     await wait(() => find(".cleanupDialog [role=alert]", "Puede haber resultados registrados"), "respuesta parcial");
     const partial = operations().at(-1);
@@ -247,6 +275,11 @@ async function exercise() {
     await click("Actualizar selección");
     await click("Revisión secuencial");
     assert(find(".cleanupDialog", "Carpeta 1 de 2"), "Progreso inicial incorrecto");
+    const previousLocal = local().length;
+    await click("Abrir carpeta para revisar", dialog());
+    await wait(() => find(".cleanupDialog", "Apertura solicitada"), "apertura secuencial");
+    assert(find(".cleanupDialog", "Carpeta 1 de 2") && local().at(-1).selection.id === 11,
+      "La apertura cambió de carpeta o avanzó el recorrido");
     await click("Pausar", dialog());
     await wait(() => find(".cleanupDialog", "Revisión en pausa"), "pausa de la secuencia");
     await click("Reanudar", dialog());
@@ -256,6 +289,7 @@ async function exercise() {
     await wait(() => find(".cleanupDialog", "Simulación realizada"), "simulación secuencial");
     await click("Continuar", dialog());
     await wait(() => find(".cleanupDialog", "Fin del recorrido"), "fin de la secuencia");
+    assert(local().length === previousLocal + 1, "La secuencia hizo consultas o aperturas automáticas");
     await click("Cerrar", dialog());
     await click("Revisión secuencial");
     await click("Salir de la revisión", dialog());
@@ -285,6 +319,22 @@ async function exercise() {
       find("li", "Muestra retirada"), "El límite descartó la selección anterior o sumó una carpeta bloqueada");
     await click("Limpiar selección");
     await wait(() => !preview() && subtotal() === "Ninguna carpeta seleccionada", "limpieza del lote");
+
+    search("Cartel archivado");
+    const { summary: individual } = await folderControl("Cartel archivado");
+    if (!individual.parentElement.open) individual.click();
+    await selectFolder("Cartel archivado");
+    await click("Revisar carpeta", individual.parentElement);
+    await click("Abrir carpeta para revisar", dialog());
+    await wait(() => find(".cleanupDialog", "Apertura solicitada"), "apertura desde Archivos");
+    assert(local().at(-1).selection.id === 11 && local().at(-1).selection.expected.job === null, "Apertura de inventario ajena");
+    state.folderAbsent = true;
+    await click("Comprobar disponibilidad local", dialog());
+    await wait(() => find(".cleanupDialog", "Carpeta ausente"), "ausencia desde Archivos");
+    assert(!find("button", "Abrir carpeta para revisar", dialog()), "La ausencia permitió reabrir");
+    await click("Cerrar", dialog());
+    await wait(() => find("li", "Selección desactualizada"), "invalidación de selección por ausencia");
+    assert(local().filter(call => call.action === "open").length === 3, "Se realizaron aperturas no solicitadas");
 
     await click("Encargos");
     await click("Cartel archivado");

@@ -305,6 +305,7 @@ fn main() {
             scopes::new_scope_job,
             inventory::cleanup::storage_summary,
             inventory::cleanup::cleanup_review,
+            inventory::cleanup::cleanup_local_folder,
             inventory::cleanup::open_recycle_bin,
             inventory::recycle_lab::launch_lab,
             inventory::recycle_lab::supervised::supervised_lab,

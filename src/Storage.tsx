@@ -409,6 +409,10 @@ export function Storage({
               Carpeta de fecha de origen · {r.origin ?? "Sin fecha vinculada"}
             </p>
             <CleanupFolder row={r} />
+            {surface === "cleanup" && (
+              <button className="secondary" disabled={busy || inventoryOutdated}
+                onClick={() => setReview({ rows: [r], sequential: false })}>Revisar carpeta</button>
+            )}
             <p>
               {r.retired
                 ? "Retirada registrada el " + new Date(r.retired).toLocaleString("es-MX")

@@ -35,6 +35,7 @@ export type CleanupRow = {
 };
 export type CleanupAssessment = CleanupRow & { history: CleanupEvent[] };
 type Action = "simulate" | "review" | "cancel";
+type LocalAction = "open" | "check";
 type Outcome = { id: number; status: string; detail: string; stale?: boolean };
 
 const cleanupTime = (date: string | null) =>
@@ -89,7 +90,7 @@ export function CleanupFolder({ row, job }: { row: CleanupRow; job?: number }) {
         {row.state} · {logicalSize(row.bytes)}{row.files !== null && ` · ${row.files} archivos`}
         {row.skipped > 0 && ` · ${row.skipped} omitidos`}
       </p>
-      <p>Último análisis · {cleanupTime(row.checked)}
+      <p>{row.measured === row.checked ? "Último análisis" : "Última comprobación"} · {cleanupTime(row.checked)}
         {row.measured !== row.checked && ` · Medición · ${cleanupTime(row.measured)}`}
       </p>
       {claims.length > 0 && (
@@ -142,12 +143,16 @@ export function CleanupReview({ client, job, rows, sequential, onClose }: {
   const [paused, setPaused] = useState(false);
   const [omitted, setOmitted] = useState<number[]>([]);
   const [results, setResults] = useState<Result[]>([]);
-  const [busy, setBusy] = useState<Action | null>(null);
+  const [localResults, setLocalResults] = useState<Outcome[]>([]);
+  const [localError, setLocalError] = useState("");
+  const [busy, setBusy] = useState<Action | LocalAction | null>(null);
   const [failed, setFailed] = useState<{ operation: Operation; message: string } | null>(null);
   const [leaving, setLeaving] = useState(false);
   const finished = sequential && position === rows.length;
   const shown = sequential && !finished ? [rows[position]] : rows;
-  const stale = results.filter(result => result.stale).map(result => result.id);
+  const stale = [...results, ...localResults].filter(result => result.stale).map(result => result.id);
+  const individual = !finished && shown.length === 1 ? shown[0] : null;
+  const reviewed = results.some(result => result.action === "review" || result.stale) || localResults.length > 0;
   const recorded = (row: CleanupRow, action: Action) =>
     results.some(result => result.id === row.id && result.action === action && !result.stale);
   const blocked = shown.some(row => stale.includes(row.id));
@@ -175,7 +180,8 @@ export function CleanupReview({ client, job, rows, sequential, onClose }: {
 
   function close(abandoned = false) {
     dialog.current?.close();
-    onClose(stale, abandoned, results.some(result => result.status === "Modificada desde el análisis"));
+    onClose(stale, abandoned, localResults.some(result => result.stale) ||
+      results.some(result => result.status === "Modificada desde el análisis"));
   }
 
   async function execute(operation: Operation) {
@@ -209,9 +215,29 @@ export function CleanupReview({ client, job, rows, sequential, onClose }: {
     });
   }
 
+  async function inspectLocal(action: LocalAction, row: CleanupRow) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(action);
+    setLocalError("");
+    try {
+      const outcome = await invoke<Outcome>("cleanup_local_folder", {
+        client, action, selection: cleanupSelection(row, job),
+      });
+      if (active.current) {
+        setLocalResults(previous => [...previous.filter(result => result.id !== row.id), outcome]);
+      }
+    } catch (error) {
+      if (active.current) setLocalError(String(error));
+    } finally {
+      inFlight.current = false;
+      if (active.current) setBusy(null);
+    }
+  }
+
   function leave() {
     if (inFlight.current) return;
-    if (finished || (!sequential && !failed && results.some(result => result.action === "review" || result.stale))) {
+    if (finished || (!sequential && !failed && reviewed)) {
       close();
     } else if (sequential || failed) {
       setLeaving(true);
@@ -241,9 +267,14 @@ export function CleanupReview({ client, job, rows, sequential, onClose }: {
               {result.action === "review" && result.status === "Comprobación correcta" && " Comprobación realizada."}
             </p>
           ))}
+          {localResults.filter(result => result.id === row.id).map(result => (
+            <p key={result.id} role="status"><strong>{result.status}</strong> · {result.detail}</p>
+          ))}
         </article>
       ))}
-      {busy && <p role="status">{busy === "review" ? "Comprobación en curso…" : "Registrando la solicitud…"}</p>}
+      {busy && <p role="status">{busy === "review" || busy === "check" ? "Comprobación en curso…" :
+        busy === "open" ? "Validando carpeta para abrir…" : "Registrando la solicitud…"}</p>}
+      {localError && <p role="alert">{localError}</p>}
       {failed && (
         <p role="alert">La solicitud no se pudo confirmar por completo. Puede haber resultados registrados. {failed.message}</p>
       )}
@@ -255,11 +286,11 @@ export function CleanupReview({ client, job, rows, sequential, onClose }: {
         </div>
       )}
       <p>La simulación registra la vista previa. La comprobación contrasta la carpeta con la huella del análisis.</p>
-      <p><strong>Retirada no habilitada</strong></p>
+      <p>Retirada no habilitada en Creative Workspace. Cualquier retirada se realiza manualmente en Windows.</p>
       {!leaving && (
         <div className="actions">
           <button className="secondary" disabled={!!busy} onClick={leave}>
-            {finished || (!sequential && (blocked || results.some(result => result.action === "review"))) ? "Cerrar" : sequential ? "Salir de la revisión" : "Cancelar"}
+            {finished || (!sequential && reviewed) ? "Cerrar" : sequential ? "Salir de la revisión" : "Cancelar"}
           </button>
           {failed && <button disabled={!!busy} onClick={() => void execute(failed.operation)}>Reintentar solicitud</button>}
           {!finished && !paused && (
@@ -269,6 +300,12 @@ export function CleanupReview({ client, job, rows, sequential, onClose }: {
               <button disabled={!!busy || !!failed || blocked || shown.every(row => recorded(row, "review")) ||
                 !shown.some(row => row.eligible && row.has_evidence)}
                 onClick={() => send("review")}>{sequential ? "Comprobar carpeta seleccionada" : "Comprobar selección"}</button>
+              {individual?.eligible && !blocked && <>
+                <button disabled={!!busy || !!failed}
+                  onClick={() => void inspectLocal("open", individual)}>Abrir carpeta para revisar</button>
+                <button className="secondary" disabled={!!busy || !!failed}
+                  onClick={() => void inspectLocal("check", individual)}>Comprobar disponibilidad local</button>
+              </>}
             </>
           )}
           {sequential && !finished && (
@@ -278,9 +315,9 @@ export function CleanupReview({ client, job, rows, sequential, onClose }: {
               </button>
               {!paused && (
                 <>
-                  <button disabled={!!busy || !!failed} onClick={() => setPosition(position + 1)}>Continuar</button>
+                  <button disabled={!!busy || !!failed} onClick={() => { setLocalError(""); setPosition(position + 1); }}>Continuar</button>
                   <button className="secondary" disabled={!!busy || !!failed}
-                    onClick={() => { setOmitted([...omitted, rows[position].id]); setPosition(position + 1); }}>Omitir</button>
+                    onClick={() => { setLocalError(""); setOmitted([...omitted, rows[position].id]); setPosition(position + 1); }}>Omitir</button>
                 </>
               )}
             </>
