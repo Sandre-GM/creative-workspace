@@ -398,25 +398,28 @@ async function exercise() {
     await button("Portada de otoño");
     await wait(() => find("button", "Registrar entrega"));
     fit();
-    const select = find("label", "Estado de producción").querySelector(
-      "select",
-    );
+    const select = find("label", "Estado de producción").control;
     select.value = "waiting";
     select.dispatchEvent(new Event("change", { bubbles: true }));
     await wait(() => find(".jobSituation strong", "En espera"));
     if (find("button","Historial de revisiones")) throw Error("Pestaña histórica en un encargo independiente");
     await button("Entregas");
-    await button("Registrar entrega");
-    await wait(() => find("form", "Guardar entrega"));
+    const registerTrigger = await wait(() => find("button", "Registrar entrega"));
+    registerTrigger.click();
+    const registration = await wait(() => document.querySelector("dialog[open]"));
+    if (document.activeElement !== registration.querySelector('input[type="date"]'))
+      throw Error("El registro no enfocó la fecha");
     fit();
     if (find("form", "Registrar revisión"))
       throw Error("Formularios mezclados");
     await button("Guardar entrega");
     await wait(() => find(".jobCurrentDelivery", "Entregado"));
-    await button("Verificar manualmente");
-    await button("Confirmar disponibilidad");
+    await wait(() => document.activeElement === registerTrigger, "foco de retorno del registro");
+    await button("Verificar entrega");
+    await button("Confirmar verificación");
     await wait(() => find(".jobCurrentDelivery", "Verificado"));
     (await wait(() => find("main button", "Archivos"), "pestaña Archivos de la ficha")).click();
+    (await wait(() => find("summary", "Acciones de carpeta"))).click();
     await button("Comprobar carpeta");
     await wait(() => find(".jobLocalContext[data-warning]", "Ruta no encontrada"));
     await button("Volver a encargos");
@@ -471,16 +474,17 @@ async function exercise() {
     await button("Ver tarjetas");
     await button("Por atender");
     await button("Portada de otoño");
-    (await wait(() => find("summary", "Más acciones"))).click();
+    await button("Más acciones");
     await button("Mover a papelera");
     await wait(() => find("button", "Confirmar traslado"));
     await button("Cancelar");
+    await button("Más acciones");
     await button("Mover a papelera");
     await button("Confirmar traslado");
     await wait(() => find("button", "Deshacer"));
     await button("Deshacer");
     await wait(() => find("button", "Editar"));
-    (await wait(() => find("summary", "Más acciones"))).click();
+    await button("Más acciones");
     await button("Archivar");
     await wait(() => find("button", "Restaurar registro"));
     await button("Volver a encargos");
@@ -645,7 +649,7 @@ async function exercise() {
     await wait(closed);
 
     await button("Adaptación ficticia");
-    await wait(() => find("article","Trabajo relacionado"));
+    await wait(() => find(".jobDetail section h2", "Trabajo relacionado"));
     await button("Abrir último enlace registrado del origen");
     await wait(() => window.openedHistorical === true);
     await wait(() => { const control=find("button","Portada de otoño · #1"); return control && !control.matches(":disabled"); });

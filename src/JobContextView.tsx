@@ -88,11 +88,11 @@ export function JobContextNotices({ context }: { context: JobContext }) {
   );
 }
 
-export function JobContextSummary({ job }: { job: Job }) {
+export function JobContextSummary({ job, illustrated = false }: { job: Job; illustrated?: boolean }) {
   const context = deriveJobContext(job);
   return (
     <div className="jobContextSummary">
-      <JobSituation context={context} />
+      <JobSituation context={context} illustrated={illustrated} />
       <JobCurrentDelivery delivery={context.delivery} />
       <JobLocalContext local={context.local} />
       <JobContextNotices context={context} />

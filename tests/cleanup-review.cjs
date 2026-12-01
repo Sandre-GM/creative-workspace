@@ -186,9 +186,12 @@ async function exercise() {
   try {
     await click("Archivados");
     await click("Cartel archivado");
-    await click("Archivos");
-    assert(!state.calls.some(call => call.cmd === "storage_assessment"), "La evaluación se consultó antes de solicitarla");
+    await click("Archivos", document.querySelector("main.jobDetail"));
+    await wait(() => find(".jobDetail", "Candidato para limpieza"), "dictamen visible sin desplegar la revisión");
+    assert(state.calls.filter(call => call.cmd === "storage_assessment").length === 1 &&
+      !operations().length && !local().length && !dialog(), "Consultar el dictamen inició una revisión");
     await click("Revisar archivos");
+    await click("Diagnóstico de carpeta", document, "summary");
     await wait(() => find(".cleanupFolder", "Candidato para limpieza"), "dictamen del archivado");
     assert(find(".cleanupFolder", "0 B") && find(".cleanupFolder", "Medición ·") &&
       find(".cleanupFolder", "Ciclo vigente") && find(".cleanupFolder", "Archivado"),
@@ -338,13 +341,13 @@ async function exercise() {
 
     await click("Encargos");
     await click("Cartel archivado");
-    await click("Archivos");
     state.holdAssessment = true;
+    await click("Archivos", document.querySelector("main.jobDetail"));
     await click("Revisar archivos");
     await wait(() => state.releaseAssessment, "consulta pendiente del primer cliente");
     await click("Cliente ficticio B");
     state.releaseAssessment();
-    await wait(() => find("main h1", "Cliente ficticio B"), "cambio de cliente");
+    await wait(() => find("header", "Cliente ficticio B"), "cambio de cliente");
     assert(!find(".cleanupFolder", "Cartel archivado") && !dialog(), "La respuesta anterior apareció en otro cliente");
     assert(!state.calls.some(({ cmd }) => ["storage_open", "open_job", "open_revision", "supervised_lab", "launch_lab", "open_recycle_bin"].includes(cmd)),
       "La revisión invocó un acceso físico");

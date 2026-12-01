@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef, useLayoutEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { BriefcaseBusiness, Folder, Plus } from "lucide-react";
+import { ArrowLeft, BriefcaseBusiness, Folder, Plus } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { JobCreate } from "./JobCreate";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -191,6 +191,10 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan }: {
     }
   }
   const selected = jobs.find((j) => j.id === detail);
+  const scopesPanel = selected && (scopes.length || selected.scopes || periods.some(period => period.job === selected.id)) ? (
+    <JobScopes client={client.id} job={selected} scopes={scopes}
+      periods={periods.filter((period) => period.job === selected.id)} refresh={refresh} onBusy={setScopeBusy} />
+  ) : null;
   return (
     <div className="grid h-full min-w-0 grid-rows-[auto_minmax(0,1fr)]">
       <header className="cw-ui flex min-h-cw-header min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-cw-border-subtle bg-cw-surface-primary px-4 py-2 min-[640px]:px-6">
@@ -211,9 +215,12 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan }: {
       </header>
       <div ref={work} data-work-scroll className="cw-work-area min-h-0 min-w-0 overflow-auto">
       {selected && (
-        <main key={selected.id} hidden={!showDetail}>
-          <button
-            className="secondary"
+        <main key={selected.id} hidden={!showDetail} className="cw-ui jobDetail bg-transparent">
+          <Button
+            icon={ArrowLeft}
+            variant="ghost"
+            size="compact"
+            className="-ms-3 mb-2"
             disabled={scopeWriting}
             onClick={() => {
               if (scopeWrite.current) return;
@@ -222,7 +229,7 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan }: {
               );
             }}
           >
-            ← Volver{" "}
+            Volver{" "}
             {trail.length > 1
               ? "a la ficha anterior"
               : originScope !== null
@@ -232,18 +239,17 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan }: {
                   : tab === "storage"
                     ? "a archivos"
                     : "a encargos"}
-          </button>
-          <div className="context detailContext">
-            {client.name} · #{selected.id} · {selected.day}
+          </Button>
+          <div className="mb-4 grid items-start gap-3 min-[950px]:grid-cols-[minmax(0,1fr)_minmax(0,auto)]">
+            <div className="min-w-0">
+              <p className="mb-1 text-cw-caption text-cw-text-secondary">
+                #{selected.id} · {selected.day}{selected.priority && ` · P${selected.priority}`}
+              </p>
+              <h1 id="detail-title" tabIndex={-1} className="text-cw-page">{selected.name}</h1>
+              <JobContextSummary job={selected} illustrated />
+            </div>
+            <JobAdmin job={selected} client={client.id} refresh={refresh} />
           </div>
-          <h1 id="detail-title" tabIndex={-1}>
-            {selected.name}
-          </h1>
-          <JobContextSummary job={selected} />
-          <JobScopes client={client.id} job={selected} scopes={scopes}
-            periods={periods.filter((period) => period.job === selected.id)} refresh={refresh} onBusy={setScopeBusy} />
-          <JobAdmin job={selected} client={client.id} refresh={refresh} />
-          {selected.lifecycle !== "removed" && (
             <JobDetail
               client={client.id}
               record={selected}
@@ -256,8 +262,8 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan }: {
               }}
               refresh={refresh}
               storageScan={storageScan}
+              scopesPanel={scopesPanel}
             />
-          )}
         </main>
       )}
       <main hidden={showDetail}>

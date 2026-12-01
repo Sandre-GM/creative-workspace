@@ -40,7 +40,7 @@ export function FormField({ id, label, description, error, required, children }:
 const fieldStyle = "block min-h-cw-field w-full min-w-0 rounded-cw-md border border-cw-border-control bg-cw-surface-primary px-3 py-2 text-cw-body text-cw-text-primary placeholder:text-cw-text-secondary aria-invalid:border-cw-status-danger disabled:border-cw-border-subtle disabled:bg-cw-surface-disabled disabled:text-cw-text-disabled";
 
 type TextInputProps = Omit<ComponentPropsWithRef<"input">, "type"> & {
-  type?: "text" | "search" | "number" | "date";
+  type?: "text" | "search" | "number" | "date" | "url";
 };
 
 export function TextInput({ type = "text", className = "", ...props }: TextInputProps) {

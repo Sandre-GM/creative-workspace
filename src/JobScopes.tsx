@@ -1,7 +1,11 @@
 import { useRef, useState } from "react";
+import { Layers } from "lucide-react";
 import type { Job } from "./JobState";
 import type { Scope } from "./Scopes";
 import { editScopeMembership, membershipDates, scopeLabel, type MembershipEdit, type ScopeMembership } from "./scopeMemberships";
+import { Button } from "./ui/Button";
+import { Icon } from "./ui/Icon";
+import { Select } from "./ui/FormField";
 
 type Selection = { operation: "associate" } | { operation: "change" | "unlink"; period: ScopeMembership };
 type Request = { edit: MembershipEdit; token: string };
@@ -92,38 +96,44 @@ export function JobScopes({ client, job, scopes, periods, refresh, onBusy }: {
     void run({ token: crypto.randomUUID(), edit });
   }
 
+  if (!scopes.length && !activeIds.length && !previous.length) return null;
+
   return (
-    <section className="scopePanel jobScopes" aria-labelledby="job-scopes-heading" id="job-scopes">
-      <h2 id="job-scopes-heading">Scopes asociados</h2>
+    <section className="jobScopes jobDetailPanel grid min-w-0 gap-2" aria-labelledby="job-scopes-heading" id="job-scopes">
+      <h2 id="job-scopes-heading" className="flex items-center gap-2 text-cw-subheading">
+        <Icon icon={Layers} size={16} /> Scopes asociados
+      </h2>
       {activeIds.length > 0
         ? <ul>{activeIds.map((id) => {
           const period = activePeriods.find((entry) => entry.scope === id);
-          return <li key={id}>
-            {label(id)}
+          const scope = scopes.find(item => item.id === id);
+          return <li key={id} className="text-cw-caption text-cw-text-secondary">
+            {expanded ? label(id) : `Scope #${id}${scope ? ` · ${new Date(scope.created).toLocaleDateString("es-MX")}` : ""}`}
             {expanded && period && <>
-              <p className="path">{membershipDates(period)}</p>
-              {editable && <div className="actions">
-                <button type="button" className="secondary" aria-label={`Cambiar scope #${id}`} disabled={!canEdit || !destinations.length} onClick={() => select({ operation: "change", period })}>Cambiar</button>
-                <button type="button" className="secondary" aria-label={`Desvincular scope #${id}`} disabled={!canEdit} onClick={() => select({ operation: "unlink", period })}>Desvincular</button>
+              <p className="text-cw-caption text-cw-text-secondary">{membershipDates(period)}</p>
+              {editable && <div className="flex flex-wrap gap-2 py-1">
+                <Button size="compact" type="button" variant="outline" aria-label={`Cambiar scope #${id}`} disabled={!canEdit || !destinations.length} onClick={() => select({ operation: "change", period })}>Cambiar</Button>
+                <Button size="compact" type="button" variant="outline" aria-label={`Desvincular scope #${id}`} disabled={!canEdit} onClick={() => select({ operation: "unlink", period })}>Desvincular</Button>
               </div>}
             </>}
           </li>;
         })}</ul>
-        : <p className="path">Sin scopes vigentes</p>}
-      <button type="button" className="secondary" aria-expanded={expanded} aria-controls="job-scopes-manager" disabled={busy} onClick={() => setExpanded(!expanded)}>
+        : <p className="text-cw-caption text-cw-text-secondary">Sin scopes vigentes</p>}
+      <Button size="compact" variant="ghost" className="-ms-3 justify-self-start text-cw-brand-text!"
+        aria-expanded={expanded} aria-controls="job-scopes-manager" disabled={busy} onClick={() => setExpanded(!expanded)}>
         {expanded ? "Ocultar gestión de scopes" : editable ? "Gestionar scopes" : "Consultar scopes"}
-      </button>
+      </Button>
       <div id="job-scopes-manager" hidden={!expanded}>
         {!editable && <p>Restaura el encargo para editar sus asociaciones.</p>}
-        <div className="actions">
-          {editable && <button type="button" className="secondary" disabled={!canEdit || !destinations.length} onClick={() => select({ operation: "associate" })}>Asociar scope</button>}
-          <button type="button" className="secondary" aria-expanded={showPrevious} aria-controls="job-scopes-previous" onClick={() => setShowPrevious(!showPrevious)}>
+        <div className="flex flex-wrap gap-2 py-1">
+          {editable && <Button size="compact" type="button" variant="outline" disabled={!canEdit || !destinations.length} onClick={() => select({ operation: "associate" })}>Asociar scope</Button>}
+          <Button size="compact" type="button" variant="outline" aria-expanded={showPrevious} aria-controls="job-scopes-previous" onClick={() => setShowPrevious(!showPrevious)}>
             {showPrevious ? "Ocultar periodos anteriores" : "Ver periodos anteriores"}
-          </button>
+          </Button>
         </div>
         <div id="job-scopes-previous" hidden={!showPrevious}>
           {showPrevious && (previous.length ? <ul>{previous.map((period) => <li key={period.id}>
-            {label(period.scope)} <p className="path">{membershipDates(period)}</p>
+            {label(period.scope)} <p className="text-cw-caption text-cw-text-secondary">{membershipDates(period)}</p>
           </li>)}</ul> : <p>Sin periodos anteriores.</p>)}
         </div>
         {selection && editable && <form onSubmit={(event) => { event.preventDefault(); confirm(); }}>
@@ -131,29 +141,29 @@ export function JobScopes({ client, job, scopes, periods, refresh, onBusy }: {
             {source && <p>{selection.operation === "unlink" ? "Desvincular" : "Cambiar"} {label(source.scope)}</p>}
             {selection.operation !== "unlink" && <label>
               Scope de destino
-              <select required value={destination ?? ""} disabled={!!failed} onChange={(event) => setDestination(Number(event.target.value) || null)}>
+              <Select required value={destination ?? ""} disabled={!!failed} onChange={(event) => setDestination(Number(event.target.value) || null)}>
                 <option value="">Seleccionar scope…</option>
                 {destination !== null && !destinations.some(({ id }) => id === destination) &&
                   <option value={destination} disabled>{label(destination)} · Selección obsoleta</option>}
                 {destinations.map(({ id }) => <option key={id} value={id}>{label(id)}{previous.some((period) => period.scope === id) ? " · Reincorporación" : ""}</option>)}
-              </select>
+              </Select>
             </label>}
             {source && <p>El encargo, sus archivos y sus entregas se conservarán intactos.</p>}
             {obsolete && <p role="status">La selección cambió. {failed ? "Puedes reintentar la solicitud para recuperar su respuesta o volver a elegir." : "Elige otra operación para continuar."}</p>}
-            <div className="actions">
+            <div className="flex flex-wrap gap-2 py-1">
               {failed
-                ? <button type="button" onClick={() => void run(failed)}>Reintentar solicitud</button>
-                : <button type="submit" disabled={!canEdit || !!obsolete || (selection.operation !== "unlink" && destination === null)}>
+                ? <Button size="compact" type="button" onClick={() => void run(failed)}>Reintentar solicitud</Button>
+                : <Button size="compact" type="submit" disabled={!canEdit || !!obsolete || (selection.operation !== "unlink" && destination === null)}>
                   {selection.operation === "associate" ? "Confirmar asociación" : selection.operation === "change" ? "Confirmar cambio" : "Confirmar desvinculación"}
-                </button>}
-              <button type="button" className="secondary" onClick={() => select(null)}>{failed ? "Volver a elegir" : "Cancelar"}</button>
+                </Button>}
+              <Button size="compact" type="button" variant="outline" onClick={() => select(null)}>{failed ? "Volver a elegir" : "Cancelar"}</Button>
             </div>
           </fieldset>
         </form>}
         {busy && <p role="status">Actualizando asociaciones…</p>}
         {notice && <p role="status">{notice}</p>}
-        {error && <p className="error" role="alert">{error}</p>}
-        {needsRefresh && <button type="button" className="secondary" disabled={busy} onClick={() => void run()}>Actualizar asociaciones</button>}
+        {error && <p className="text-cw-status-danger" role="alert">{error}</p>}
+        {needsRefresh && <Button size="compact" type="button" variant="outline" disabled={busy} onClick={() => void run()}>Actualizar asociaciones</Button>}
       </div>
     </section>
   );

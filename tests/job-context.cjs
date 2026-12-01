@@ -129,12 +129,17 @@ async function exercise() {
     await wait(() => view()?.querySelector(".historicalDeliveries"), "ficha con antecedentes");
     const disclosure = view().querySelector(".historicalDeliveries");
     assert(JSON.stringify(summary(view())) === JSON.stringify(cardSummary) && !disclosure.open &&
-      !byText(disclosure, "button", "Verificar manualmente"), "La ficha confundió ciclos o expandió los antecedentes");
+      !byText(disclosure, "button", "Verificar entrega"), "La ficha confundió ciclos o expandió los antecedentes");
     assert(view().textContent.includes("#101 · Entrega histórica · Encargo original"), "El enlace de ficha perdió su ciclo exacto");
-    await click("Entregas históricas", disclosure, "summary");
-    assert(byText(disclosure, "button", "Verificar manualmente"), "El antecedente perdió su control de verificación");
+    disclosure.querySelector("summary").click();
+    assert(byText(disclosure, "button", "Verificar entrega"), "El antecedente perdió su control de verificación");
+    const urlDetails = [...disclosure.querySelectorAll("details")].find(item => item.querySelector("summary")?.textContent === "Ver URL");
+    const urlField = urlDetails?.querySelector('input[aria-label="URL registrada de la entrega"]');
+    assert(urlField && !urlDetails.open && !urlField.checkVisibility(), "La URL histórica se mostró sin solicitarla");
+    urlDetails.querySelector("summary").click();
+    assert(urlField.checkVisibility() && urlField.value.startsWith("https://"), "Se perdió la URL bajo demanda");
     fit();
-    await click("← Volver a encargos");
+    await click("Volver a encargos");
     await wait(() => document.activeElement?.id === "job-1", "foco de retorno a lista");
     assert(relevantCalls().map(({ cmd }) => cmd).join(",") === "check_folder,job_detail", "La ficha hizo consultas adicionales");
 
@@ -142,16 +147,19 @@ async function exercise() {
     await wait(() => byText(view(), "button", "Registrar entrega"), "ficha con varias verificaciones");
     assert(text(view(), ".jobSituation strong") === "Verificaciones pendientes", "Se omitieron verificaciones del ciclo");
     for (const id of [203, 202]) {
-      const article = byText(view(), "article > strong", `Entrega #${id} · Entrega directa`).closest("article");
-      await click("Verificar manualmente", article);
-      await click("Confirmar disponibilidad", article);
+      const article = byText(view(), "article h3", `Entrega directa · Entrega #${id}`).closest("article");
+      assert(getComputedStyle(byText(article, "button", "Verificar entrega")).backgroundColor === "rgb(148, 106, 32)",
+        "La verificación requerida perdió su jerarquía principal");
+      await click("Verificar entrega", article);
+      await wait(() => document.querySelector("dialog[open]")?.textContent.includes(`Entrega #${id}`), "diálogo de la entrega correcta");
+      await click("Confirmar verificación", document.querySelector("dialog[open]"));
       await wait(() => !byText(article, "p", "Pendiente de verificación manual para el cierre"), "verificación registrada");
-      await wait(() => !article.querySelector("form"), "confirmación cerrada");
+      await wait(() => !document.querySelector("dialog[open]"), "confirmación cerrada");
     }
     await wait(() => text(view(), ".jobSituation strong") === "Cerrado", "cierre tras la segunda verificación");
     assert(window.contextCalls.filter(({ cmd }) => cmd === "verify_delivery").map(({ args }) => args.id).join(",") === "203,202",
       "Se cambiaron los IDs de confirmación");
-    await click("← Volver a encargos");
+    await click("Volver a encargos");
     await click("Todos");
     assert(text(card(3), ".jobSituation strong") === "Cerrado" &&
       card(3).textContent.includes("Verificación manual opcional para el cierre") &&

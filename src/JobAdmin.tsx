@@ -1,6 +1,12 @@
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { Archive, Pencil, Trash2, Undo2 } from "lucide-react";
 import type { Job } from "./JobState";
+import { Button } from "./ui/Button";
+import { ContextMenu } from "./ui/ContextMenu";
+import { InlineAlert } from "./ui/Feedback";
+import { FormField, TextArea, TextInput } from "./ui/FormField";
+import { Modal } from "./ui/Modal";
 export function JobAdmin({
   job,
   client,
@@ -19,7 +25,15 @@ export function JobAdmin({
   const [busy, setBusy] = useState(false),
     [msg, setMsg] = useState(""),
     [error, setError] = useState("");
+  const sending = useRef(false);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const editName = useRef<HTMLInputElement>(null);
+  const editForm = useId();
+  const editable = job.lifecycle === "current";
+
   async function save(command: string, args: Record<string, unknown>) {
+    if (sending.current) return;
+    sending.current = true;
     setBusy(true);
     setError("");
     setMsg("");
@@ -33,119 +47,101 @@ export function JobAdmin({
     } catch (e) {
       setError(String(e));
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   }
+  function openEditor() {
+    setError("");
+    setName(job.name);
+    setPriority(job.priority?.toString() ?? "");
+    setNotes(job.admin_notes);
+    setEdit(true);
+  }
+  function closeDialog() {
+    if (sending.current) return;
+    setEdit(false);
+    setConfirm(false);
+    setError("");
+  }
+
   return (
-    <div className="recordAdmin">
-      <fieldset disabled={busy}>
-        <p>
-          {job.priority ? "Prioridad " + job.priority : "Sin prioridad"} ·{" "}
-          {job.lifecycle === "current"
-            ? "Vigente"
-            : job.lifecycle === "archived"
-              ? "Archivado"
-              : "Retirado"}
-        </p>
-        {job.admin_notes && <p>{job.admin_notes}</p>}
-        {job.lifecycle === "current" ? (
-          <div className="actions">
-            <button
-              className="secondary"
-              onClick={() => {
-                setName(job.name);
-                setPriority(job.priority?.toString() ?? "");
-                setNotes(job.admin_notes);
-                setEdit(!edit);
-              }}
-            >
-              {edit ? "Cancelar edición" : "✎ Editar"}
-            </button>
-            <details>
-              <summary>Más acciones</summary>
-              <button
-                className="secondary"
-                onClick={() => void save("retire_job", { target: "archived" })}
-              >
-                Archivar
-              </button>
-              <button className="secondary" onClick={() => setConfirm(true)}>
-                Mover a papelera
-              </button>
-            </details>
-          </div>
+    <div className="recordAdmin grid min-w-0 max-w-[320px] content-start justify-items-start gap-2 min-[950px]:justify-items-end">
+      <div className="flex flex-wrap items-center gap-2">
+        {editable ? (
+          <>
+            <Button ref={editButton} icon={Pencil} variant="outline" size="compact" disabled={busy}
+              onClick={openEditor}>Editar</Button>
+            <ContextMenu label="Más acciones" actions={[
+              { id: "archive", label: "Archivar", icon: Archive, disabled: busy,
+                onSelect: () => void save("retire_job", { target: "archived" }) },
+              { id: "trash", label: "Mover a papelera", icon: Trash2, disabled: busy,
+                onSelect: () => { setError(""); setConfirm(true); } },
+            ]} />
+          </>
         ) : (
-          <button
-            onClick={() => void save("retire_job", { target: "current" })}
-          >
+          <Button icon={Undo2} variant="outline" size="compact" loading={busy}
+            onClick={() => void save("retire_job", { target: "current" })}>
             {undo ? "Deshacer · Restaurar registro" : "Restaurar registro"}
-          </button>
+          </Button>
         )}
-        {confirm && job.lifecycle === "current" && (
-          <div role="group" aria-label="Confirmar traslado a papelera">
-            <p>
-              ¿Mover «{job.name}» a la papelera? Sus scopes, revisiones,
-              entregas y carpetas se conservan. Puedes restaurarlo después.
-            </p>
-            <button
-              onClick={() => void save("retire_job", { target: "removed" })}
-            >
-              Confirmar traslado
-            </button>{" "}
-            <button className="secondary" onClick={() => setConfirm(false)}>
-              Cancelar
-            </button>
-          </div>
-        )}
-        {edit && job.lifecycle === "current" && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void save("edit_job", {
-                name,
-                priority: priority ? Number(priority) : null,
-                notes,
-              });
-            }}
-          >
-            <label>
-              Nombre administrativo
-              <input
-                required
-                maxLength={240}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </label>
-            <small>La carpeta conserva su nombre físico.</small>
-            <label>
-              Prioridad
-              <input
-                type="number"
-                min="1"
-                max="99"
-                value={priority}
-                onChange={(e) => setPriority(e.target.value)}
-              />
-            </label>
-            <label>
-              Notas administrativas
-              <textarea
-                maxLength={4000}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-              />
-            </label>
-            <button>Guardar registro</button>
+      </div>
+      <p className="text-cw-caption text-cw-text-secondary">
+        {job.priority ? "Prioridad " + job.priority : "Sin prioridad"} ·{" "}
+        {editable ? "Vigente" : job.lifecycle === "archived" ? "Archivado" : "Retirado"}
+      </p>
+      {job.admin_notes && (
+        <details className="max-w-full text-cw-caption">
+          <summary className="cursor-pointer text-cw-brand-text">Notas administrativas</summary>
+          <p className="mt-1 whitespace-pre-wrap">{job.admin_notes}</p>
+        </details>
+      )}
+      {msg && <p role="status" className="text-cw-caption text-cw-status-success">{msg}</p>}
+      {error && !edit && !confirm && <InlineAlert tone="danger" title={error} urgent />}
+      <Modal open={edit && editable} title="Editar encargo" size="compact" canClose={!busy}
+        initialFocus={editName} returnFocus={editButton} onRequestClose={closeDialog}
+        footer={
+          <>
+            <Button variant="outline" disabled={busy} onClick={closeDialog}>Cancelar</Button>
+            <Button type="submit" form={editForm} variant="primary" loading={busy}>Guardar registro</Button>
+          </>
+        }>
+        {edit && (
+          <form id={editForm} onSubmit={event => {
+            event.preventDefault();
+            void save("edit_job", { name, priority: priority ? Number(priority) : null, notes });
+          }}>
+            <fieldset disabled={busy} className="grid gap-3">
+              <FormField label="Nombre administrativo" description="La carpeta conserva su nombre físico." required>
+                {binding => <TextInput {...binding} ref={editName} maxLength={240} value={name}
+                  onChange={event => setName(event.target.value)} />}
+              </FormField>
+              <FormField label="Prioridad">
+                {binding => <TextInput {...binding} type="number" min={1} max={99} value={priority}
+                  onChange={event => setPriority(event.target.value)} />}
+              </FormField>
+              <FormField label="Notas administrativas">
+                {binding => <TextArea {...binding} maxLength={4000} rows={4} value={notes}
+                  onChange={event => setNotes(event.target.value)} />}
+              </FormField>
+              {error && <InlineAlert tone="danger" title={error} urgent />}
+            </fieldset>
           </form>
         )}
-      </fieldset>
-      {msg && <p role="status">{msg}</p>}
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
+      </Modal>
+      <Modal open={confirm && editable} title="Mover a papelera" size="compact" canClose={!busy}
+        onRequestClose={closeDialog}
+        footer={
+          <>
+            <Button variant="outline" disabled={busy} onClick={closeDialog}>Cancelar</Button>
+            <Button variant="danger" loading={busy} onClick={() => void save("retire_job", { target: "removed" })}>
+              Confirmar traslado
+            </Button>
+          </>
+        }>
+        <p>¿Mover «{job.name}» a la papelera? Sus scopes, revisiones, entregas y carpetas se conservan. Puedes restaurarlo después.</p>
+        {error && <div className="mt-3"><InlineAlert tone="danger" title={error} urgent /></div>}
+      </Modal>
     </div>
   );
 }

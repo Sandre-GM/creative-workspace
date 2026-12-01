@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { ClipboardCheck, ExternalLink, Folder, FolderOpen, Package, Plus } from "lucide-react";
 
 import {
   productionLabels,
@@ -7,12 +8,16 @@ import {
   folderLabel,
   type Job,
 } from "./JobState";
-import { deliveryCycleLabel, deriveJobContext } from "./jobContext";
-import { JobSituation } from "./JobContextView";
+import { deliveryCycleLabel } from "./jobContext";
 import { CleanupFolder, CleanupHistory, CleanupReview, type CleanupAssessment } from "./CleanupReview";
 import { formatSize } from "./presentation";
 import { DeliveryLink, openDelivery, type DeliveryReference } from "./JobAccess";
 import type { StorageScan } from "./useStorageScan";
+import { Button } from "./ui/Button";
+import { FeedbackMessage, InlineAlert, LoadingIndicator, StatusIndicator } from "./ui/Feedback";
+import { FormField, Select, TextArea, TextInput } from "./ui/FormField";
+import { Icon } from "./ui/Icon";
+import { Modal } from "./ui/Modal";
 
 type Policy = {
   finished: boolean;
@@ -43,7 +48,13 @@ type Detail = {
   deliveries: Delivery[];
 };
 
-function CleanupReasons({ client, record, storageScan }: { client: number; record: Job; storageScan: StorageScan }) {
+function JobFiles({ client, record, storageScan, renderFolder, policy }: {
+  client: number;
+  record: Job;
+  storageScan: StorageScan;
+  renderFolder: (inventory: CleanupAssessment | undefined) => ReactNode;
+  policy: ReactNode;
+}) {
   const launcher = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [assessment, setAssessment] = useState<{ observation: number; rows: CleanupAssessment[] } | null>(null);
@@ -55,6 +66,7 @@ function CleanupReasons({ client, record, storageScan }: { client: number; recor
   const observation = storageScan.observations[client] ?? 0;
   const observationChanged = assessment !== null && assessment.observation !== observation;
   const rows = assessment?.observation === observation ? assessment.rows : null;
+  const original = rows?.find(row => row.claims.some(claim => claim.job === record.id && claim.revision === null));
   const activeScan = storageScan.active;
   const clientScanning = activeScan?.client === client;
   const scanningHere = clientScanning && activeScan.source === record.id;
@@ -63,8 +75,9 @@ function CleanupReasons({ client, record, storageScan }: { client: number; recor
   const needsAnalysis = rows !== null && (outdatedEvidence === observation || rows.length === 0 || rows.some(row =>
     (row.eligible && !row.has_evidence) || row.measured === null || row.state === "Parcial" ||
     row.reason === "Repetir el análisis después de verificar la entrega."));
+  const folderName = (row: CleanupAssessment) => row.claims.filter(claim => claim.job === record.id)
+    .map(claim => claim.revision === null ? "Carpeta original" : `Revisión #${claim.revision}`).join(" · ");
   useEffect(() => {
-    if (!open) return;
     let active = true;
     if (observationChanged) {
       setReview(null);
@@ -76,66 +89,85 @@ function CleanupReasons({ client, record, storageScan }: { client: number; recor
       .then(rows => { if (active) setAssessment({ observation, rows }); })
       .catch(e => { if (active) setError(String(e)); });
     return () => { active = false; };
-  }, [client, open, record, update, observation]);
+  }, [client, record, update, observation]);
   return (
-    <section>
-      <button ref={launcher} className="secondary" aria-expanded={open} onClick={() => {
-        setAssessment(null);
-        setOpen(!open);
-      }}>Revisar archivos</button>
-      {open && (
-        <>
-          <h4>Evaluación de limpieza</h4>
-          <JobSituation context={deriveJobContext(record)} />
-          <p>Disponibilidad del encargo · {folderLabel(record)} · {retentionLabels[record.retention]}</p>
-          {stale && <p role="status">Revisa la evaluación actualizada antes de comprobar una carpeta.</p>}
-          {error && <p role="alert">{error}</p>}
-          {!error && rows === null && <p role="status">Cargando evaluación…</p>}
-          {rows?.length === 0 && <p>Sin medición de una carpeta vinculada.</p>}
-          {(needsAnalysis || scanningHere || scanResult) && (
-            <>
-              {needsAnalysis && <p>El análisis abarca todo el inventario del cliente.</p>}
-              <div className="actions">
-                {needsAnalysis && (
-                  <button className="secondary" disabled={activeScan !== null}
-                    onClick={() => void storageScan.start(client, record.id)}>Analizar carpetas del cliente</button>
-                )}
-                {scanningHere && (
-                  <button className="secondary" disabled={activeScan.cancelling}
-                    onClick={() => storageScan.cancel(client, record.id)}>Cancelar análisis</button>
-                )}
-              </div>
-              <p role="status">
-                {scanningHere
-                  ? activeScan.cancelling ? "Cancelando el análisis…" : "Analizando las carpetas del cliente…"
-                  : activeScan ? "Hay otro análisis en curso."
-                    : scanResult?.status !== "error" ? scanResult?.message : null}
-              </p>
-              {scanningHere && activeScan.cancelError && <p role="alert">{activeScan.cancelError}</p>}
-              {scanResult?.status === "error" && <p role="alert">{scanResult.message}</p>}
-            </>
-          )}
-          {rows?.map(row => (
-            <article key={row.id}>
-              <CleanupFolder row={row} job={record.id} />
-              <CleanupHistory events={row.history} />
-              <button className="secondary" disabled={clientScanning} onClick={() => setReview(row)}>Revisar carpeta</button>
-            </article>
-          ))}
-          {review && !observationChanged && (
-            <CleanupReview client={client} job={record.id} rows={[review]} sequential={false}
-              onClose={(outdated, _abandoned, needsAnalysis) => {
-                setStale(outdated.length > 0);
-                if (needsAnalysis) setOutdatedEvidence(observation);
-                setAssessment(null);
-                setReview(null);
-                setUpdate(previous => previous + 1);
-                launcher.current?.focus();
-              }} />
-          )}
-        </>
-      )}
-    </section>
+    <div className="grid gap-3">
+      {renderFolder(original)}
+      <section className="jobDetailPanel grid min-w-0 gap-2">
+        <h2 className="text-cw-heading">Conservación y limpieza</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {policy}
+          <Button ref={launcher} variant="outline" size="compact" aria-expanded={open} onClick={() => {
+            if (!open && error) setUpdate(previous => previous + 1);
+            setOpen(!open);
+          }}>Revisar archivos</Button>
+        </div>
+        {error && <p role="alert" className="text-cw-status-danger">{error}</p>}
+        {!error && rows === null && <p role="status" className="text-cw-caption">Cargando evaluación…</p>}
+        {rows?.length === 0 && <p className="text-cw-text-secondary">Sin medición de una carpeta vinculada.</p>}
+        {rows?.map(row => (
+          <div key={row.id} className="grid gap-1 border-t border-cw-border-divider pt-2">
+            {rows.length > 1 && <p className="text-cw-caption text-cw-text-secondary">{folderName(row)}</p>}
+            <StatusIndicator tone={row.eligible ? "success" : "warning"}>
+              {row.eligible ? "Candidato para limpieza" : "Limpieza bloqueada"}
+            </StatusIndicator>
+            {!row.eligible && <p className="text-cw-caption text-cw-text-secondary">{row.reason}</p>}
+          </div>
+        ))}
+        {open && (
+          <>
+            {stale && <p role="status">Revisa la evaluación actualizada antes de comprobar una carpeta.</p>}
+            {(needsAnalysis || scanningHere || scanResult) && (
+              <>
+                {needsAnalysis && <p>El análisis abarca todo el inventario del cliente.</p>}
+                <div className="flex flex-wrap gap-2">
+                  {needsAnalysis && (
+                    <Button variant="outline" size="compact" disabled={activeScan !== null}
+                      onClick={() => void storageScan.start(client, record.id)}>Analizar carpetas del cliente</Button>
+                  )}
+                  {scanningHere && (
+                    <Button variant="outline" size="compact" disabled={activeScan.cancelling}
+                      onClick={() => storageScan.cancel(client, record.id)}>Cancelar análisis</Button>
+                  )}
+                </div>
+                <p role="status">
+                  {scanningHere
+                    ? activeScan.cancelling ? "Cancelando el análisis…" : "Analizando las carpetas del cliente…"
+                    : activeScan ? "Hay otro análisis en curso."
+                      : scanResult?.status !== "error" ? scanResult?.message : null}
+                </p>
+                {scanningHere && activeScan.cancelError && <p role="alert">{activeScan.cancelError}</p>}
+                {scanResult?.status === "error" && <p role="alert">{scanResult.message}</p>}
+              </>
+            )}
+            {rows?.map(row => (
+              <article key={row.id} className="flex min-w-0 flex-wrap items-start gap-2">
+                <details className="min-w-0 flex-1 basis-52">
+                  <summary className="cursor-pointer text-cw-caption text-cw-brand-text">
+                    Diagnóstico de carpeta{rows.length > 1 ? ` · ${folderName(row)}` : ""}
+                  </summary>
+                  <div className="mt-1"><CleanupFolder row={{ ...row, absolute: "" }} job={record.id} /></div>
+                </details>
+                <Button variant="outline" size="compact" className="justify-self-start"
+                  disabled={clientScanning} onClick={() => setReview(row)}>Revisar carpeta</Button>
+                <div className="basis-full text-cw-caption"><CleanupHistory events={row.history} /></div>
+              </article>
+            ))}
+            {review && !observationChanged && (
+              <div className="cleanupReviewHost"><CleanupReview client={client} job={record.id} rows={[review]} sequential={false}
+                onClose={(outdated, _abandoned, needsAnalysis) => {
+                  setStale(outdated.length > 0);
+                  if (needsAnalysis) setOutdatedEvidence(observation);
+                  setAssessment(null);
+                  setReview(null);
+                  setUpdate(previous => previous + 1);
+                  launcher.current?.focus();
+                }} /></div>
+            )}
+          </>
+        )}
+      </section>
+    </div>
   );
 }
 
@@ -155,6 +187,7 @@ export function JobDetail({
   openSource,
   refresh,
   storageScan,
+  scopesPanel,
 }: {
   client: number;
   record: Job;
@@ -162,13 +195,16 @@ export function JobDetail({
   openSource: (id: number) => void;
   refresh: () => Promise<void>;
   storageScan: StorageScan;
+  scopesPanel?: ReactNode;
 }) {
   const job = record.id;
-  const [tab, setTab] = useState("Entregas");
-  const [form, setForm] = useState("");
+  const removed = record.lifecycle === "removed";
+  const [tab, setTab] = useState<"Entregas" | "Archivos">("Entregas");
+  const [registering, setRegistering] = useState(false);
+  const [showRevisions, setShowRevisions] = useState(false);
   const [message, setMessage] = useState("");
   const [checking, setChecking] = useState(false);
-  const [size, setSize] = useState("");
+  const [measurement, setMeasurement] = useState<{ bytes: number; files: number; skipped: number; at: string } | null>(null);
 
   const [data, setData] = useState<Detail | null>(null);
   const [error, setError] = useState("");
@@ -181,6 +217,15 @@ export function JobDetail({
   const [token, setToken] = useState(() => crypto.randomUUID());
   const [confirm, setConfirm] = useState<number | null>(null);
   const [evidence, setEvidence] = useState("");
+  const [dialogError, setDialogError] = useState("");
+  const sending = useRef(false);
+  const registerButton = useRef<HTMLButtonElement>(null);
+  const verifyReturn = useRef<HTMLElement>(null);
+  const verifyHeading = useRef<HTMLElement | null>(null);
+  const dateInput = useRef<HTMLInputElement>(null);
+  const evidenceInput = useRef<HTMLTextAreaElement>(null);
+  const registerForm = useId();
+  const verifyForm = useId();
   const mounted = useRef(false);
   const detailSequence = useRef(0);
   async function load() {
@@ -194,6 +239,7 @@ export function JobDetail({
     }
   }
   useEffect(() => {
+    if (removed) return;
     mounted.current = true;
     async function open() {
       setChecking(true);
@@ -211,20 +257,27 @@ export function JobDetail({
       mounted.current = false;
       detailSequence.current++;
     };
-  }, [client, job]);
-  async function act(task?: () => Promise<unknown>, success = "") {
+  }, [client, job, removed]);
+  async function act(task?: () => Promise<unknown>, success = "", inDialog = false) {
+    if (sending.current) return false;
+    sending.current = true;
     setBusy(true);
     setError("");
+    if (inDialog) setDialogError("");
     setMessage("");
+    let completed = false;
     try {
       await task?.();
+      completed = true;
       await Promise.all([load(), refresh()]);
       if (success) setMessage(success);
     } catch (e) {
-      setError(String(e));
+      (inDialog && !completed ? setDialogError : setError)(String(e));
     } finally {
+      sending.current = false;
       setBusy(false);
     }
+    return completed;
   }
   function command(name: string, args: Record<string, unknown> = {}) {
     return invoke(name, { client, job, ...args });
@@ -232,90 +285,71 @@ export function JobDetail({
   const latest = data?.deliveries.find((d) => d.url);
   const currentDeliveries = data?.deliveries.filter((d) => d.revision === record.current_revision) ?? [];
   const historicalDeliveries = data?.deliveries.filter((d) => d.revision !== record.current_revision) ?? [];
-  function renderDelivery(d: Delivery) {
-    const requiredForClose = d.revision === record.current_revision && record.close_rule === "verified";
-    const revisionTitle = data?.revisions.find((r) => r.id === d.revision)?.title;
+  const deliveryToVerify = data?.deliveries.find(delivery => delivery.id === confirm);
+  const pendingHistory = historicalDeliveries.filter(delivery => !delivery.verified_at).length;
+  const dialogDescription = record.name + " · #" + job;
+  const folderAvailable = Boolean(record.folder && record.availability === "available");
+
+  function renderDelivery(delivery: Delivery) {
+    const requiredForClose = delivery.revision === record.current_revision && record.close_rule === "verified";
+    const revisionTitle = data?.revisions.find(item => item.id === delivery.revision)?.title;
     return (
-      <article key={d.id}>
-        <strong>
-          Entrega #{d.id} · {d.medium}
-        </strong>
-        <p>
-          {d.date} · {deliveryCycleLabel(d.revision, record.current_revision)}
-          {revisionTitle && ` · ${revisionTitle}`}
-        </p>
-        {d.notes && <p>{d.notes}</p>}
-        {d.url && <DeliveryLink url={d.url} open={() => void act(() => openDelivery(client, job, d.id))} />}
-        <p>
-          {d.verified_at
-            ? "Verificada manualmente · " +
-              new Date(d.verified_at).toLocaleString("es-MX")
-            : requiredForClose
-              ? "Pendiente de verificación manual para el cierre"
-              : "Verificación manual disponible (opcional para el cierre)"}
-        </p>
-        {d.verification && <p>{d.verification}</p>}
-        {!d.verified_at &&
-          (confirm === d.id ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void act(async () => {
-                  await command("verify_delivery", {
-                    id: d.id,
-                    note: evidence,
-                  });
-                  setConfirm(null);
-                  setEvidence("");
-                }, "Entrega verificada manualmente.");
-              }}
-            >
-              <label>
-                Materiales que comprobaste (opcional)
-                <textarea
-                  maxLength={2000}
-                  value={evidence}
-                  onChange={(e) => setEvidence(e.target.value)}
-                />
-              </label>
-              <p>
-                Confirma que los materiales acordados están
-                disponibles en el destino de esta entrega.
-              </p>
-              <button>Confirmar disponibilidad</button>{" "}
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => setConfirm(null)}
-              >
-                Cancelar
-              </button>
-            </form>
-          ) : (
-            <button
-              className="secondary"
-              onClick={() => {
-                setForm("");
-                setConfirm(d.id);
+      <article key={delivery.id} className="grid min-w-0 gap-2 border-t border-cw-border-divider pt-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h3 tabIndex={-1} className="text-cw-subheading">{delivery.medium} · Entrega #{delivery.id}</h3>
+            <p className="text-cw-caption text-cw-text-secondary">
+              {delivery.date} · {deliveryCycleLabel(delivery.revision, record.current_revision)}
+              {revisionTitle && ` · ${revisionTitle}`}
+            </p>
+          </div>
+          <div className="grid gap-1">
+            <StatusIndicator tone={delivery.verified_at ? "success" : "warning"}>
+              {delivery.verified_at ? "Verificada manualmente" : "Por verificar"}
+            </StatusIndicator>
+            <p className="text-cw-caption text-cw-text-secondary">
+              {delivery.verified_at
+                ? new Date(delivery.verified_at).toLocaleString("es-MX")
+                : requiredForClose ? "Pendiente de verificación manual para el cierre"
+                  : "Verificación manual disponible (opcional para el cierre)"}
+            </p>
+          </div>
+        </div>
+        {(delivery.url || !delivery.verified_at) && <div className="flex flex-wrap items-start justify-between gap-2">
+          {delivery.url && (
+            <div className="min-w-0 flex-[1_1_250px]">
+              <DeliveryLink styled url={delivery.url} open={() => void act(() => openDelivery(client, job, delivery.id))} />
+            </div>
+          )}
+          {!delivery.verified_at && (
+            <Button icon={ClipboardCheck} variant={requiredForClose ? "primary" : "outline"} size="compact" className="ms-auto"
+              onClick={event => {
+                verifyReturn.current = event.currentTarget;
+                verifyHeading.current = event.currentTarget.closest("article")?.querySelector("h3") ?? null;
+                setDialogError("");
                 setEvidence("");
-              }}
-            >
-              Verificar manualmente
-            </button>
-          ))}
+                setConfirm(delivery.id);
+              }}>Verificar entrega</Button>
+          )}
+        </div>}
+        {(delivery.notes || delivery.verification) && (
+          <details className="text-cw-caption">
+            <summary className="cursor-pointer text-cw-brand-text">Observaciones</summary>
+            {delivery.notes && <p className="mt-1 whitespace-pre-wrap">{delivery.notes}</p>}
+            {delivery.verification && <p className="mt-1 whitespace-pre-wrap">Verificación · {delivery.verification}</p>}
+          </details>
+        )}
       </article>
     );
   }
 
   function update(field: string, value: string) {
-    void act(
-      () => command("update_state", { field, value }),
-      field === "retention"
-        ? "Política de conservación guardada."
-        : "Cambio guardado.",
-    );
+    void act(() => command("update_state", { field, value }),
+      field === "retention" ? "Política de conservación guardada." : "Cambio guardado.");
   }
+
   async function check() {
+    if (sending.current) return;
     setChecking(true);
     try {
       await act(() => command("check_folder"), "Comprobación terminada.");
@@ -323,344 +357,308 @@ export function JobDetail({
       setChecking(false);
     }
   }
-  return (
-    <section className="sheet">
-      {error && (
-        <p className="error" role="alert">
-          {error}{" "}
-          <button
-            className="secondary"
-            disabled={busy}
-            onClick={() => void act()}
-          >
-            Recargar ficha
-          </button>
-        </p>
-      )}
-      <p role="status" className="feedback">
-        {message}
-      </p>
-      {data ? (
-        <fieldset disabled={busy}>
-          <div className="cycleHeader">
-            {" "}
-            <label>
-              Estado de producción
-              <select
-                value={record.production}
-                onChange={(e) => update("production", e.target.value)}
-              >
-                {Object.entries(productionLabels).map(([v, l]) => (
-                  <option key={v} value={v}>
-                    {l}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <div className="actions">
-            {data.revisions[0]?.folder && data.revisions[0].accessible && (
-              <button
-                className="secondary"
-                onClick={() =>
-                  void act(() =>
-                    command("open_revision", { id: data.revisions[0].id }),
-                  )
-                }
-              >
-                Abrir carpeta de revisión vigente
-              </button>
-            )}
-            {record.folder && record.availability === "available" && (
-              <button
-                className="secondary"
-                onClick={() => void act(() => command("open_job"))}
-              >
-                Abrir carpeta local
-              </button>
-            )}
-            {latest && (
-              <button
-                className="secondary"
-                onClick={() =>
-                  void act(() => command("open_delivery", { id: latest.id }))
-                }
-              >
-                Abrir enlace · entrega #{latest.id} · {deliveryCycleLabel(latest.revision, record.current_revision)}
-              </button>
-            )}
-          </div>
-          {source && <article>
-            <h3>Trabajo relacionado</h3>
-            <p>{record.relation_kind === "adjustment" ? "Ajuste de" : "Basado en"}{" "}
-              <button className="jobtitle" onClick={() => openSource(source.id)}>{source.name} · #{source.id}</button>
-              {" · "}{source.day} · {productionLabels[source.production]}
-            </p>
-            {source.link_id && <button className="secondary" onClick={() => void invoke("open_delivery", {client, job:source.id, id:source.link_id}).catch(e => setError(String(e)))}>Abrir último enlace registrado del origen</button>}
-          </article>}
-          <div
-            className="actions tabs"
-            role="group"
-            aria-label="Secciones del encargo"
-          >
-            {["Entregas", "Archivos", ...(data.revisions.length ? ["Historial de revisiones"] : [])].map((t) => (
-              <button
-                key={t}
-                aria-pressed={tab === t}
-                className={tab === t ? "" : "secondary"}
-                onClick={() => {
-                  setTab(t);
-                  setForm("");
-                  setConfirm(null);
-                  setMessage("");
-                }}
-              >
-                {t}
-                {t === "Historial de revisiones"
-                  ? " · " + data.revisions.length
-                  : t === "Entregas"
-                    ? " · " + data.deliveries.length
-                    : ""}
-              </button>
-            ))}
-          </div>
-          {tab === "Archivos" && (
-            <article>
-              <h3>Carpeta de trabajo</h3>
-              <p className="path">{data.original ?? "Sin ruta registrada"}</p>
+
+  function openRegistration() {
+    setDialogError("");
+    setRevision(record.current_revision?.toString() ?? "");
+    setRegistering(true);
+  }
+
+  function closeDialogs() {
+    if (sending.current) return;
+    setRegistering(false);
+    setConfirm(null);
+    setDialogError("");
+  }
+
+  function renderFolder(inventory: CleanupAssessment | undefined) {
+    const scanned = inventory?.measured && inventory.bytes !== null && inventory.files !== null
+      ? { at: inventory.measured, bytes: inventory.bytes, files: inventory.files, skipped: inventory.skipped,
+          historical: inventory.measured !== inventory.checked || inventory.state !== "Disponible" }
+      : null;
+    const measured = measurement && (!scanned || measurement.at > scanned.at)
+      ? { ...measurement, historical: false }
+      : scanned;
+    const current = folderAvailable && !measured?.historical ? measured : null;
+    const previous = current ? null : measured;
+    const sizeSummary = (sample: NonNullable<typeof measured>) =>
+      `${sample.files} ${sample.files === 1 ? "archivo" : "archivos"}${sample.skipped > 0 ? ` · ${sample.skipped} omitidos` : ""}`;
+    return (
+      <section className="jobDetailPanel grid min-w-0 gap-2">
+        <h2 className="flex items-center gap-2 text-cw-heading"><Icon icon={Folder} size={20} /> Carpeta de trabajo</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="grid gap-1">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              {current && <strong className="text-cw-heading">{formatSize(current.bytes)}</strong>}
               <p role="status">
-                {checking ? "Comprobando carpeta…" : folderLabel(record)} ·{" "}
-                {record.checked_at
-                  ? new Date(record.checked_at).toLocaleString("es-MX")
-                  : "Sin comprobación registrada"}
+                <StatusIndicator tone={checking ? "progress" : folderAvailable ? "success" : record.folder ? "warning" : "neutral"}>
+                  {checking ? "Comprobando carpeta…" : folderLabel(record)}
+                </StatusIndicator>
               </p>
-              <div className="actions">
-                <button onClick={() => void check()}>
-                  {record.availability === "unknown"
-                    ? "Reintentar comprobación"
-                    : "Comprobar carpeta"}
-                </button>
-                {record.folder && record.availability === "available" && (
-                  <button
-                    className="secondary"
-                    onClick={() =>
-                      void act(async () => {
-                        const s = await invoke<{
-                          bytes: number;
-                          files: number;
-                          skipped: number;
-                        }>("scan_job", { client, job });
-                        setSize(
-                          formatSize(s.bytes) +
-                            " · " +
-                            s.files +
-                            " archivos · " +
-                            s.skipped +
-                            " omitidos",
-                        );
-                      })
-                    }
-                  >
-                    Medir tamaño
-                  </button>
+              {current && <span className="text-cw-caption text-cw-text-secondary">
+                {sizeSummary(current)}
+              </span>}
+            </div>
+            <p className="text-cw-caption text-cw-text-secondary">
+              {record.checked_at ? `Última comprobación · ${new Date(record.checked_at).toLocaleString("es-MX")}` : "Sin comprobación registrada"}
+            </p>
+            <p className="text-cw-caption text-cw-text-secondary">
+              {current ? `Última medición · ${new Date(current.at).toLocaleString("es-MX")}` : "Sin medición vigente"}
+            </p>
+          </div>
+          {folderAvailable && (
+            <Button icon={FolderOpen} variant="secondary" size="compact" onClick={() => void act(() => command("open_job"))}>
+              Abrir carpeta
+            </Button>
+          )}
+        </div>
+        {previous && (
+          <details className="text-cw-caption">
+            <summary className="cursor-pointer text-cw-brand-text">Medición histórica</summary>
+            <p className="mt-1">{formatSize(previous.bytes)} · {sizeSummary(previous)}</p>
+            <p className="text-cw-text-secondary">Fecha de medición · {new Date(previous.at).toLocaleString("es-MX")}</p>
+          </details>
+        )}
+        <details className="text-cw-body">
+          <summary className="cursor-pointer text-cw-brand-text">Acciones de carpeta</summary>
+          <p className="mt-1 text-cw-caption text-cw-text-secondary">{data?.original ?? "Sin ruta registrada"}</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button variant="outline" size="compact" disabled={checking} onClick={() => void check()}>
+              {record.availability === "unknown" ? "Reintentar comprobación" : "Comprobar carpeta"}
+            </Button>
+            {folderAvailable && (
+              <Button variant="outline" size="compact" onClick={() => void act(async () => {
+                const size = await invoke<{ bytes: number; files: number; skipped: number }>("scan_job", { client, job });
+                setMeasurement({ ...size, at: new Date().toISOString() });
+              })}>Medir tamaño</Button>
+            )}
+          </div>
+        </details>
+      </section>
+    );
+  }
+
+  return (
+    <section className="grid min-w-0 gap-3">
+      {error && (
+        <div className="grid gap-2">
+          <InlineAlert tone="danger" title={error} urgent />
+          <div><Button variant="outline" size="compact" disabled={busy} onClick={() => void act()}>Recargar ficha</Button></div>
+        </div>
+      )}
+      {message && <FeedbackMessage tone="success">{message}</FeedbackMessage>}
+      {((data && !removed) || scopesPanel) && (
+          <div className={`grid items-start gap-3 ${data && !removed && scopesPanel ? "min-[1050px]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]" : ""}`}>
+            {data && !removed && <fieldset disabled={busy} className="jobDetailPanel grid min-w-0 gap-3">
+              <div className="flex flex-wrap items-end gap-2">
+                <FormField label="Estado de producción">
+                  {binding => <Select {...binding} value={record.production} onChange={event => update("production", event.target.value)}>
+                    {Object.entries(productionLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  </Select>}
+                </FormField>
+                {folderAvailable && (
+                  <Button icon={FolderOpen} variant="secondary" onClick={() => void act(() => command("open_job"))}>
+                    Abrir carpeta local
+                  </Button>
+                )}
+                {data.revisions[0]?.folder && data.revisions[0].accessible && (
+                  <Button variant="outline" onClick={() => void act(() => command("open_revision", { id: data.revisions[0].id }))}>
+                    Abrir carpeta de revisión vigente
+                  </Button>
                 )}
               </div>
-              {size && <p role="status">{size}</p>}
-              <CleanupReasons client={client} record={record} storageScan={storageScan} />
-              {record.retention === "conflict" && (
-                <p role="status">
-                  Opciones anteriores:{" "}
-                  {[
-                    data.policy.keep_local && "conservar",
-                    data.policy.protected && "proteger",
-                    data.policy.review_cleanup && "revisar",
-                  ]
-                    .filter(Boolean)
-                    .join(", ")}
-                  . Elige la decisión que debe aplicarse.
-                </p>
+              {latest && (
+                <div>
+                  <Button icon={ExternalLink} variant="ghost" size="compact"
+                    onClick={() => void act(() => command("open_delivery", { id: latest.id }))}>
+                    Abrir enlace · entrega #{latest.id} · {deliveryCycleLabel(latest.revision, record.current_revision)}
+                  </Button>
+                </div>
               )}
-              <label>
-                Política de conservación
-                <select
-                  value={record.retention}
-                  onChange={(e) => update("retention", e.target.value)}
-                >
-                  {Object.entries(retentionLabels)
-                    .filter(([v]) =>
-                      ["keep", "protect", "review", record.retention].includes(
-                        v,
-                      ),
-                    )
-                    .map(([v, l]) => (
-                      <option
-                        disabled={v === "conflict" || v === "unspecified"}
-                        value={v}
-                        key={v}
-                      >
-                        {l}
-                      </option>
-                    ))}
-                </select>
-              </label>
-            </article>
-          )}
-          {tab === "Historial de revisiones" && (
-            <>
-              {data.revisions.map((r) => (
-                <article key={r.id}>
-                  <strong>{r.title}</strong> · #{r.id}
-                  {r.scope ? " · Scope #" + r.scope : ""} ·{" "}
-                  {new Date(r.created).toLocaleDateString("es-MX")}
-                  <p className="path">
-                    {r.folder ?? "Usa la ruta original cuando está disponible."}
+              {source && (
+                <section className="grid gap-1 border-t border-cw-border-divider pt-2">
+                  <h2 className="text-cw-button">Trabajo relacionado</h2>
+                  <p className="text-cw-caption text-cw-text-secondary">
+                    {record.relation_kind === "adjustment" ? "Ajuste de" : "Basado en"}{" "}
+                    <button type="button" className="jobtitle cursor-pointer" onClick={() => openSource(source.id)}>
+                      {source.name} · #{source.id}
+                    </button>
+                    {" · "}{source.day} · {productionLabels[source.production]}
                   </p>
-                  {r.folder && !r.accessible && (
-                    <p>
-                      No hay copia local accesible en la ruta de esta revisión.
-                    </p>
-                  )}
-                  {!r.folder && (
-                    <button
-                      className="secondary"
-                      onClick={() =>
-                        void act(() =>
-                          command("link_revision_folder", { id: r.id }),
-                        )
-                      }
-                    >
-                      Vincular carpeta existente
-                    </button>
-                  )}
-                  {r.accessible && (
-                    <button
-                      className="secondary"
-                      onClick={() =>
-                        void act(() => command("open_revision", { id: r.id }))
-                      }
-                    >
-                      Abrir carpeta de revisión
-                    </button>
-                  )}
-                </article>
-              ))}
-            </>
-          )}
-          {tab === "Entregas" && (
+                  {source.link_id && <div>
+                    <Button variant="outline" size="compact"
+                      onClick={() => void invoke("open_delivery", { client, job: source.id, id: source.link_id })
+                        .catch(reason => setError(String(reason)))}>Abrir último enlace registrado del origen</Button>
+                  </div>}
+                </section>
+              )}
+            </fieldset>}
+            {scopesPanel}
+          </div>
+      )}
+      {!removed && (data ? (
+        <fieldset disabled={busy} className="grid min-w-0 gap-4">
+          <div role="group" aria-label="Secciones del encargo" className="flex w-fit flex-wrap gap-1 rounded-cw-full border border-cw-border-subtle bg-cw-surface-primary p-1">
+            {(["Entregas", "Archivos"] as const).map(section => (
+              <Button key={section} icon={section === "Entregas" ? Package : Folder}
+                variant="ghost" size="compact" aria-pressed={tab === section} className="aria-pressed:bg-cw-surface-selected"
+                onClick={() => { setTab(section); setMessage(""); }}>
+                {section}{section === "Entregas" && ` · ${data.deliveries.length}`}
+              </Button>
+            ))}
+          </div>
+          {tab === "Archivos" ? (
+            <JobFiles client={client} record={record} storageScan={storageScan} renderFolder={renderFolder} policy={
+              <>
+                <label className="flex min-w-0 flex-wrap items-center gap-2 text-cw-label">
+                  Conservación
+                  <Select className="w-auto! max-w-full" value={record.retention} onChange={event => update("retention", event.target.value)}>
+                    {Object.entries(retentionLabels)
+                      .filter(([value]) => ["keep", "protect", "review", record.retention].includes(value))
+                      .map(([value, label]) => <option key={value} value={value} disabled={value === "conflict" || value === "unspecified"}>
+                        {value === "review" ? "Considerar para limpieza" : label}
+                      </option>)}
+                  </Select>
+                </label>
+                {record.retention === "conflict" && (
+                  <p role="status">Opciones anteriores: {[
+                    data.policy.keep_local && "conservar", data.policy.protected && "proteger", data.policy.review_cleanup && "revisar",
+                  ].filter(Boolean).join(", ")}. Elige la decisión que debe aplicarse.</p>
+                )}
+              </>
+            } />
+          ) : (
             <>
-              <div className="actions">
-                <button
-                  aria-expanded={form === "delivery"}
-                  onClick={() => {
-                    setRevision(record.current_revision?.toString() ?? "");
-                    setForm(form ? "" : "delivery");
-                    setConfirm(null);
-                  }}
-                >
-                  {form ? "Cerrar formulario" : "Registrar entrega"}
-                </button>
-              </div>
-              {form === "delivery" && (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void act(async () => {
-                      await command("record_delivery", {
-                        input: {
-                          revision: revision ? Number(revision) : null,
-                          date,
-                          medium,
-                          url: url.trim() || null,
-                          notes,
-                          token,
-                        },
-                      });
-                      setToken(crypto.randomUUID());
-                      setNotes("");
-                      setUrl("");
-                      setForm("");
-                    }, "Entrega registrada.");
-                  }}
-                >
-                  <h4>Registrar entrega</h4>
-                  {data.revisions.length > 0 && <label>
-                    Trabajo entregado
-                    <select
-                      value={revision}
-                      onChange={(e) => setRevision(e.target.value)}
-                    >
-                      <option value="">Encargo original</option>
-                      {data.revisions.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.title} · #{r.id}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  }
-                  <label>
-                    Fecha de entrega
-                    <input
-                      required
-                      type="date"
-                      max={localDay()}
-                      value={date}
-                      onChange={(e) => setDate(e.target.value)}
-                    />
-                  </label>
-                  <label>
-                    Medio
-                    <select
-                      value={medium}
-                      onChange={(e) => setMedium(e.target.value)}
-                    >
-                      {[
-                        "Entrega directa",
-                        "Dropbox",
-                        "Google Drive",
-                        "Correo",
-                        "Otro",
-                      ].map((m) => (
-                        <option key={m}>{m}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Enlace HTTPS (opcional)
-                    <input
-                      type="url"
-                      value={url}
-                      maxLength={8192}
-                      onChange={(e) => setUrl(e.target.value)}
-                    />
-                  </label>
-                  <label>
-                    Observaciones (opcional)
-                    <textarea
-                      value={notes}
-                      maxLength={4000}
-                      onChange={(e) => setNotes(e.target.value)}
-                    />
-                  </label>
-                  <button>Guardar entrega</button>
-                </form>
-              )}
-              <h4>Entregas del ciclo vigente</h4>
-              {currentDeliveries.length ? currentDeliveries.map(renderDelivery) : (
-                <p>{historicalDeliveries.length ? "Aún no hay entregas en el ciclo vigente." : "Aún no hay entregas."}</p>
-              )}
+              <section className="jobDetailPanel grid min-w-0 gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-cw-heading">Entregas del ciclo vigente</h2>
+                  <Button ref={registerButton} icon={Plus} variant="primary" aria-haspopup="dialog"
+                    onClick={openRegistration}>Registrar entrega</Button>
+                </div>
+                {currentDeliveries.length ? currentDeliveries.map(renderDelivery) : (
+                  <p className="text-cw-text-secondary">
+                    {historicalDeliveries.length ? "Aún no hay entregas en el ciclo vigente." : "Aún no hay entregas."}
+                  </p>
+                )}
+              </section>
               {historicalDeliveries.length > 0 && (
-                <details className="historicalDeliveries">
-                  <summary>Entregas históricas</summary>
-                  {historicalDeliveries.map(renderDelivery)}
+                <details className="historicalDeliveries jobDetailPanel">
+                  <summary className="cursor-pointer text-cw-label">
+                    Entregas históricas · {historicalDeliveries.length}
+                    {pendingHistory > 0 && <span className="ms-2 text-cw-caption text-cw-status-warning">{pendingHistory} por verificar</span>}
+                  </summary>
+                  <div className="grid gap-3">{historicalDeliveries.map(renderDelivery)}</div>
                 </details>
+              )}
+              {data.revisions.length > 0 && (
+                <section className="jobDetailPanel grid min-w-0 gap-2">
+                  <div><Button variant="ghost" size="compact" aria-expanded={showRevisions}
+                    onClick={() => setShowRevisions(!showRevisions)}>Historial de revisiones · {data.revisions.length}</Button></div>
+                  {showRevisions && data.revisions.map(item => (
+                    <article key={item.id} className="grid gap-2 rounded-cw-md border border-cw-border-subtle p-3">
+                      <p><strong>{item.title}</strong> · #{item.id}{item.scope ? " · Scope #" + item.scope : ""}
+                        {" · "}{new Date(item.created).toLocaleDateString("es-MX")}</p>
+                      <p className="text-cw-text-secondary">{item.folder ?? "Usa la ruta original cuando está disponible."}</p>
+                      {item.folder && !item.accessible && <p>No hay copia local accesible en la ruta de esta revisión.</p>}
+                      <div className="flex flex-wrap gap-2">
+                        {!item.folder && <Button variant="outline" size="compact"
+                          onClick={() => void act(() => command("link_revision_folder", { id: item.id }))}>Vincular carpeta existente</Button>}
+                        {item.accessible && <Button variant="outline" size="compact"
+                          onClick={() => void act(() => command("open_revision", { id: item.id }))}>Abrir carpeta de revisión</Button>}
+                      </div>
+                    </article>
+                  ))}
+                </section>
               )}
             </>
           )}
         </fieldset>
       ) : (
-        !error && <p role="status">Cargando ficha…</p>
-      )}
+        !error && <LoadingIndicator label="Cargando ficha…" />
+      ))}
+      <Modal open={registering && data !== null} title="Registrar entrega" description={dialogDescription}
+        size="standard" canClose={!busy} initialFocus={dateInput} returnFocus={registerButton} onRequestClose={closeDialogs}
+        footer={
+          <>
+            <Button variant="outline" disabled={busy} onClick={closeDialogs}>Cancelar</Button>
+            <Button type="submit" form={registerForm} variant="primary" loading={busy}>Guardar entrega</Button>
+          </>
+        }>
+        {registering && data && (
+          <form id={registerForm} onSubmit={async event => {
+            event.preventDefault();
+            const saved = await act(async () => {
+              await command("record_delivery", {
+                input: { revision: revision ? Number(revision) : null, date, medium, url: url.trim() || null, notes, token },
+              });
+              setToken(crypto.randomUUID());
+              setDate(localDay());
+              setNotes("");
+              setUrl("");
+            }, "Entrega registrada.", true);
+            if (saved) setRegistering(false);
+          }}>
+            <fieldset disabled={busy} className="grid gap-3">
+              {data.revisions.length > 0 && (
+                <FormField label="Trabajo entregado">
+                  {binding => <Select {...binding} value={revision} onChange={event => setRevision(event.target.value)}>
+                    <option value="">Encargo original</option>
+                    {data.revisions.map(item => <option key={item.id} value={item.id}>{item.title} · #{item.id}</option>)}
+                  </Select>}
+                </FormField>
+              )}
+              <div className="grid gap-3 min-[500px]:grid-cols-2">
+                <FormField label="Fecha de entrega" required>
+                  {binding => <TextInput {...binding} ref={dateInput} type="date" max={localDay()} value={date}
+                    onChange={event => setDate(event.target.value)} />}
+                </FormField>
+                <FormField label="Medio de entrega">
+                  {binding => <Select {...binding} value={medium} onChange={event => setMedium(event.target.value)}>
+                    {["Entrega directa", "Dropbox", "Google Drive", "Correo", "Otro"].map(value => <option key={value}>{value}</option>)}
+                  </Select>}
+                </FormField>
+              </div>
+              <FormField label="Enlace HTTPS (opcional)">
+                {binding => <TextInput {...binding} type="url" value={url} maxLength={8192} onChange={event => setUrl(event.target.value)} />}
+              </FormField>
+              <FormField label="Observaciones (opcional)">
+                {binding => <TextArea {...binding} maxLength={4000} rows={4} value={notes} onChange={event => setNotes(event.target.value)} />}
+              </FormField>
+              {dialogError && <InlineAlert tone="danger" title={dialogError} urgent />}
+            </fieldset>
+          </form>
+        )}
+      </Modal>
+      <Modal open={Boolean(deliveryToVerify)} title="Verificar entrega"
+        description={deliveryToVerify ? `${dialogDescription} · Entrega #${deliveryToVerify.id} · ${deliveryToVerify.medium}` : undefined}
+        size="compact" canClose={!busy} initialFocus={evidenceInput} returnFocus={verifyReturn} onRequestClose={closeDialogs}
+        footer={
+          <>
+            <Button variant="outline" disabled={busy} onClick={closeDialogs}>Cancelar</Button>
+            <Button type="submit" form={verifyForm} variant="primary" loading={busy}>Confirmar verificación</Button>
+          </>
+        }>
+        {deliveryToVerify && (
+          <form id={verifyForm} onSubmit={async event => {
+            event.preventDefault();
+            const saved = await act(async () => {
+              await command("verify_delivery", { id: deliveryToVerify.id, note: evidence });
+              verifyReturn.current = verifyHeading.current;
+              setEvidence("");
+            }, "Entrega verificada manualmente.", true);
+            if (saved) setConfirm(null);
+          }}>
+            <fieldset disabled={busy} className="grid gap-3">
+              <p>Confirma que los materiales acordados están disponibles en el destino de esta entrega.</p>
+              <FormField label="Materiales comprobados (opcional)">
+                {binding => <TextArea {...binding} ref={evidenceInput} maxLength={2000} rows={4} value={evidence}
+                  onChange={event => setEvidence(event.target.value)} />}
+              </FormField>
+              {dialogError && <InlineAlert tone="danger" title={dialogError} urgent />}
+            </fieldset>
+          </form>
+        )}
+      </Modal>
     </section>
   );
 }

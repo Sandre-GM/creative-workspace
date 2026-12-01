@@ -247,8 +247,8 @@ async function exercise() {
     assert(edits().length === callCount, "Una consulta administrativa emitió una edición");
     await button("Otro cliente");
     await button("Muestra aislada", ".jobtitle");
-    await openManager();
-    assert(!find("#job-scopes", "Scope #11") && find("#job-scopes button", "Asociar scope").disabled, "Se mezclaron periodos o destinos entre clientes");
+    await wait(() => find("button", "Registrar entrega"), "ficha del cliente sin scopes");
+    assert(!manager(), "Se mostraron periodos o destinos de otro cliente");
     assert(document.documentElement.scrollWidth <= innerWidth + 1, "Desbordamiento horizontal del gestor");
     document.title = `PASS asociaciones E3 ${innerWidth}x${innerHeight} DPR ${devicePixelRatio}`;
   } catch (error) {

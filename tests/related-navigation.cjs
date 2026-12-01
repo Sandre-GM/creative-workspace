@@ -82,7 +82,7 @@ async function exercise() {
   window.addEventListener("unhandledrejection", e => noises.push(String(e.reason)));
   const visible = e => e.getClientRects().length > 0;
   const find = (selector, text, root = document) =>
-    [...root.querySelectorAll(selector)].find(e => visible(e) && e.textContent.includes(text));
+    [...root.querySelectorAll(selector)].find(e => visible(e) && (e.textContent.includes(text) || e.getAttribute("aria-label") === text));
   const pause = () => new Promise(resolve => setTimeout(resolve, 20));
   async function wait(read, description) {
     for (let i = 0; i < 100; i++) {
@@ -113,8 +113,8 @@ async function exercise() {
     const block = view.querySelector(".recordAdmin");
     assert(block?.querySelector("p")?.textContent.includes("Prioridad " + priority + " · " + lifecycle),
       "Prioridad o vigencia incorrecta en #" + id + ": " + block?.querySelector("p")?.textContent);
-    for (const [selector, text] of [["button", "Editar"], ["summary", "Más acciones"]]) {
-      assert([...view.querySelectorAll(".recordAdmin " + selector)].filter(e => e.textContent.includes(text)).length
+    for (const text of ["Editar", "Más acciones"]) {
+      assert([...view.querySelectorAll(".recordAdmin button")].filter(e => e.textContent.includes(text) || e.getAttribute("aria-label") === text).length
         === Number(lifecycle === "Vigente"), text + " duplicado o ausente en #" + id);
     }
     return view;
@@ -200,7 +200,7 @@ async function exercise() {
       === JSON.stringify([["open_job", 1, 2, null], ["open_delivery", 1, 2, 102],
         ["open_delivery", 1, 1, 101]]), "Apertura duplicada o de otro encargo");
 
-    (await wait(() => find("summary", "Más acciones", view), "menú de B")).click();
+    await click("Más acciones", view);
     await click("Archivar", view);
     await wait(() => find("button", "Restaurar registro", view), "archivado de B");
     await admin(2, 7, "Archivado");
