@@ -1,0 +1,146 @@
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("./fonts/IBMPlexSans-Regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("./fonts/IBMPlexSans-Medium.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("./fonts/IBMPlexSans-SemiBold.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("./fonts/IBMPlexSans-Bold.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
+@theme static {
+  --color-cw-surface-canvas: #f5f5f5;
+  --color-cw-surface-primary: #ffffff;
+  --color-cw-surface-secondary: #f4f4f4;
+  --color-cw-surface-selected: #eaeaea;
+  --color-cw-surface-disabled: var(--color-cw-surface-selected);
+  --color-cw-text-primary: #222222;
+  --color-cw-text-secondary: #626262;
+  --color-cw-text-inverse: #ffffff;
+  --color-cw-text-disabled: #858585;
+  --color-cw-border-subtle: #d8d8d8;
+  --color-cw-border-control: var(--color-cw-text-disabled);
+  --color-cw-border-divider: var(--color-cw-surface-selected);
+  --color-cw-brand-primary: #946a20;
+  --color-cw-brand-hover: #87601d;
+  --color-cw-brand-active: #76531b;
+  --color-cw-brand-text: var(--color-cw-brand-hover);
+  --color-cw-focus-ring: var(--color-cw-brand-hover);
+  --color-cw-status-neutral: var(--color-cw-text-secondary);
+  --color-cw-status-progress: #235ea7;
+  --color-cw-status-review: #6941a5;
+  --color-cw-status-warning: #8d580a;
+  --color-cw-status-success: #167344;
+  --color-cw-status-danger: #b42332;
+  --color-cw-danger-hover: #9c1d2b;
+  --color-cw-danger-active: #841824;
+  --color-cw-overlay-modal: rgb(0 0 0 / 40%);
+
+  --font-cw: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --font-weight-cw-regular: 400;
+  --font-weight-cw-medium: 500;
+  --font-weight-cw-semibold: 600;
+  --font-weight-cw-bold: 700;
+  --text-cw-page: 28px;
+  --text-cw-page--line-height: 36px;
+  --text-cw-page--font-weight: var(--font-weight-cw-semibold);
+  --text-cw-section: 22px;
+  --text-cw-section--line-height: 28px;
+  --text-cw-section--font-weight: var(--font-weight-cw-semibold);
+  --text-cw-heading: 18px;
+  --text-cw-heading--line-height: 24px;
+  --text-cw-heading--font-weight: var(--font-weight-cw-semibold);
+  --text-cw-subheading: 16px;
+  --text-cw-subheading--line-height: 24px;
+  --text-cw-subheading--font-weight: var(--font-weight-cw-medium);
+  --text-cw-body: 14px;
+  --text-cw-body--line-height: 20px;
+  --text-cw-body--font-weight: var(--font-weight-cw-regular);
+  --text-cw-label: var(--text-cw-body);
+  --text-cw-label--line-height: var(--text-cw-body--line-height);
+  --text-cw-label--font-weight: var(--font-weight-cw-medium);
+  --text-cw-button: var(--text-cw-body);
+  --text-cw-button--line-height: var(--text-cw-body--line-height);
+  --text-cw-button--font-weight: var(--font-weight-cw-semibold);
+  --text-cw-caption: 12px;
+  --text-cw-caption--line-height: 16px;
+  --text-cw-caption--font-weight: var(--font-weight-cw-regular);
+
+  --spacing-cw-unit: 4px;
+  --spacing-cw-sidebar: 240px;
+  --spacing-cw-header: 72px;
+  --spacing-cw-button: 40px;
+  --spacing-cw-button-compact: 36px;
+  --spacing-cw-field: 40px;
+  --spacing-cw-row: 56px;
+  --spacing-cw-card: 280px;
+  --spacing-cw-modal-compact: 480px;
+  --spacing-cw-modal-standard: 640px;
+  --spacing-cw-modal-wide: 960px;
+  --radius-cw-xs: 4px;
+  --radius-cw-sm: 6px;
+  --radius-cw-md: 8px;
+  --radius-cw-lg: 12px;
+  --radius-cw-xl: 20px;
+  --radius-cw-full: 9999px;
+  --shadow-cw-none: 0 0 #0000;
+  --shadow-cw-floating: 0 4px 16px rgb(0 0 0 / 8%);
+  --shadow-cw-modal: 0 16px 48px rgb(0 0 0 / 14%);
+}
+
+@layer base {
+  .cw-ui {
+    --spacing: var(--spacing-cw-unit);
+    color: var(--color-cw-text-primary);
+    background: var(--color-cw-surface-canvas);
+    font: var(--text-cw-body--font-weight)
+      var(--text-cw-body) / var(--text-cw-body--line-height) var(--font-cw);
+    overflow-wrap: anywhere;
+  }
+
+  .cw-ui :focus-visible {
+    outline: 2px solid var(--color-cw-focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .cw-menu {
+    position: fixed;
+    inset: 50% auto auto 50%;
+    margin: 0;
+    translate: -50% -50%;
+  }
+
+  @supports (position-area: block-end span-inline-end) {
+    .cw-menu {
+      inset: auto;
+      margin-block: calc(2 * var(--spacing));
+      position-area: block-end span-inline-end;
+      position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+      translate: none;
+    }
+  }
+}
