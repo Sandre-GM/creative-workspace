@@ -85,7 +85,8 @@ function fixture(size = 600) {
 async function exercise() {
   const assert = (ok, message) => { if (!ok) throw Error(message); };
   const visible = (element) => element?.checkVisibility();
-  const find = (selector, text) => [...document.querySelectorAll(selector)].find((e) => visible(e) && e.textContent.includes(text));
+  const find = (selector, text) => [...document.querySelectorAll(selector)].find((e) =>
+    visible(e) && (e.textContent.includes(text) || e.getAttribute("aria-label") === text));
   const wait = async (predicate, description) => {
     for (let i = 0; i < 80; i++) {
       const value = predicate();
@@ -95,6 +96,7 @@ async function exercise() {
     throw Error("Tiempo agotado: " + description);
   };
   const button = async (text, selector = "button") => (await wait(() => find(selector, text), text)).click();
+  const selectMode = (mode) => history().querySelector(`input[type="radio"][value="${mode}"]`).click();
   const history = () => document.querySelector("#work-history");
   const detail = () => history()?.querySelector("#history-detail");
   const group = (id) => history()?.querySelector(`[data-history-group="${id}"]`);
@@ -113,6 +115,31 @@ async function exercise() {
     assert(!visible(document.querySelector(".jobcard")), "El listado operativo quedó visible");
     assert(document.querySelectorAll("[data-history-group]").length === 24 && !group("12-01-25"), "No se paginaron las jornadas");
     assert(document.querySelectorAll("[data-history-day], [data-scope-id]").length === 1, "Se montó más de un detalle");
+    const navigator = history().querySelector("nav ul");
+    navigator.scrollTop = navigator.scrollHeight;
+    const listScroll = navigator.scrollTop;
+    assert(listScroll > 0, "La lista extensa no tiene desplazamiento independiente");
+    const firstTrigger = detail().querySelector("button.jobtitle");
+    firstTrigger.focus();
+    firstTrigger.click();
+    await wait(() => document.querySelector("#detail-title")?.checkVisibility(), "ficha desde lista desplazada");
+    await button("Volver al historial");
+    await wait(() => document.activeElement === firstTrigger && navigator.scrollTop === listScroll,
+      "foco y desplazamiento independiente restaurados");
+    await button("Siguiente");
+    await wait(() => find("#work-history [role=status]", "Página 2 de 3"), "segunda página de jornadas");
+    await button("Siguiente");
+    await wait(() => group("12-01-25"), "tercera página de jornadas");
+    group("12-01-25").click();
+    await wait(() => day("12-01-25"), "selección de jornada en otra página");
+    const pagedTrigger = record(1).querySelector("button.jobtitle");
+    pagedTrigger.focus();
+    pagedTrigger.click();
+    await wait(() => find("#detail-title", "Álbum del encargo"), "ficha desde tercera página");
+    await button("Volver al historial");
+    await wait(() => document.activeElement === pagedTrigger && day("12-01-25") &&
+      find("#work-history [role=status]", "Página 3 de 3"), "página, grupo y foco restaurados");
+    const callsBeforeSearch = calls.length;
     for (const text of ["album del encargo", "12-01-25", "#1"]) {
       query(text);
       await wait(() => day("12-01-25") && record(1)?.querySelector("mark"), text);
@@ -121,7 +148,7 @@ async function exercise() {
     assert(detail().querySelectorAll('[data-history-job="1"]').length === 1 && record(1).textContent.includes("Scopes vigentes") && record(1).textContent.includes("Scopes anteriores"), "Asociaciones históricas y vigentes incorrectas");
     assert(record(148).textContent.includes("Sin carpeta vinculada"), "Falta el estado sin carpeta");
     assert(record(197).textContent.includes("Cerrado"), "El historial omitió un encargo cerrado");
-    assert(calls.every(({ cmd }) => ["initialize", "clients", "jobs", "list_scopes", "list_scope_memberships"].includes(cmd)), "La consulta disparó comandos de disco o de fichas");
+    assert(calls.length === callsBeforeSearch, "La consulta disparó comandos de disco o de fichas");
     history().querySelector('input[type="checkbox"]').click();
     await wait(() => record(99)?.textContent.includes("Papelera administrativa"), "papelera incluida");
     record(1).querySelector("button.jobtitle").focus();
@@ -139,9 +166,9 @@ async function exercise() {
 
     await button("Abrir carpeta", '[data-history-job="1"] button');
     await button("Ver enlaces de entrega", '[data-history-job="1"] button');
-    await wait(() => record(1).querySelectorAll(".deliveryLink").length === 2, "enlaces registrados");
+    await wait(() => record(1).querySelectorAll("[data-history-delivery]").length === 2, "enlaces registrados");
     assert(record(1).textContent.includes("#314 · Entrega histórica") && record(1).textContent.includes("#421 · Ciclo vigente"), "Ciclos de entrega confundidos");
-    const link = record(1).querySelector(".deliveryLink");
+    const link = record(1).querySelector("[data-history-delivery]");
     link.querySelectorAll("button")[0].click();
     link.querySelectorAll("button")[1].click();
     await wait(() => window.historyFixture.copied === "https://history.example/archivo", "copia de URL registrada");
@@ -153,11 +180,12 @@ async function exercise() {
     await button("Retomar consulta anterior");
     await wait(() => day("12-01-25") && document.activeElement.id === oldScopeLink.id, "retorno a la jornada y a su enlace");
 
-    await button("Por scope");
+    selectMode("scope");
     await wait(() => scope(100) && !group("1"), "página inicial de scopes");
     query("brief unico");
     await wait(() => scope(1), "scope fuera de la página por instrucciones");
     assert(detail().querySelector("pre").textContent === "P2: Brief único\n  Indicación original" && detail().textContent.includes("Revisión histórica"), "Cambiaron las instrucciones o la asociación histórica");
+    assert(detail().textContent.includes("Jornadas relacionadas") && detail().textContent.includes("Asociación vigente"), "Faltan las jornadas o la vigencia en el scope");
     await button("Volver al listado de encargos");
     const daily = document.querySelector('[data-daily-scope="100"] button');
     daily.click();
@@ -169,14 +197,15 @@ async function exercise() {
     group("2").click();
     await wait(() => scope(2) && detail().textContent.includes("Incorporado"), "asociación posterior");
     assert(document.querySelectorAll("[data-history-day], [data-scope-id]").length === 1, "Se montaron detalles de scopes no seleccionados");
+    assert(record(1)?.textContent.includes("Solo asociaciones históricas"), "Un periodo cerrado se presentó como asociación vigente");
     assert(document.documentElement.scrollWidth <= innerWidth + 1, "Desbordamiento horizontal en historial");
 
-    await button("Por jornada");
+    selectMode("day");
     await wait(() => day("12-01-25") && !!record(99), "criterios independientes por modalidad");
     await button("Segundo cliente");
     await button("Historial de trabajo");
     await wait(() => find("#history-detail", "Registro aislado"), "historial de cliente sin scopes");
-    await button("Por scope");
+    selectMode("scope");
     await wait(() => find("#work-history [role=status]", "Aún no hay scopes"), "scopes aislados por cliente");
     document.title = `PASS historial ${innerWidth}x${innerHeight} DPR ${devicePixelRatio}`;
   } catch (error) {

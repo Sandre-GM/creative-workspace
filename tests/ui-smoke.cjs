@@ -698,7 +698,7 @@ async function exercise() {
 
     await button("Cliente histórico");
     await button("Historial de trabajo");
-    await button("Por scope");
+    (await wait(() => document.querySelector('#work-history input[type="radio"][value="scope"]'))).click();
     await wait(() => scopeCard(31));
     if (dailyCard() || scopeComposer().querySelector("textarea") || document.querySelectorAll("[data-history-group]").length !== 1)
       throw Error("El cliente histórico recibió un resumen o borrador ajeno");
@@ -731,7 +731,7 @@ async function exercise() {
       const form = await wait(() => card.querySelector("form"), "formulario de incorporación");
       change(form.querySelector("select"), "2");
       form.requestSubmit();
-      await wait(() => !card.querySelector("form") && card.textContent.includes("Estudio 2 (#2)"));
+      await wait(() => !card.querySelector("form") && card.querySelector('[data-history-job="2"]'));
     }
     await linkSample(historical);
     await linkSample(await visitDailyScope(9));
@@ -739,7 +739,7 @@ async function exercise() {
     const updatedHistorical = await pickScope(4);
     if (!updatedHistorical.textContent.includes("Incorporado")) throw Error("No se actualizó el historial");
     const historicalJob = [...updatedHistorical.querySelectorAll(".jobtitle")].find((b) => b.textContent.includes("Estudio 2"));
-    historicalJob.closest("li").querySelector("button.secondary").click();
+    historicalJob.closest("li").querySelector('button[aria-label="Abrir carpeta"]').click();
     await wait(() => window.openedScopeFolder);
     historicalJob.click();
     await wait(() => find("#detail-title", "Estudio 2"));

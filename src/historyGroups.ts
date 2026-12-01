@@ -9,7 +9,7 @@ export type HistoryGroup =
 
 const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
-function dateKey(day: string) {
+export function dateKey(day: string) {
   const [month, date, year] = day.split("-");
   return `${Number(year) < 70 ? "20" : "19"}${year}-${month}-${date}`;
 }

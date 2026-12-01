@@ -202,7 +202,7 @@ async function exercise() {
       dayJob.textContent.includes("Scopes anteriores") && !dayJob.textContent.includes("Scopes vigentes"), "La jornada duplicó el encargo o infirió una asociación vigente");
     await button("Ver enlaces de entrega", '[data-history-job="1"] button');
     await wait(() => find('[data-history-job="1"] .historyLinks', "Entrega #10"), "entrega vigente preservada");
-    await button("Por scope");
+    (await wait(() => document.querySelector('#work-history input[type="radio"][value="scope"]'), "selector por scope")).click();
     document.querySelector('[data-history-group="11"]').click();
     await wait(() => detail().dataset.scopeId === "11", "scope de reincorporación");
     assert(detail().querySelector("pre").textContent === data.original && detail().querySelector("ol li").value === 1 &&

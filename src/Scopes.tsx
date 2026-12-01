@@ -5,7 +5,7 @@ import { dailyScope } from "./dailyScope";
 import { manualItem, parseScope, type Draft } from "./scopeParser";
 
 import type { Job } from "./JobState";
-import { requestLabels, SourcePicker, type RequestKind } from "./JobRequest";
+import { requestLabels, type RequestKind } from "./JobRequest";
 import { WorkHistory, type HistoryEntry } from "./WorkHistory";
 import { editScopeMembership, type ScopeMembership } from "./scopeMemberships";
 import { JobSourcePicker } from "./JobSourcePicker";
@@ -47,26 +47,15 @@ export type ScopeDraft = {
   additions: Record<number, AdditionDraft>;
 };
 
-function DiscardDraft({ onDiscard, styled = false }: { onDiscard: () => void; styled?: boolean }) {
+function DiscardDraft({ onDiscard }: { onDiscard: () => void }) {
   const [confirming, setConfirming] = useState(false);
   return (
-    <div className={styled ? "flex flex-wrap items-center gap-2" : "actions"}>
+    <div className="flex flex-wrap items-center gap-2">
       {confirming && <span role="status">¿Descartar este borrador?</span>}
-      {styled ? (
-        <>
-          <Button variant="ghost" size="compact" onClick={() => setConfirming(!confirming)}>
-            {confirming ? "Conservar borrador" : "Descartar borrador"}
-          </Button>
-          {confirming && <Button variant="danger" size="compact" onClick={onDiscard}>Descartar cambios</Button>}
-        </>
-      ) : (
-        <>
-          <button type="button" className="secondary" onClick={() => setConfirming(!confirming)}>
-            {confirming ? "Conservar borrador" : "Descartar borrador"}
-          </button>
-          {confirming && <button type="button" onClick={onDiscard}>Descartar cambios</button>}
-        </>
-      )}
+      <Button variant="ghost" size="compact" onClick={() => setConfirming(!confirming)}>
+        {confirming ? "Conservar borrador" : "Descartar borrador"}
+      </Button>
+      {confirming && <Button variant="danger" size="compact" onClick={onDiscard}>Descartar cambios</Button>}
     </div>
   );
 }
@@ -278,8 +267,12 @@ export function Scopes({
     const retry = obsolete && addition?.membershipToken && jobs.some((job) => job.id === Number(linked) && job.lifecycle === "current");
     return (
       <>
-        <button
-          className="secondary"
+        <Button
+          className="justify-self-start"
+          variant="outline"
+          size="compact"
+          icon={adding === scope.id ? undefined : Plus}
+          aria-expanded={adding === scope.id}
           disabled={busy}
           onClick={() => {
             if (!addition) {
@@ -289,18 +282,18 @@ export function Scopes({
           }}
         >
           {adding === scope.id ? "Ocultar incorporación" : "Añadir encargo"}
-        </button>
+        </Button>
         {adding === scope.id && addition && (
-          <form
+          <form className="rounded-cw-md border border-cw-border-divider bg-cw-surface-secondary p-3"
             onSubmit={(e) => {
               e.preventDefault();
               void incorporate(scope.id, addition);
             }}
           >
-            <fieldset disabled={busy}>
-              <label>
-                Encargo
-                <select
+            <fieldset disabled={busy} className="grid gap-3">
+              <FormField label="Encargo">
+                {binding => <Select
+                  {...binding}
                   value={linked}
                   required
                   onChange={(e) => editAddition(scope.id, { linked: e.target.value, source: null, membershipToken: undefined })}
@@ -313,35 +306,35 @@ export function Scopes({
                       {j.name} · #{j.id}{priorJobs?.has(j.id) ? " · Reincorporación" : ""}
                     </option>
                   ))}
-                </select>
-              </label>
+                </Select>}
+              </FormField>
               {creatingJob ? (
                 <>
-                  <label>
-                    Nombre del encargo nuevo
-                    <input
+                  <FormField label="Nombre del encargo nuevo">
+                    {binding => <TextInput
+                      {...binding}
                       required
                       value={addition.title}
                       maxLength={linked !== "new" || addition.folder ? 72 : 240}
                       onChange={(e) => editAddition(scope.id, { title: e.target.value })}
-                    />
-                  </label>
-                  <label>
-                    <input
-                      type="checkbox"
+                    />}
+                  </FormField>
+                  <Checkbox
                       disabled={linked !== "new"}
                       checked={linked !== "new" || addition.folder}
                       onChange={(e) => editAddition(scope.id, { folder: e.target.checked })}
-                    />{" "}
+                  >
                     Crear carpeta
-                  </label>
-                  {linked !== "new" && <SourcePicker key={linked} kind={linked as RequestKind} jobs={jobs} value={addition.source} onChange={(source) => editAddition(scope.id, { source })} />}
+                  </Checkbox>
+                  {linked !== "new" && <JobSourcePicker key={linked} kind={linked as RequestKind} jobs={jobs} value={addition.source} onChange={(source) => editAddition(scope.id, { source })} />}
                 </>
               ) : null}
               {obsolete && <p role="status">La selección cambió. {retry ? "Puedes reintentar el envío anterior o elegir otro encargo." : "Elige otro encargo para continuar."}</p>}
-              {retry ? <button type="button" onClick={() => void incorporate(scope.id, addition)}>Reintentar incorporación</button>
-                : <button disabled={obsolete}>Guardar incorporación</button>}
-              <DiscardDraft onDiscard={() => clearAddition(scope.id)} />
+              <div className="flex flex-wrap items-center gap-2">
+                {retry ? <Button size="compact" variant="primary" onClick={() => void incorporate(scope.id, addition)}>Reintentar incorporación</Button>
+                  : <Button size="compact" variant="primary" type="submit" disabled={obsolete}>Guardar incorporación</Button>}
+                <DiscardDraft onDiscard={() => clearAddition(scope.id)} />
+              </div>
             </fieldset>
           </form>
         )}
@@ -415,7 +408,7 @@ export function Scopes({
                       </div>
                     </div>
                   )}
-                  {hasDraft && <DiscardDraft styled onDiscard={() => { clearComposer(); setError(""); }} />}
+                  {hasDraft && <DiscardDraft onDiscard={() => { clearComposer(); setError(""); }} />}
                 </div>
                 <div className="grid min-w-0 gap-3">
                   <h3 className="text-cw-heading">Encargos detectados{rows.length > 0 && ` · ${rows.length}`}</h3>
