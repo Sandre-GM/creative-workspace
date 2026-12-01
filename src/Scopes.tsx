@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { History, Layers, Plus } from "lucide-react";
 import { dailyScope } from "./dailyScope";
 import { manualItem, parseScope, type Draft } from "./scopeParser";
 
@@ -7,6 +8,12 @@ import type { Job } from "./JobState";
 import { requestLabels, SourcePicker, type RequestKind } from "./JobRequest";
 import { WorkHistory, type HistoryEntry } from "./WorkHistory";
 import { editScopeMembership, type ScopeMembership } from "./scopeMemberships";
+import { JobSourcePicker } from "./JobSourcePicker";
+import { Button } from "./ui/Button";
+import { Checkbox, FormField, Select, TextArea, TextInput } from "./ui/FormField";
+import { InlineAlert, LoadingIndicator } from "./ui/Feedback";
+import { Icon } from "./ui/Icon";
+import { Modal } from "./ui/Modal";
 type Row = Draft & { key: string };
 type Entry = {
   position: number;
@@ -40,15 +47,26 @@ export type ScopeDraft = {
   additions: Record<number, AdditionDraft>;
 };
 
-function DiscardDraft({ onDiscard }: { onDiscard: () => void }) {
+function DiscardDraft({ onDiscard, styled = false }: { onDiscard: () => void; styled?: boolean }) {
   const [confirming, setConfirming] = useState(false);
   return (
-    <div className="actions">
+    <div className={styled ? "flex flex-wrap items-center gap-2" : "actions"}>
       {confirming && <span role="status">¿Descartar este borrador?</span>}
-      <button type="button" className="secondary" onClick={() => setConfirming(!confirming)}>
-        {confirming ? "Conservar borrador" : "Descartar borrador"}
-      </button>
-      {confirming && <button type="button" onClick={onDiscard}>Descartar cambios</button>}
+      {styled ? (
+        <>
+          <Button variant="ghost" size="compact" onClick={() => setConfirming(!confirming)}>
+            {confirming ? "Conservar borrador" : "Descartar borrador"}
+          </Button>
+          {confirming && <Button variant="danger" size="compact" onClick={onDiscard}>Descartar cambios</Button>}
+        </>
+      ) : (
+        <>
+          <button type="button" className="secondary" onClick={() => setConfirming(!confirming)}>
+            {confirming ? "Conservar borrador" : "Descartar borrador"}
+          </button>
+          {confirming && <button type="button" onClick={onDiscard}>Descartar cambios</button>}
+        </>
+      )}
     </div>
   );
 }
@@ -99,7 +117,8 @@ export function Scopes({
   const [now, setNow] = useState(() => new Date());
   const { today } = dailyScope(history, now);
   const [composing, setComposing] = useState(false);
-  const panelTrigger = useRef<HTMLButtonElement | null>(null);
+  const panelTrigger = useRef<HTMLButtonElement>(null);
+  const formId = useId();
   const scopeInstructions = useRef<HTMLTextAreaElement>(null);
   const saving = useRef(false);
   const hasDraft = original.length > 0 || rows.length > 0;
@@ -116,16 +135,6 @@ export function Scopes({
       drafts.delete(client);
     }
   }, [drafts, client, hasDraft, original, rows, token, additions]);
-
-  useLayoutEffect(() => {
-    if (entry || !panelTrigger.current) return;
-    if (composing) {
-      scopeInstructions.current?.focus();
-    } else {
-      panelTrigger.current.focus();
-      panelTrigger.current = null;
-    }
-  }, [composing]);
 
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; warning: boolean } | null>(null);
@@ -341,201 +350,119 @@ export function Scopes({
   }
   return (
     <div className="contextualScopes">
-      {today.length > 0 && (
-        <section className="dailyScopeCard" aria-labelledby="daily-scope-heading" hidden={entry !== null}>
-          <h3 id="daily-scope-heading">Scopes del día <span>{today.length}</span></h3>
-          <ul>
-            {today.map((entry) => (
-              <li key={entry.id} data-daily-scope={entry.id}>
-                <div><strong>Scope #{entry.id}</strong> <span>{countJobs(entry)}</span></div>
-                <button
-                  type="button"
-                  className="secondary"
-                  aria-label={`Ver scope #${entry.id}`}
-                  onClick={(event) => openHistory(event.currentTarget, entry.id)}
-                >
-                  Ver scope
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      <div className="scopeActions" hidden={entry !== null}>
-        <button
-          type="button"
-          className="secondary"
-          aria-expanded={composing}
-          aria-controls="scope-composer"
-          onClick={(event) => {
-            panelTrigger.current = event.currentTarget;
-            setComposing(!composing);
-          }}
-        >
-          + Nuevo scope{hasDraft && " · Borrador"}
-        </button>
-        {(history.length > 0 || jobs.length > 0) && (
-          <button
-            type="button"
-            className="secondary"
-            onClick={(event) => openHistory(event.currentTarget)}
-          >
-            Historial de trabajo
-          </button>
-        )}
-      </div>
-      <section id="scope-composer" className="scopeComposer scopePanel" hidden={entry !== null || !composing} aria-label="Nuevo scope">
-        <fieldset disabled={busy || loading}>
-          <label htmlFor="instructions">Instrucciones originales</label>
-          <textarea
-            ref={scopeInstructions}
-            id="instructions"
-            rows={5}
-            maxLength={100000}
-            value={original}
-            placeholder={
-              "Prioridad 1: Ilustración editorial\nP2: Ajuste de portada"
-            }
-            onChange={(e) => setOriginal(e.target.value)}
-          />
-          <div className="actions">
-            <button
-              className="secondary"
-              disabled={!original.trim()}
-              onClick={() => {
-                if (rows.length) {
-                  setReplacePreview(true);
-                } else {
-                  analyze();
-                }
-              }}
-            >
-              Analizar instrucciones
-            </button>
-            <button
-              className="secondary"
-              disabled={rows.length >= 200}
-              onClick={() => setRows([...rows, row(manualItem())])}
-            >
-              Añadir elemento manual
-            </button>
-          </div>
-          {replacePreview && (
-            <div className="actions">
-              <span>
-                ¿Sustituir los elementos de la vista previa por el nuevo análisis?
-              </span>
-              <button onClick={analyze}>Sustituir vista previa</button>
-              <button
-                className="secondary"
-                onClick={() => setReplacePreview(false)}
-              >
-                Conservar edición
-              </button>
+      <div className="cw-ui grid gap-2 bg-transparent" hidden={entry !== null}>
+        {today.length > 0 && (
+          <section className="dailyScopeCard grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-cw-lg border border-cw-border-subtle bg-cw-surface-primary px-4 py-1.5" aria-labelledby="daily-scope-heading">
+            <Icon icon={Layers} className="text-cw-text-secondary" />
+            <div>
+              <h3 id="daily-scope-heading" className="flex items-center gap-2 text-cw-button">
+                Scopes del día <span className="text-cw-caption text-cw-text-secondary">{today.length}</span>
+              </h3>
+              <ul>
+                {today.map(scope => (
+                  <li key={scope.id} data-daily-scope={scope.id} className="flex flex-wrap items-center justify-between gap-x-3">
+                    <div className="text-cw-caption text-cw-text-secondary">Scope #{scope.id} · {countJobs(scope)}</div>
+                    <Button variant="ghost" size="compact" className="text-cw-brand-text" aria-label={`Ver scope #${scope.id}`}
+                      onClick={event => openHistory(event.currentTarget, scope.id)}>Ver scope →</Button>
+                  </li>
+                ))}
+              </ul>
             </div>
+          </section>
+        )}
+        <div className="scopeActions flex flex-wrap justify-between gap-2">
+          <Button ref={panelTrigger} icon={Plus} variant="outline" size="compact" aria-haspopup="dialog" aria-controls="scope-composer"
+            onClick={() => { setError(""); setComposing(true); }}>
+            Nuevo scope{hasDraft && " · Borrador"}
+          </Button>
+          {(history.length > 0 || jobs.length > 0) && (
+            <Button icon={History} variant="ghost" size="compact"
+              onClick={event => openHistory(event.currentTarget)}>Historial de trabajo</Button>
           )}
-          {rows.length > 0 && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void save();
-              }}
-            >
-              <h3>Vista previa editable</h3>
-              {rows.map((r, i) => {
-                return (
-                  <article key={r.key}>
-                    <div className="actions">
-                      <strong>Elemento {i + 1}</strong>
-                      <button
-                        type="button"
-                        className="secondary"
-                        onClick={() =>
-                          setRows(rows.filter((v) => v.key !== r.key))
-                        }
-                      >
-                        Quitar de la vista previa
-                      </button>
+        </div>
+        <Modal open={composing && !entry} id="scope-composer" className="scopeComposer" title="Nuevo scope" size="wide"
+          initialFocus={scopeInstructions} returnFocus={panelTrigger} canClose={!busy}
+          onRequestClose={() => { if (!saving.current) setComposing(false); }}
+          footer={
+            <>
+              {busy && <LoadingIndicator label="Guardando…" />}
+              <Button variant="outline" disabled={busy} onClick={() => setComposing(false)}>Cerrar</Button>
+              <Button type="submit" form={formId} variant="primary" loading={busy}
+                disabled={loading || !rows.length}>Guardar scope</Button>
+            </>
+          }>
+          {composing && (
+            <form id={formId} onSubmit={event => { event.preventDefault(); void save(); }}>
+              {error && <div className="mb-3"><InlineAlert title={error} tone="danger" urgent /></div>}
+              <fieldset disabled={busy || loading} className="grid items-start gap-4 min-[850px]:grid-cols-2">
+                <div className="grid min-w-0 gap-3">
+                  <FormField label="Instrucciones originales" id="instructions">
+                    {field => <TextArea {...field} ref={scopeInstructions} rows={8} maxLength={100000}
+                      value={original} onChange={event => setOriginal(event.target.value)} />}
+                  </FormField>
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="compact" variant="outline" disabled={!original.trim()}
+                      onClick={() => rows.length ? setReplacePreview(true) : analyze()}>Analizar instrucciones</Button>
+                    <Button size="compact" variant="ghost" disabled={rows.length >= 200}
+                      onClick={() => setRows([...rows, row(manualItem())])}>Añadir encargo</Button>
+                  </div>
+                  {replacePreview && (
+                    <div className="grid gap-2">
+                      <p>¿Sustituir los elementos de la vista previa por el nuevo análisis?</p>
+                      <div className="flex flex-wrap gap-2">
+                        <Button size="compact" variant="primary" onClick={analyze}>Sustituir vista previa</Button>
+                        <Button size="compact" variant="outline" onClick={() => setReplacePreview(false)}>Conservar edición</Button>
+                      </div>
                     </div>
-                    <label>
-                      Nombre
-                      <input
-                        required
-                        value={r.title}
-                        maxLength={r.folder ? 72 : 240}
-                        onChange={(e) => edit(r.key, { title: e.target.value })}
-                      />
-                    </label>
-                    <div className="actions">
-                      <label>
-                        Prioridad
-                        <input
-                          type="number"
-                          min="1"
-                          max="99"
-                          placeholder="Sin prioridad"
-                          value={r.priority ?? ""}
-                          onChange={(e) =>
-                            edit(r.key, {
-                              priority: e.target.value
-                                ? Number(e.target.value)
-                                : null,
-                            })
-                          }
-                        />
-                      </label>
-                      <label>
-                        Clasificación
-                        <select
-                          value={r.kind}
-                          onChange={(e) => {
-                            const kind = e.target.value as Draft["kind"];
-                            edit(r.key, {
-                              kind,
-                              folder: kind !== "linked",
-                              job: null,
-                            });
-                          }}
-                        >
-                          {Object.entries(requestLabels).map(([k,v]) => <option key={k} value={k}>{v}</option>)}
-                          <option value="linked">Incorporar encargo existente</option>
-                        </select>
-                      </label>
-                    </div>
-                    {r.kind === "new" ? (
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={r.folder}
-                          onChange={(e) =>
-                            edit(r.key, { folder: e.target.checked })
-                          }
-                        />{" "}
-                        Crear carpeta para el encargo
-                      </label>
-                    ) : (
-                      <SourcePicker key={r.kind} jobs={jobs} kind={r.kind} value={r.job} onChange={job => edit(r.key,{job})} />
-                    )}
-                  </article>
-                );
-              })}
-              <button disabled={busy}>
-                {busy ? "Guardando…" : "Guardar scope"}
-              </button>
+                  )}
+                  {hasDraft && <DiscardDraft styled onDiscard={() => { clearComposer(); setError(""); }} />}
+                </div>
+                <div className="grid min-w-0 gap-3">
+                  <h3 className="text-cw-heading">Encargos detectados{rows.length > 0 && ` · ${rows.length}`}</h3>
+                  {!rows.length && <p className="text-cw-text-secondary">Analiza las instrucciones o añade un encargo manualmente.</p>}
+                  {rows.map((item, index) => (
+                    <article key={item.key} className="scopeDraftRow grid min-w-0 gap-2 rounded-cw-md border border-cw-border-subtle bg-cw-surface-primary p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <strong>Encargo {index + 1}</strong>
+                        <Button variant="ghost" size="compact"
+                          onClick={() => setRows(rows.filter(row => row.key !== item.key))}>Quitar del borrador</Button>
+                      </div>
+                      <FormField label="Nombre" required>
+                        {field => <TextInput {...field} value={item.title} maxLength={item.folder ? 72 : 240}
+                          onChange={event => edit(item.key, { title: event.target.value })} />}
+                      </FormField>
+                      <div className="grid gap-2 min-[850px]:grid-cols-[minmax(80px,1fr)_minmax(0,2fr)]">
+                        <FormField label="Prioridad">
+                          {field => <TextInput {...field} type="number" min={1} max={99} value={item.priority ?? ""}
+                            onChange={event => edit(item.key, { priority: event.target.value ? Number(event.target.value) : null })} />}
+                        </FormField>
+                        <FormField label="Tipo de solicitud">
+                          {field => <Select {...field} value={item.kind} onChange={event => {
+                            const kind = event.target.value as Draft["kind"];
+                            edit(item.key, { kind, folder: kind !== "linked", job: null });
+                          }}>
+                            {Object.entries(requestLabels).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
+                            <option value="linked">Incorporar encargo existente</option>
+                          </Select>}
+                        </FormField>
+                      </div>
+                      {item.kind === "new" ? (
+                        <Checkbox checked={item.folder} onChange={event => edit(item.key, { folder: event.target.checked })}>
+                          Crear carpeta para el encargo
+                        </Checkbox>
+                      ) : (
+                        <JobSourcePicker key={item.kind} jobs={jobs} kind={item.kind} value={item.job}
+                          onChange={job => edit(item.key, { job })} />
+                      )}
+                    </article>
+                  ))}
+                </div>
+              </fieldset>
             </form>
           )}
-          {hasDraft && <DiscardDraft onDiscard={() => {
-            clearComposer();
-            setError("");
-          }} />}
-        </fieldset>
-        <button type="button" className="secondary" onClick={() => setComposing(false)}>Ocultar formulario</button>
-      </section>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
+        </Modal>
+      </div>
+      {error && !composing && <p className="error" role="alert">{error}</p>}
       <div className={notice ? "scopeNotice" : "sr-only"}>
         <span role="status">{notice?.text}</span>
         {notice?.warning && (

@@ -90,3 +90,7 @@ La ficha del encargo y Archivos del cliente comparten el diálogo de revisión. 
 La investigación de selección nativa acreditó la resolución exacta de un elemento por el Shell y la identidad de la raíz y los objetos en una sesión de laboratorio. Los handles protegieron los objetos existentes frente a las aperturas probadas para escritura o renombrado. Otro hilo pudo crear nuevas entradas en el árbol fijado antes de entregar la selección. Se conservan el informe y la regresión de esa prueba. [Viabilidad de la selección individual](poc-0.5-g3-c.md)
 
 G3-B2/B3 conserva el diario simulado con persistencia durable y reconciliación tras interrupciones. Si se retoma la asistencia nativa, una futura migración deberá distinguir sus registros de los simulados. El reciclaje directo, las operaciones múltiples, los permisos específicos y la restauración acreditable quedan como líneas de investigación. [Diario de asistencia](poc-0.5-g3-b2-b3.md)
+
+## Backlog post-MVP
+
+- **Notificaciones flotantes transversales.** Las confirmaciones breves desaparecen automáticamente y admiten cierre manual. El sistema anuncia los mensajes a tecnologías de asistencia sin desplazar el foco y permite cerrar con teclado mediante un control con nombre accesible. Las incidencias relevantes permanecen disponibles hasta que se resuelvan o se cierren expresamente.

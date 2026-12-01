@@ -1,5 +1,7 @@
+import { Archive, Circle, CircleCheck, CirclePlay, Clock3, MessageSquare, Package, Trash2 } from "lucide-react";
 import { availabilityLabels, deliveryLabels, productionLabels, type Job } from "./JobState";
 import { deriveJobContext, type JobContext } from "./jobContext";
+import { Icon } from "./ui/Icon";
 
 const situationLabels = {
   ...productionLabels,
@@ -15,18 +17,37 @@ const localLabels = {
   creationError: "Error al crear la carpeta",
 };
 
-export function JobSituation({ context }: { context: JobContext }) {
+const situationVisuals = {
+  pending: [Circle, "text-cw-status-neutral"],
+  active: [CirclePlay, "text-cw-status-progress"],
+  review: [MessageSquare, "text-cw-status-review"],
+  waiting: [Clock3, "text-cw-status-warning"],
+  finished: [CircleCheck, "text-cw-status-success"],
+  needsDelivery: [Package, "text-cw-status-warning"],
+  needsVerification: [Clock3, "text-cw-status-warning"],
+  remainingVerifications: [Clock3, "text-cw-status-warning"],
+  closed: [CircleCheck, "text-cw-status-success"],
+} as const;
+
+export function JobSituation({ context, illustrated = false }: { context: JobContext; illustrated?: boolean }) {
   const label = situationLabels[context.situation];
+  const [symbol, color] = situationVisuals[context.situation];
   return (
     <div className="jobSituation">
       {context.administrative ? (
         <>
-          <strong data-lifecycle={context.administrative}>
+          <strong data-lifecycle={context.administrative} className={illustrated ? "jobSituationLabel" : undefined}>
+            {illustrated && <Icon icon={context.administrative === "archived" ? Archive : Trash2} size={16} />}
             {context.administrative === "archived" ? "Archivado" : "Papelera administrativa"}
           </strong>
           <small>Situación registrada · {label}</small>
         </>
-      ) : <strong>{label}</strong>}
+      ) : (
+        <strong className={illustrated ? `jobSituationLabel ${color}` : undefined}>
+          {illustrated && <Icon icon={symbol} size={16} />}
+          {label}
+        </strong>
+      )}
     </div>
   );
 }

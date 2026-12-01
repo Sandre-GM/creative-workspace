@@ -1,7 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { Plus } from "lucide-react";
 import { dailyScope } from "./dailyScope";
-import { SourcePicker, requestLabels, type RequestKind } from "./JobRequest";
+import { requestLabels, type RequestKind } from "./JobRequest";
+import { JobSourcePicker } from "./JobSourcePicker";
+import { Button } from "./ui/Button";
+import { FormField, Select, TextArea, TextInput } from "./ui/FormField";
+import { LoadingIndicator } from "./ui/Feedback";
+import { Modal } from "./ui/Modal";
 import type { Job } from "./JobState";
 import type { Scope } from "./Scopes";
 
@@ -28,7 +34,7 @@ export function JobCreate({
   const preferredScope = useRef<string | null>(null);
   const token = useRef("");
   const inFlight = useRef(false);
-  const dialog = useRef<HTMLDialogElement>(null);
+  const formId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const errorNotice = useRef<HTMLParagraphElement>(null);
@@ -44,16 +50,6 @@ export function JobCreate({
     if (!open) return;
     const id = setInterval(() => setNow(new Date()), 30000);
     return () => clearInterval(id);
-  }, [open]);
-
-  useLayoutEffect(() => {
-    if (open) {
-      dialog.current?.showModal();
-      nameInput.current?.focus();
-    } else if (dialog.current?.open) {
-      dialog.current.close();
-      trigger.current?.focus({ preventScroll: true });
-    }
   }, [open]);
 
   useLayoutEffect(() => {
@@ -121,84 +117,64 @@ export function JobCreate({
 
   return (
     <>
-      <button ref={trigger} type="button" aria-haspopup="dialog" disabled={disabled} onClick={start}>
+      <Button ref={trigger} icon={Plus} variant="primary" aria-haspopup="dialog" disabled={disabled} onClick={start}>
         Nuevo encargo
-      </button>
-      <dialog
-        ref={dialog}
-        className="jobCreateDialog"
-        aria-labelledby="job-create-title"
-        onCancel={(event) => {
-          event.preventDefault();
-          cancel();
-        }}
-      >
-        {open && (
+      </Button>
+      <Modal open={open} size="compact" title="Nuevo encargo" className="jobCreateDialog"
+        canClose={!saving} initialFocus={nameInput} returnFocus={trigger} onRequestClose={cancel}
+        footer={
           <>
-            <h2 id="job-create-title">Nuevo encargo</h2>
-            <form onSubmit={submit}>
-              <fieldset disabled={saving}>
-                <label>
-                  Nombre del encargo
-                  <input
-                    ref={nameInput}
-                    required
-                    maxLength={72}
-                    value={name}
-                    placeholder="Cartel de temporada"
-                    onChange={(event) => setName(event.target.value)}
-                  />
-                </label>
-                <details open={optionsOpen} onToggle={(event) => setOptionsOpen(event.currentTarget.open)}>
-                  <summary>Opciones de registro · {destinationLabel}</summary>
-                  <label>
-                    Tipo de solicitud
-                    <select value={kind} onChange={(event) => {
+            {saving && <LoadingIndicator label="Registrando encargo…" />}
+            <Button variant="outline" disabled={saving} onClick={cancel}>Cancelar</Button>
+            <Button type="submit" form={formId} variant="primary" loading={saving} disabled={!destination}>
+              Registrar encargo
+            </Button>
+          </>
+        }>
+        {open && (
+          <form id={formId} onSubmit={submit}>
+            <fieldset disabled={saving} className="grid gap-4">
+              <FormField label="Nombre del encargo" required>
+                {field => <TextInput {...field} ref={nameInput} maxLength={72} value={name}
+                  onChange={event => setName(event.target.value)} />}
+              </FormField>
+              <details className="rounded-cw-md border border-cw-border-subtle p-3" open={optionsOpen}
+                onToggle={event => setOptionsOpen(event.currentTarget.open)}>
+                <summary className="cursor-pointer text-cw-label">Opciones de registro · {destinationLabel}</summary>
+                <div className="mt-3 grid gap-3">
+                  <FormField label="Tipo de solicitud">
+                    {field => <Select {...field} value={kind} onChange={event => {
                       setKind(event.target.value as RequestKind);
                       setSource(null);
                     }}>
-                      {Object.entries(requestLabels).map(([value, label]) => (
-                        <option key={value} value={value}>{label}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Scope del encargo
-                    <select required value={destination} onChange={(event) => setSelection(event.target.value)}>
+                      {Object.entries(requestLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </Select>}
+                  </FormField>
+                  <FormField label="Scope del encargo" required>
+                    {field => <Select {...field} value={destination} onChange={event => setSelection(event.target.value)}>
                       <option value="" disabled>Elige un scope o registro independiente</option>
                       <option value="independent">Encargo independiente</option>
-                      {scopes.map((scope) => (
-                        <option key={scope.id} value={scope.id}>
-                          Scope #{scope.id} · {new Date(scope.created).toLocaleDateString("es-MX")}
-                          {today.some((item) => item.id === scope.id) ? " · Hoy" : ""}
-                        </option>
-                      ))}
+                      {scopes.map(scope => <option key={scope.id} value={scope.id}>
+                        Scope #{scope.id} · {new Date(scope.created).toLocaleDateString("es-MX")}
+                        {today.some(item => item.id === scope.id) ? " · Hoy" : ""}
+                      </option>)}
                       <option value="new">Crear un scope nuevo</option>
-                    </select>
-                  </label>
+                    </Select>}
+                  </FormField>
                   {destination === "new" && (
-                    <label>
-                      Instrucciones originales del scope
-                      <textarea
-                        maxLength={100000}
-                        value={instructions}
-                        onChange={(event) => setInstructions(event.target.value)}
-                      />
-                    </label>
+                    <FormField label="Instrucciones originales del scope">
+                      {field => <TextArea {...field} maxLength={100000} value={instructions}
+                        onChange={event => setInstructions(event.target.value)} />}
+                    </FormField>
                   )}
-                </details>
-                {kind !== "new" && <SourcePicker key={kind} jobs={jobs} kind={kind} value={source} onChange={setSource} />}
-                <div className="actions">
-                  <button type="submit" disabled={!destination}>Registrar encargo</button>
-                  <button type="button" className="secondary" onClick={cancel}>Cancelar</button>
                 </div>
-              </fieldset>
-              {saving && <p role="status">Registrando encargo…</p>}
-              {error && <p ref={errorNotice} tabIndex={-1} className="error" role="alert">{error}</p>}
-            </form>
-          </>
+              </details>
+              {kind !== "new" && <JobSourcePicker key={kind} jobs={jobs} kind={kind} value={source} onChange={setSource} />}
+            </fieldset>
+            {error && <p ref={errorNotice} tabIndex={-1} className="mt-3 text-cw-status-danger" role="alert">{error}</p>}
+          </form>
         )}
-      </dialog>
+      </Modal>
     </>
   );
 }

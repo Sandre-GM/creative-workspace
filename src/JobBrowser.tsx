@@ -1,4 +1,5 @@
-import { useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { FolderOpen, LayoutGrid, Link, List, Search, SlidersHorizontal } from "lucide-react";
 import { openDelivery, openJobFolder } from "./JobAccess";
 import {
   availabilityLabels,
@@ -9,6 +10,9 @@ import { deriveJobContext } from "./jobContext";
 import { JobContextNotices, JobCurrentDelivery, JobLocalContext, JobSituation } from "./JobContextView";
 import { defaults, pagination, selectJobs, type Filters } from "./jobFilters";
 import type { Scope } from "./Scopes";
+import { Button, IconButton } from "./ui/Button";
+import { Checkbox, FormField, Select, TextInput } from "./ui/FormField";
+import { Icon } from "./ui/Icon";
 
 const lifecycleLabels = {
   current: "Vigente",
@@ -44,17 +48,16 @@ function Filter({
   onChange: (v: string) => void;
 }) {
   return (
-    <label>
-      {label}
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
+    <FormField label={label}>
+      {field => <Select {...field} value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="">Cualquiera</option>
         {Object.entries(choices).map(([v, text]) => (
           <option key={v} value={v}>
             {text}
           </option>
         ))}
-      </select>
-    </label>
+      </Select>}
+    </FormField>
   );
 }
 export function JobBrowser({
@@ -65,6 +68,9 @@ export function JobBrowser({
   retry,
   restore,
   onError,
+  hidden,
+  context,
+  headerAction,
 }: {
   jobs: Job[];
   scopes: Scope[];
@@ -73,6 +79,9 @@ export function JobBrowser({
   restore: (id: number) => void;
   retry: (id: number) => void;
   onError: (s: string) => void;
+  hidden: boolean;
+  context: ReactNode;
+  headerAction: ReactNode;
 }) {
   const [filters, setFilters] = useState(defaults);
   const [requested, setPage] = useState(1);
@@ -146,19 +155,40 @@ export function JobBrowser({
     void task.catch((e) => onError(String(e)));
   }
   return (
-    <div>
-      <div className="actions jobViews">
+    <div className="jobBrowser">
+      <div className="jobSectionHeading cw-ui mb-3 flex flex-wrap items-center gap-3 bg-transparent" hidden={hidden}>
+        <h2 id="jobs-heading" tabIndex={-1} className="me-auto text-cw-page">Encargos</h2>
+        <div className="jobSearch min-w-0 basis-72">
+          <FormField label={<span className="sr-only">Buscar encargos por nombre, fecha o ID</span>}>
+            {binding => (
+              <div className="relative">
+                <Icon icon={Search} size={16} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-cw-text-secondary" />
+                <TextInput {...binding} type="search" className="rounded-cw-full ps-9"
+                  placeholder="Buscar encargos…" value={filters.query}
+                  onChange={event => field("query", event.target.value)} />
+              </div>
+            )}
+          </FormField>
+        </div>
+        {headerAction}
+      </div>
+      {context}
+      <div className="cw-ui grid gap-3 bg-transparent" hidden={hidden}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="jobViews flex flex-wrap items-center gap-2">
         {viewGroups.map(({ label, views }) => (
           <div
             key={label}
-            className="jobViewGroup"
+            className="jobViewGroup flex flex-wrap gap-1 rounded-cw-full bg-cw-surface-secondary p-1"
             role="group"
             aria-label={label}
           >
             {views.map(([view, title]) => (
-              <button
+              <Button
                 key={view}
-                className={filters.view === view ? "" : "secondary"}
+                variant="ghost"
+                size="compact"
+                className="aria-pressed:bg-cw-surface-selected"
                 aria-pressed={filters.view === view}
                 onClick={() => {
                   setFilters((old) => ({ ...old, view, lifecycle: "" }));
@@ -166,35 +196,28 @@ export function JobBrowser({
                 }}
               >
                 {title}
-              </button>
+              </Button>
             ))}
           </div>
         ))}
-        <button
-          className="secondary layoutSwitch"
-          aria-pressed={compact}
-          onClick={() => setCompact(!compact)}
-        >
-          {compact ? "Ver tarjetas" : "Ver lista compacta"}
-        </button>
-      </div>
-      <div className="jobControls">
-        <label className="jobSearch">
-          Buscar encargos por nombre, fecha o ID
-          <input
-            type="search"
-            value={filters.query}
-            onChange={(e) => field("query", e.target.value)}
-          />
-        </label>
-        <button
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div role="group" aria-label="Presentación de encargos" className="flex gap-1 rounded-cw-full bg-cw-surface-secondary p-1">
+            <IconButton icon={LayoutGrid} label="Ver tarjetas" aria-pressed={!compact}
+              className="aria-pressed:bg-cw-surface-selected" onClick={() => setCompact(false)} />
+            <IconButton icon={List} label="Ver lista compacta" aria-pressed={compact}
+              className="aria-pressed:bg-cw-surface-selected" onClick={() => setCompact(true)} />
+          </div>
+        <Button
           ref={filterButton}
-          type="button"
-          className="secondary jobFilterTrigger"
+          variant="outline"
+          size="compact"
+          icon={SlidersHorizontal}
+          className="jobFilterTrigger"
           popoverTarget={panelId}
         >
           Filtros{activeFilters.length > 0 && ` (${activeFilters.length})`}
-        </button>
+        </Button>
         <div
           id={panelId}
           className="jobFilterPanel"
@@ -212,52 +235,49 @@ export function JobBrowser({
                 onChange={(value) => field(key, value)}
               />
             ))}
-            <label>
-              Desde
-              <input
+            <FormField label="Desde">
+              {binding => <TextInput {...binding}
                 type="date"
                 value={filters.from}
                 max={filters.to || undefined}
                 onChange={(e) => field("from", e.target.value)}
-              />
-            </label>
-            <label>
-              Hasta
-              <input
+              />}
+            </FormField>
+            <FormField label="Hasta">
+              {binding => <TextInput {...binding}
                 type="date"
                 value={filters.to}
                 min={filters.from || undefined}
                 onChange={(e) => field("to", e.target.value)}
-              />
-            </label>
-            <label className="jobCleanupFilter">
-              <input
-                type="checkbox"
+              />}
+            </FormField>
+            <div className="jobCleanupFilter">
+              <Checkbox
                 checked={filters.cleanup}
                 onChange={(e) => field("cleanup", e.target.checked)}
-              />{" "}
-              Marcados para revisar limpieza
-            </label>
+              >Marcados para revisar limpieza</Checkbox>
+            </div>
           </div>
-          <button
-            type="button"
-            className="secondary"
+          <Button
+            variant="outline"
+            size="compact"
             onClick={() => {
               setFilters(({ view, query }) => ({ ...defaults, view, query }));
               setPage(1);
             }}
           >
             Restablecer filtros
-          </button>
+          </Button>
         </div>
+      </div>
       </div>
       {activeFilters.length > 0 && (
         <ul className="activeJobFilters" aria-label="Filtros activos">
           {activeFilters.map(({ key, label }) => (
             <li key={key}>
-              <button
-                type="button"
-                className="secondary"
+              <Button
+                variant="secondary"
+                size="compact"
                 aria-label={`Quitar filtro ${label}`}
                 onClick={() => {
                   field(key, defaults[key]);
@@ -265,12 +285,12 @@ export function JobBrowser({
                 }}
               >
                 {label} <span aria-hidden="true">×</span>
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
       )}
-      <p className="path" role="status">
+      <p className="text-cw-caption text-cw-text-secondary" role="status">
         {filtered.length > 0
           ? `${filtered.length} ${filtered.length === 1 ? "encargo" : "encargos"} · Página ${page} de ${pages}`
           : hasCriteria
@@ -283,56 +303,62 @@ export function JobBrowser({
           return (
             <article
               key={j.id}
-              className="jobcard"
+              className="jobcard min-w-0 rounded-cw-lg border border-cw-border-subtle bg-cw-surface-primary p-4"
               data-production={j.production}
             >
-              <div className="jobhead">
-                <button
-                  id={"job-" + j.id}
-                  className="jobtitle"
-                  onClick={() => open(j.id)}
-                >
-                  {j.name}
-                </button>
-                <p className="path">
-                  #{j.id} · {j.day}
-                  {j.priority && <> · <strong>P{j.priority}</strong></>}
-                </p>
-              </div>
-              <JobSituation context={context} />
-              <JobCurrentDelivery delivery={context.delivery} />
-              <JobLocalContext local={context.local} />
-              <JobContextNotices context={context} />
-              <div className="actions jobactions">
-                {j.lifecycle !== "current" && (
-                  <button className="secondary" onClick={() => restore(j.id)}>
-                    Restaurar
+              <div className="jobcard-content">
+                <div className="jobhead">
+                  <button
+                    id={"job-" + j.id}
+                    className="jobtitle cursor-pointer text-cw-subheading"
+                    onClick={() => open(j.id)}
+                  >
+                    {j.name}
                   </button>
+                  <p className="jobmeta text-cw-caption text-cw-text-secondary">
+                    #{j.id} · {j.day}
+                    {j.priority && <> · <strong>P{j.priority}</strong></>}
+                  </p>
+                </div>
+                <JobCurrentDelivery delivery={context.delivery} />
+                <JobSituation context={context} illustrated />
+                <JobLocalContext local={context.local} />
+                <JobContextNotices context={context} />
+              </div>
+              <div className="jobactions flex flex-wrap items-center gap-2">
+                {j.lifecycle !== "current" && (
+                  <Button size="compact" variant="outline" onClick={() => restore(j.id)}>
+                    Restaurar
+                  </Button>
                 )}
                 {j.folder && j.availability === "available" && (
-                  <button
-                    className="secondary"
+                  <Button
+                    icon={FolderOpen}
+                    size="compact"
+                    variant="secondary"
                     onClick={() => action(openJobFolder(client, j.id))}
                   >
                     Abrir carpeta
-                  </button>
+                  </Button>
                 )}
                 {j.link_id && (
                   <div className="jobDeliveryAccess">
-                    <button
-                      className="secondary"
+                    <Button
+                      icon={Link}
+                      size="compact"
+                      variant="outline"
                       onClick={() => action(openDelivery(client, j.id, j.link_id!))}
                     >
                       Abrir último enlace registrado
-                    </button>
+                    </Button>
                     {context.local.kind === "missing" && <small>Consultar para intentar recuperar archivos</small>}
                   </div>
                 )}
                 {j.lifecycle === "current" &&
                   ["error", "pending"].includes(j.status) && (
-                    <button className="secondary" onClick={() => retry(j.id)}>
+                    <Button size="compact" variant="outline" onClick={() => retry(j.id)}>
                       Reintentar carpeta
-                    </button>
+                    </Button>
                   )}
               </div>
             </article>
@@ -340,15 +366,16 @@ export function JobBrowser({
         })}
       </div>
       {pages > 1 && (
-        <div className="actions">
-          <button disabled={page <= 1} onClick={() => setPage(page - 1)}>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="compact" disabled={page <= 1} onClick={() => setPage(page - 1)}>
             Anterior
-          </button>
-          <button disabled={page >= pages} onClick={() => setPage(page + 1)}>
+          </Button>
+          <Button variant="outline" size="compact" disabled={page >= pages} onClick={() => setPage(page + 1)}>
             Siguiente
-          </button>
+          </Button>
         </div>
       )}
+      </div>
     </div>
   );
 }

@@ -74,7 +74,7 @@ async function exercise() {
     throw Error("Tiempo agotado: " + label);
   };
   const byText = (root, selector, text) => [...root.querySelectorAll(selector)]
-    .find((node) => node.checkVisibility() && node.textContent.trim() === text);
+    .find((node) => node.checkVisibility() && (node.textContent.trim() === text || node.getAttribute("aria-label") === text));
   const click = async (text, root = document, selector = "button") =>
     (await wait(() => byText(root, selector, text), text)).click();
   const card = (id) => document.getElementById("job-" + id)?.closest(".jobcard");
@@ -90,14 +90,20 @@ async function exercise() {
     await wait(() => card(1), "tarjeta de fecha anterior en Por atender");
     assert(text(card(1), ".jobSituation strong") === "Pendiente de entrega" &&
       text(card(1), ".jobCurrentDelivery") === "Revisión #12 · Sin entregar" &&
-      text(card(1), ".jobhead .path strong") === "P2" &&
+      text(card(1), ".jobmeta strong") === "P2" &&
       text(card(1), ".jobLocalContext[data-warning]") === "Ruta no encontrada",
       "El antecedente, la fecha o la prioridad alteraron la tarjeta vigente");
     const cardSummary = summary(card(1));
     const top = card(1).querySelector(".jobCurrentDelivery").getBoundingClientRect();
-    const heading = card(1).querySelector(".jobhead").getBoundingClientRect();
-    assert(top.left >= heading.right - 1 && Math.abs(top.top - heading.top) <= 1, "Entrega fuera de la esquina superior derecha");
-    assert(getComputedStyle(card(1)).borderTopWidth === "4px", "Falta la franja superior");
+    const meta = card(1).querySelector(".jobmeta").getBoundingClientRect();
+    const title = card(1).querySelector(".jobtitle");
+    assert(top.left >= meta.right - 1 && Math.abs((top.top + top.bottom) - (meta.top + meta.bottom)) <= 2 &&
+      title.getBoundingClientRect().top >= Math.max(top.bottom, meta.bottom) &&
+      getComputedStyle(title).textDecorationLine === "none", "Jerarquía incorrecta en la tarjeta");
+    assert(card(1).querySelector(".jobSituation svg[aria-hidden='true']") &&
+      getComputedStyle(card(1).querySelector(".jobSituation strong")).color === "rgb(141, 88, 10)",
+      "Falta el indicador semántico");
+    assert(Math.abs(parseFloat(getComputedStyle(card(1)).borderTopWidth) - 3) < 1 / devicePixelRatio, "Falta la franja superior");
     assert(card(8).querySelectorAll("[data-warning]").length === 3, "Se ocultaron advertencias simultáneas");
     fit();
 
@@ -107,7 +113,7 @@ async function exercise() {
       const left = (id) => card(id).querySelector(selector).getBoundingClientRect().left;
       assert(Math.abs(left(1) - left(2)) <= 1, "Columna desalineada: " + selector);
     }
-    assert(getComputedStyle(card(1)).borderLeftWidth === "4px", "Falta la franja izquierda");
+    assert(Math.abs(parseFloat(getComputedStyle(card(1)).borderLeftWidth) - 4) < 1 / devicePixelRatio, "Falta la franja izquierda");
     assert(text(card(6), ".jobLocalContext") === "Creación de carpeta pendiente" &&
       text(card(7), ".jobLocalContext") === "Sin carpeta vinculada" &&
       !card(7).querySelector("[data-warning]"), "Creación pendiente o falta de vínculo confundidas");

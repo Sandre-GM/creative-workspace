@@ -252,7 +252,7 @@ async function exercise() {
   const visible = (e) => e.getClientRects().length > 0 && e.checkVisibility();
   const find = (selector, text) =>
     [...document.querySelectorAll(selector)].find(
-      (e) => visible(e) && e.textContent.includes(text),
+      (e) => visible(e) && (e.textContent.includes(text) || e.getAttribute("aria-label")?.includes(text)),
     );
   const wait = async (f, description = String(f)) => {
     for (let i = 0; i < 100; i++) {
@@ -277,8 +277,10 @@ async function exercise() {
     select.dispatchEvent(new Event("change", { bubbles: true }));
   };
   const panel = () => document.querySelector(".jobFilterPanel:popover-open");
-  const control = (label, selector = "select") =>
-    find(".jobFilterPanel label", label)?.querySelector(selector);
+  const control = (label, selector = "select") => {
+    const field = find(".jobFilterPanel label", label);
+    return field?.control?.matches(selector) ? field.control : field?.querySelector(selector);
+  };
   const chip = (label) => find(".activeJobFilters button", label);
   const matchOnly = (name) =>
     document.querySelectorAll(".jobcard").length === 1 && find(".jobtitle", name);
@@ -317,13 +319,10 @@ async function exercise() {
     await wait(() => find(".jobtitle", "Portada"));
     await button("Ver tarjetas");
     await wait(() => find(".jobgrid", "Portada"));
-    const input = document.querySelector("input[type=search]"),
-      range = document.createRange();
-    range.selectNodeContents(input.parentElement.firstChild);
-    if (
-      input.getBoundingClientRect().top < range.getBoundingClientRect().bottom
-    )
-      throw Error("Buscador superpuesto");
+    const input = document.querySelector(".jobSearch input[type=search]");
+    if (!input.labels[0]?.textContent.includes("Buscar encargos")) throw Error("El buscador carece de etiqueta");
+    if (Math.abs(parseFloat(getComputedStyle(document.querySelector(".jobgrid .jobcard")).borderTopWidth) - 3) >= 1 / devicePixelRatio)
+      throw Error("Franja de producción incorrecta en tarjetas");
 
     for (const [query, name] of [["otono", "Portada de otoño"], ["03-15-2", "Estudio 600"], ["#600", "Estudio 600"]]) {
       setInput(input, query);
@@ -442,7 +441,7 @@ async function exercise() {
     const heading = document.querySelector(".jobSectionHeading");
     if (!heading.nextElementSibling?.contains(dailyCard()) || dailyCard().nextElementSibling !== scopeActions ||
         dailyCard().querySelector("h3 span").textContent !== "1" || !dailyScopeRow(7).textContent.includes("1 encargo") ||
-        !createScopeButton.textContent.includes("+ Nuevo scope") || !browseScopesButton.textContent.includes("Historial de trabajo") ||
+        !createScopeButton.textContent.includes("Nuevo scope") || !browseScopesButton.textContent.includes("Historial de trabajo") ||
         createScopeButton.getBoundingClientRect().right >= browseScopesButton.getBoundingClientRect().left)
       throw Error("La tarjeta o las acciones de scopes no respetan la distribución");
     await button("Todos");
@@ -537,8 +536,21 @@ async function exercise() {
       if (document.activeElement !== title) throw Error("El diálogo no enfocó el nombre");
       return { dialog, title, form: dialog.querySelector("form") };
     };
-    const createControl = (label, selector = "select") =>
-      find(".jobCreateDialog label", label)?.querySelector(selector);
+    const createControl = (label, selector = "select") => {
+      const field = find(".jobCreateDialog label", label)?.control;
+      return field?.matches(selector) ? field : null;
+    };
+    const chooseOrigin = async (origin, query, keyboard = false) => {
+      setInput(origin, query);
+      const list = document.getElementById(origin.getAttribute("aria-controls"));
+      const option = await wait(() => [...list.querySelectorAll('[role="option"]')].find(item => !item.hasAttribute("aria-disabled")));
+      if (keyboard) {
+        origin.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+        await wait(() => origin.hasAttribute("aria-activedescendant"));
+        origin.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      } else option.click();
+      await wait(() => origin.getAttribute("aria-expanded") === "false");
+    };
     const expand = (dialog) => dialog.querySelector("summary").click();
     const closed = () => !createDialog() && document.activeElement === launcher;
     const { calls } = window.creation;
@@ -575,9 +587,10 @@ async function exercise() {
     setInput(adjustment.title, "Ajuste ficticio");
     adjustment.form.requestSubmit();
     if (calls.length !== 1) throw Error("Se aceptó un ajuste sin origen");
-    const origin = createControl("Trabajo de origen");
-    if (origin.querySelector('option[value="1"]')) throw Error("El ajuste admite un origen abierto");
-    change(origin, "650");
+    const origin = createControl("Trabajo de origen", "input");
+    setInput(origin, "#1");
+    await wait(() => find('[role="option"][aria-disabled="true"]', "Sin coincidencias"));
+    await chooseOrigin(origin, "#650", true);
     adjustment.form.requestSubmit();
     adjustment.form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await wait(() => window.creation.release);
@@ -587,7 +600,7 @@ async function exercise() {
     if (!createDialog()) throw Error("Escape cerró un alta en curso");
     window.creation.release();
     await wait(() => find(".jobCreateDialog [role=alert]", "Fallo recuperable ficticio"));
-    if (adjustment.title.value !== "Ajuste ficticio" || origin.value !== "650" ||
+    if (adjustment.title.value !== "Ajuste ficticio" || !origin.value.endsWith("#650") ||
         createControl("Scope del encargo").value !== "7" || createControl("Tipo de solicitud").value !== "adjustment")
       throw Error("El error perdió datos del formulario");
     adjustment.form.requestSubmit();
@@ -603,11 +616,13 @@ async function exercise() {
     expand(derived.dialog);
     if (createControl("Scope del encargo").value !== "7") throw Error("Se perdió la elección previa del alcance");
     change(createControl("Tipo de solicitud"), "based_on");
-    change(createControl("Trabajo de origen"), "1");
+    change(createControl("Scope del encargo"), "independent");
+    await chooseOrigin(createControl("Trabajo de origen", "input"), "otono");
+    if (createControl("Scope del encargo").value !== "independent") throw Error("El origen cambió el encargo independiente");
     setInput(derived.title, "Adaptación ficticia");
     derived.form.requestSubmit();
     await wait(() => closed() && find(".jobtitle", "Adaptación ficticia"));
-    if (calls[3].scope !== 7 || calls[3].input.relation.kind !== "based_on" || calls[3].input.relation.source !== 1)
+    if (calls[3].scope !== null || calls[3].input.relation.kind !== "based_on" || calls[3].input.relation.source !== 1)
       throw Error("Se perdió la relación de origen en el encargo derivado");
 
     const newScope = await openCreate();
@@ -624,7 +639,7 @@ async function exercise() {
         !find(".feedback", "Carpeta pendiente, aviso ficticio"))
       throw Error("El alta de scope nuevo perdió datos o avisos");
     const ambiguous = await openCreate();
-    if (createControl("Scope del encargo").value !== "" || !ambiguous.form.querySelector('button[type="submit"]').disabled)
+    if (createControl("Scope del encargo").value !== "" || !ambiguous.dialog.querySelector('button[type="submit"]').disabled)
       throw Error("Se seleccionó un scope del día ambiguo");
     ambiguous.dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
     await wait(closed);
@@ -649,7 +664,7 @@ async function exercise() {
     await button("Volver al listado de encargos");
 
     const composer = scopeComposer();
-    await button("+ Nuevo scope");
+    await button("Nuevo scope");
     const instructionsScope = composer.querySelector("textarea");
     const brief = "Prioridad 2: Ilustración ficticia";
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(instructionsScope, brief);
@@ -659,30 +674,32 @@ async function exercise() {
     setInput(preview.querySelector("input"), "Ilustración editada");
     await button("Analizar instrucciones");
     await button("Conservar edición");
-    await button("Añadir elemento manual");
+    await button("Añadir encargo");
     await wait(() => preview.querySelectorAll("article").length === 2);
     const manual = preview.querySelectorAll("article")[1];
     setInput(manual.querySelector("input"), "Vínculo manual");
     change(manual.querySelector("select"), "linked");
-    change(manual.querySelectorAll("select")[1], "1");
+    await chooseOrigin(manual.querySelector('[role="combobox"]'), "otono");
     await button("Descartar borrador");
     await button("Conservar borrador");
-    await button("Ocultar formulario");
-    await wait(() => composer.hidden && document.activeElement === createScopeButton);
-    await button("+ Nuevo scope");
+    (await wait(() => find("#scope-composer footer button", "Cerrar"))).click();
+    await wait(() => !composer.open && document.activeElement === createScopeButton);
     await button("Archivos");
     await button("Encargos");
-    if (composer.querySelector("textarea").value !== brief || preview.querySelector("input").value !== "Ilustración editada")
+    await button("Nuevo scope · Borrador");
+    if (composer.querySelector("textarea").value !== brief || composer.querySelector("form input").value !== "Ilustración editada")
       throw Error("La navegación interna perdió el borrador");
+    composer.dispatchEvent(new Event("cancel", { cancelable: true }));
+    await wait(() => !composer.open && document.activeElement === createScopeButton);
 
     await button("Cliente histórico");
     await button("Historial de trabajo");
     await button("Por scope");
     await wait(() => scopeCard(31));
-    if (dailyCard() || scopeComposer().querySelector("textarea").value || document.querySelectorAll("[data-history-group]").length !== 1)
+    if (dailyCard() || scopeComposer().querySelector("textarea") || document.querySelectorAll("[data-history-group]").length !== 1)
       throw Error("El cliente histórico recibió un resumen o borrador ajeno");
     await button("Estudio ficticio");
-    if (scopeComposer().hidden) await button("Nuevo scope · Borrador");
+    if (!scopeComposer().open) await button("Nuevo scope · Borrador");
     await wait(() => !scopeComposer().querySelector("fieldset").disabled, "borrador listo para edición");
     const resumed = scopeComposer().querySelector("form");
     if (scopeComposer().querySelector("textarea").value !== brief || resumed.querySelector("input").value !== "Ilustración editada")
@@ -697,7 +714,7 @@ async function exercise() {
     await wait(() => dailyCard()?.querySelector("h3 span").textContent === "3" && dailyScopeRow(9), "resumen actualizado tras guardar");
     const saved = window.creation.calls.filter((call) => call.cmd === "save_scope" && call.original === brief);
     if (saved.length !== 1 || saved[0].items[0].priority !== 2 || saved[0].items[0].folder ||
-        saved[0].items[1].kind !== "linked" || saved[0].items[1].job !== 1 || !scopeComposer().hidden)
+        saved[0].items[1].kind !== "linked" || saved[0].items[1].job !== 1 || scopeComposer().open)
       throw Error("El guardado duplicó el scope o cambió el contenido aprobado");
     const notice = find(".scopeNotice [role=status]", "guardado");
     if (!notice || getComputedStyle(notice.parentElement).position !== "fixed") throw Error("Falta la confirmación sin desplazar el listado");
@@ -743,14 +760,14 @@ async function exercise() {
       throw Error("El alta histórica cambió el destino o la opción de carpeta");
 
     await button("Volver al listado de encargos");
-    await button("+ Nuevo scope");
-    await button("Añadir elemento manual");
+    await button("Nuevo scope");
+    await button("Añadir encargo");
     await button("Descartar borrador");
     await button("Descartar cambios");
-    if (!scopeComposer().hidden || scopeComposer().querySelector("form")) throw Error("El descarte confirmado dejó un borrador");
+    if (scopeComposer().open || scopeComposer().querySelector("form")) throw Error("El descarte confirmado dejó un borrador");
     await button("Cliente sin scopes");
     await wait(() => matchOnly("Encargo independiente"));
-    if (!find("button", "+ Nuevo scope") || dailyCard() || !find("button", "Historial de trabajo"))
+    if (!find("button", "Nuevo scope") || dailyCard() || !find("button", "Historial de trabajo"))
       throw Error("La creación se ocultó o se mostraron scopes ajenos en un cliente sin scopes");
     await button("Filtros");
     await wait(panel);

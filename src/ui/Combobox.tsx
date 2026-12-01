@@ -4,7 +4,7 @@ import { FormField, TextInput } from "./FormField";
 type Option = { value: string; label: string };
 
 export function Combobox({
-  label, description, error, query, value, options, disabled, onQueryChange, onSelect,
+  label, description, error, query, value, options, disabled, required, inlineOptions, onQueryChange, onSelect,
 }: {
   label: string;
   description?: string;
@@ -13,6 +13,8 @@ export function Combobox({
   value: string | null;
   options: readonly Option[];
   disabled?: boolean;
+  required?: boolean;
+  inlineOptions?: boolean;
   onQueryChange: (query: string) => void;
   onSelect: (option: Option) => void;
 }) {
@@ -39,11 +41,12 @@ export function Combobox({
   }
 
   return (
-    <FormField label={label} description={description} error={error}>
+    <FormField label={label} description={description} error={error} required={required}>
       {(binding) => (
         <div className="relative min-w-0">
           <TextInput
             {...binding}
+            ref={input => input?.setCustomValidity(required && value === null ? "Selecciona una coincidencia de la lista." : "")}
             disabled={disabled}
             value={query}
             role="combobox"
@@ -71,9 +74,9 @@ export function Combobox({
               } else if (event.key === "Escape" && visible) {
                 event.preventDefault();
                 close();
-              } else if (event.key === "Enter" && visible && activeIndex >= 0) {
+              } else if (event.key === "Enter" && visible) {
                 event.preventDefault();
-                select(options[activeIndex]);
+                if (activeIndex >= 0) select(options[activeIndex]);
               }
             }}
           />
@@ -82,7 +85,7 @@ export function Combobox({
             hidden={!visible}
             role="listbox"
             aria-labelledby={`${binding.id}-label`}
-            className="absolute inset-x-0 top-full z-10 mt-2 max-h-[min(50dvh,240px)] overflow-auto rounded-cw-md border border-cw-border-subtle bg-cw-surface-primary p-1 shadow-cw-floating"
+            className={`mt-2 max-h-[min(50dvh,240px)] overflow-auto rounded-cw-md border border-cw-border-subtle bg-cw-surface-primary p-1 shadow-cw-floating ${inlineOptions ? "" : "absolute inset-x-0 top-full z-10"}`}
             onMouseDown={(event) => event.preventDefault()}
           >
             {options.length === 0 && (

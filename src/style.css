@@ -26,8 +26,6 @@ article label:where(:not(.cw-ui,.cw-ui *)){margin-top:12px}summary:where(:not(.c
 .sheet{padding:16px 0 0;margin-top:16px;border-top:1px solid #d6cdc0}.sheet h3,.sheet h4{font-weight:650;margin:16px 0 8px}.sheet code{overflow-wrap:anywhere}.sheet textarea{width:100%}
 
 main:where(:not(.cw-ui,.cw-ui *)){max-width:1500px}h1:where(:not(.cw-ui,.cw-ui *)){font-size:clamp(34px,3.4vw,52px)}
-.jobgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:12px;align-items:start}
-.jobgrid article{margin:0}.jobgrid article>button{margin-top:10px}
 label>input:not([type=checkbox]):where(:not(.cw-ui,.cw-ui *)),label>select:where(:not(.cw-ui,.cw-ui *)){display:block;width:100%;margin-top:5px}
 input[type=search]:where(:not(.cw-ui,.cw-ui *)){margin-bottom:14px;max-width:48rem}
 :focus-visible:where(:not(.cw-ui,.cw-ui *)){outline:3px solid #955520;outline-offset:3px}.detailContext{margin-top:22px}
@@ -35,13 +33,17 @@ input[type=search]:where(:not(.cw-ui,.cw-ui *)){margin-bottom:14px;max-width:48r
 .feedback:not(:empty){border-left:3px solid #467052;padding:8px;color:#254b36}
 .tabs{border-bottom:1px solid #cbbdb2;padding-bottom:12px}
 
-.jobgrid{align-items:stretch;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))}
-.jobcard{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);gap:6px 12px;align-content:start}
-.jobhead{grid-column:1;grid-row:1;min-width:0}
-.jobcard > .jobCurrentDelivery{grid-column:2;grid-row:1;justify-self:end;max-width:12rem}
+.jobgrid{display:grid;gap:16px;align-items:stretch;grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--spacing-cw-card)),1fr))}
+.jobcard{display:grid;grid-template-rows:1fr auto;gap:12px}
+.jobcard-content{display:grid;grid-template-columns:minmax(0,1fr) fit-content(55%);gap:6px 8px;align-content:start;min-width:0}
+.jobgrid .jobhead{display:contents}
+.jobgrid .jobmeta{grid-column:1;grid-row:1;align-self:center}
+.jobgrid .jobCurrentDelivery{grid-column:2;grid-row:1;justify-self:end;align-self:center}
+.jobgrid .jobtitle{grid-column:1/-1;grid-row:2;justify-self:start}
+.jobgrid .jobactions{padding-top:10px;border-top:1px solid var(--color-cw-border-divider)}
+.jobhead{min-width:0}
 .pill{font-size:13px;padding:3px 8px;border-radius:4px;background:#eee7dc;white-space:nowrap}.pill[data-tone=verified]{background:#deecdf;color:#24432c}.pill[data-tone=delivered]{background:#ece2ce;color:#553e20}
-.jobcard > .jobSituation,.jobcard > .jobLocalContext,.jobcard > .jobContextNotices,.jobactions{grid-column:1/-1}
-.jobactions{margin:0;padding-top:4px}.jobcard .path{margin:4px 0}
+.jobcard :is(.jobSituation,.jobLocalContext,.jobContextNotices,.jobactions){grid-column:1/-1}
 .jobactions:empty{display:none}
 .jobDeliveryAccess{display:grid;justify-items:start;gap:4px;min-width:0}
 .jobDeliveryAccess small{overflow-wrap:anywhere}
@@ -57,29 +59,7 @@ input[type=search]:where(:not(.cw-ui,.cw-ui *)){margin-bottom:14px;max-width:48r
 .jobContextSummary{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 12px;margin:6px 0}
 .jobContextSummary .jobContextNotices{flex-basis:100%}
 .historicalDeliveries summary{cursor:pointer;margin:8px 0}
-.layoutSwitch{margin-left:auto}.filtergrid{display:grid;align-items:end;grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr));gap:10px;padding:12px 0}
-.jobViewGroup {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.jobViewGroup + .jobViewGroup {
-  background: #ece7de;
-  border-radius: 6px;
-  padding: 4px;
-}
-.jobControls {
-  display: flex;
-  align-items: end;
-  gap: 10px;
-}
-.jobSearch {
-  flex: 1;
-  min-width: 0;
-  max-width: 48rem;
-  margin: 0;
-}
-.jobSearch input { margin-bottom: 0; }
+.filtergrid{display:grid;align-items:end;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:12px}
 .jobFilterTrigger {
   flex: none;
   anchor-name: --job-filter-trigger;
@@ -88,15 +68,15 @@ input[type=search]:where(:not(.cw-ui,.cw-ui *)){margin-bottom:14px;max-width:48r
   position: fixed;
   inset: 0;
   margin: auto;
-  width: min(27rem, calc(100vw - 32px));
-  max-height: calc(100vh - 32px);
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
   overflow: auto;
   padding: 16px;
-  background: #fffcf6;
+  background: var(--color-cw-surface-primary);
   color: inherit;
-  border: 1px solid #b8aaa4;
-  border-radius: 8px;
-  box-shadow: 0 8px 24px #29262533;
+  border: 1px solid var(--color-cw-border-subtle);
+  border-radius: var(--radius-cw-md);
+  box-shadow: var(--shadow-cw-floating);
 }
 @supports (position-area: block-end span-inline-start) and (position-try-fallbacks: flip-block) {
   .jobFilterPanel {
@@ -131,24 +111,42 @@ input[type=search]:where(:not(.cw-ui,.cw-ui *)){margin-bottom:14px;max-width:48r
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-.compactjobs .jobcard{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;padding:10px}
-.compactjobs .jobcard > .jobSituation{grid-column:1;grid-row:2}
-.compactjobs .jobcard > .jobCurrentDelivery{justify-self:start}
-.compactjobs .jobcard > .jobLocalContext{grid-column:2;grid-row:2}
-.compactjobs .jobactions{padding:0}
+.compactjobs .jobcard{grid-template-columns:minmax(0,2fr) minmax(0,1fr);grid-template-rows:none;align-items:center;gap:6px 12px;padding:8px 12px}
+.compactjobs .jobcard-content{display:contents}
+.compactjobs .jobhead{grid-column:1;grid-row:1}
+.compactjobs .jobCurrentDelivery{grid-column:2;grid-row:1;justify-self:start;align-self:center}
+.compactjobs .jobactions{justify-content:flex-start}
 .jobactions button{white-space:normal;overflow-wrap:anywhere;max-width:100%}
 .jobtitle{background:transparent;color:#573640;padding:2px 0;text-align:left;font-weight:700;overflow-wrap:anywhere}.jobtitle:hover{text-decoration:underline}
-.jobcard{--production:#74716e}.jobcard[data-production=active]{--production:#446d92}.jobcard[data-production=review]{--production:#795496}.jobcard[data-production=waiting]{--production:#916820}.jobcard[data-production=finished]{--production:#457451}
-.jobgrid .jobcard{border-top:4px solid var(--production)}.compactjobs .jobcard{border-left:4px solid var(--production)}
+.jobcard{--production:var(--color-cw-status-neutral)}
+.jobcard[data-production=active]{--production:var(--color-cw-status-progress)}
+.jobcard[data-production=review]{--production:var(--color-cw-status-review)}
+.jobcard[data-production=waiting]{--production:var(--color-cw-status-warning)}
+.jobcard[data-production=finished]{--production:var(--color-cw-status-success)}
+.jobgrid .jobcard{border-top:3px solid var(--production)}
+.compactjobs{display:grid;gap:6px;container-type:inline-size}
+.compactjobs .jobcard{min-height:var(--spacing-cw-row);border-left:4px solid var(--production);border-radius:var(--radius-cw-md)}
+.jobBrowser .jobcard .jobtitle{color:var(--color-cw-text-primary);font-weight:var(--font-weight-cw-semibold);text-decoration:none;padding:0}
+.jobBrowser .jobcard .jobtitle:hover{text-decoration:underline}
+.jobSituationLabel{display:inline-flex;align-items:center;gap:6px;font-weight:var(--font-weight-cw-medium)}
+.jobBrowser .jobcard :is(.path,small){color:var(--color-cw-text-secondary)}
+.jobBrowser .jobcard .pill{background:var(--color-cw-surface-secondary);color:var(--color-cw-text-secondary)}
+.jobBrowser .jobcard .pill[data-tone=verified]{color:var(--color-cw-status-success)}
+.jobBrowser .jobcard .pill[data-tone=delivered]{color:var(--color-cw-status-progress)}
+.jobBrowser .jobcard :is(.jobLocalContext[data-warning],.jobContextNotices > [data-warning]){
+  background:var(--color-cw-surface-secondary);color:var(--color-cw-status-warning)
+}
+.jobBrowser .jobcard .jobProtection{background:var(--color-cw-surface-secondary);color:var(--color-cw-text-primary)}
+.jobBrowser .jobcard [data-lifecycle=archived]{color:var(--color-cw-text-secondary)}
+.jobBrowser .jobcard [data-lifecycle=removed]{color:var(--color-cw-status-danger)}
 .cycleHeader{display:flex;align-items:center;flex-wrap:wrap;gap:12px}.cycleHeader label{margin:0}.cycleHeader select{display:inline-block;width:auto;margin-left:8px}
 .recordAdmin summary{padding:8px;cursor:pointer}.recordAdmin .actions{align-items:start}
 
-@media(min-width:1101px){
-.compactjobs .jobcard{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1.25fr)}
-.compactjobs .jobcard > .jobSituation{grid-column:2;grid-row:1}
-.compactjobs .jobcard > .jobCurrentDelivery{grid-column:3;grid-row:1}
-.compactjobs .jobcard > .jobLocalContext{grid-column:4;grid-row:1;justify-self:start}
-.compactjobs .jobcard > .jobactions{grid-column:5;grid-row:1}
+@container (min-width: 650px){
+.compactjobs .jobcard{grid-template-columns:minmax(0,2.5fr) minmax(0,1.15fr) minmax(0,1fr) minmax(0,1.4fr)}
+.compactjobs .jobSituation{grid-column:2;grid-row:1}
+.compactjobs .jobCurrentDelivery{grid-column:3;grid-row:1}
+.compactjobs .jobactions{grid-column:4;grid-row:1;justify-content:flex-end}
 }
 
 .jobtitle{text-decoration:underline;text-underline-offset:3px}
@@ -169,53 +167,8 @@ dialog:where(:not(.cw-ui,.cw-ui *))::backdrop{background:#27232299}dialog h2:whe
 .cleanupFolder .path{overflow-wrap:anywhere}
 .cleanupFolder ul{padding-inline-start:1.5rem}
 
-.jobSectionHeading {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  margin: 24px 0 12px;
-}
-.jobSectionHeading h2 { margin: 0; }
-.jobCreateDialog { width: min(90vw, 38rem); }
-.jobCreateDialog form { background: none; border: 0; margin: 0; padding: 0; }
-.jobCreateDialog details { margin: 16px 0; }
-.jobCreateDialog details label { margin-top: 8px; }
-.jobCreateDialog textarea { display: block; }
-
-.contextualScopes {
-  margin-block: 12px 18px;
-}
-.dailyScopeCard {
-  padding: 10px 14px;
-  background: #fffcf6;
-  border: 1px solid #d6cdc0;
-  border-radius: 8px;
-}
-.dailyScopeCard h3 { color: #563941; font-weight: 650; }
-.dailyScopeCard h3 span, .dailyScopeCard li span { color: #6e645e; font-size: 13px; }
-.dailyScopeCard h3 span { margin-inline-start: 6px; }
-.dailyScopeCard li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  margin: 8px 0 0;
-}
-.dailyScopeCard li span { margin-inline-start: 5px; }
-.dailyScopeCard li button { margin: 0; padding: 5px 10px; }
-.scopeActions {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 8px 12px;
-  flex-wrap: wrap;
-  margin-top: 8px;
-}
-.scopeActions button { border-color: transparent; padding: 5px 0; }
-.scopeActions button:hover, .scopeActions button[aria-expanded=true] { text-decoration: underline; }
+.contextualScopes{margin-block:8px 10px}
+.dailyScopeCard button{min-height:28px;padding-block:0}
 .scopePanel { margin-top: 10px; padding: 12px; border: 1px solid #d6cdc0; border-radius: 8px; }
 .scopePanel > button { margin-bottom: 8px; }
 .scopePanel ol { padding-inline-start: 1.5rem; }

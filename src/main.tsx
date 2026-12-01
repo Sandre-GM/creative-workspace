@@ -274,62 +274,58 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan }: {
               {error}
             </p>
           )}
-          <div className="jobSectionHeading" hidden={historyEntry !== null}>
-            <h2 id="jobs-heading" tabIndex={-1}>
-              Encargos <span>{jobs.length}</span>
-            </h2>
-            <JobCreate
-              client={client.id}
-              jobs={jobs}
-              scopes={scopes}
-              disabled={loading || busy}
-              refresh={refreshAfterChange}
-              onRegistered={(warnings) => {
-                setError("");
-                setMessage(["Encargo registrado.", ...warnings].join(" "));
-              }}
-            />
-          </div>
-          <Scopes
-            history={scopes}
-            periods={periods}
-            openJob={openJob}
-            client={client.id}
+          {loading && <p className="cw-ui bg-transparent" role="status">Cargando…</p>}
+          {!loading && !error && !jobs.length && !historyEntry && (
+            <p className="cw-ui bg-transparent text-cw-text-secondary">Aún no hay encargos en este espacio.</p>
+          )}
+          <JobBrowser
+            hidden={historyEntry !== null}
+            headerAction={
+              <JobCreate
+                client={client.id}
+                jobs={jobs}
+                scopes={scopes}
+                disabled={loading || busy}
+                refresh={refreshAfterChange}
+                onRegistered={(warnings) => {
+                  setError("");
+                  setMessage(["Encargo registrado.", ...warnings].join(" "));
+                }}
+              />
+            }
+            context={
+              <Scopes
+                history={scopes}
+                periods={periods}
+                openJob={openJob}
+                client={client.id}
+                jobs={jobs}
+                refreshJobs={refresh}
+                drafts={scopeDrafts}
+                loading={loading}
+                onBusy={setScopeBusy}
+                entry={historyEntry}
+                openHistory={openHistory}
+                returnToJobs={returnToJobs}
+                resumeHistory={resumeHistory}
+              />
+            }
             jobs={jobs}
-            refreshJobs={refresh}
-            drafts={scopeDrafts}
-            loading={loading}
-            onBusy={setScopeBusy}
-            entry={historyEntry}
-            openHistory={openHistory}
-            returnToJobs={returnToJobs}
-            resumeHistory={resumeHistory}
+            scopes={scopes}
+            client={client.id}
+            open={openJob}
+            onError={setError}
+            restore={(job) =>
+              void change("retire_job", {
+                client: client.id,
+                job,
+                target: "current",
+              })
+            }
+            retry={(job) =>
+              void change("retry_job", { client: client.id, job })
+            }
           />
-          <div hidden={historyEntry !== null}>
-            {loading ? (
-              <p>Cargando…</p>
-            ) : (
-              !error &&
-              !jobs.length && <p>Aún no hay encargos en este espacio.</p>
-            )}
-            <JobBrowser
-              jobs={jobs}
-              scopes={scopes}
-              client={client.id}
-              open={openJob}
-              onError={setError}
-              restore={(job) =>
-                void change("retire_job", {
-                  client: client.id,
-                  job,
-                  target: "current",
-                })
-              }
-              retry={(job) =>
-                void change("retry_job", { client: client.id, job })
-              }
-            />
-          </div>
         </div>
       </main>
       </div>

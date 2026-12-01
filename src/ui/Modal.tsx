@@ -10,7 +10,7 @@ const widths = {
 
 export function Modal({
   open, title, description, size = "standard", canClose = true,
-  initialFocus, onRequestClose, footer, children,
+  initialFocus, returnFocus, id, className = "", onRequestClose, footer, children,
 }: {
   open: boolean;
   title: string;
@@ -18,6 +18,9 @@ export function Modal({
   size?: keyof typeof widths;
   canClose?: boolean;
   initialFocus?: RefObject<HTMLElement | null>;
+  returnFocus?: RefObject<HTMLElement | null>;
+  id?: string;
+  className?: string;
   onRequestClose: () => void;
   footer?: ReactNode;
   children: ReactNode;
@@ -36,20 +39,22 @@ export function Modal({
     (target && element.contains(target) ? target : heading.current)?.focus({ preventScroll: true });
     return () => {
       element.close();
-      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
+      const target = returnFocus?.current ?? trigger;
+      if (target instanceof HTMLElement && target.isConnected) target.focus({ preventScroll: true });
     };
-  }, [open, initialFocus]);
+  }, [open, initialFocus, returnFocus]);
 
   return (
     <dialog
       ref={dialog}
+      id={id}
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       onCancel={(event) => {
         event.preventDefault();
         if (canClose) onRequestClose();
       }}
-      className={`m-auto max-h-[calc(100dvh-32px)] max-w-[calc(100vw-32px)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden rounded-cw-xl border border-cw-border-subtle bg-cw-surface-primary text-cw-text-primary shadow-cw-modal open:grid backdrop:bg-cw-overlay-modal ${widths[size]}`}
+      className={`m-auto max-h-[calc(100dvh-32px)] max-w-[calc(100vw-32px)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden rounded-cw-xl border border-cw-border-subtle bg-cw-surface-primary text-cw-text-primary shadow-cw-modal open:grid backdrop:bg-cw-overlay-modal ${widths[size]} ${className}`}
     >
       <header className="flex items-start justify-between gap-4 px-6 pt-6 pb-4">
         <div className="min-w-0">

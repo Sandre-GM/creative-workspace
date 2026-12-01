@@ -84,7 +84,8 @@ function fixture() {
 async function exercise() {
   const data = window.membershipFixture;
   const assert = (ok, message) => { if (!ok) throw Error(message); };
-  const find = (selector, text) => [...document.querySelectorAll(selector)].find((element) => element.checkVisibility() && element.textContent.includes(text));
+  const find = (selector, text) => [...document.querySelectorAll(selector)].find((element) =>
+    element.checkVisibility() && (element.textContent.includes(text) || element.getAttribute("aria-label")?.includes(text)));
   const wait = async (condition, label) => {
     for (let i = 0; i < 90; i++) {
       const result = condition();
@@ -121,10 +122,10 @@ async function exercise() {
     await wait(() => find("#job-scopes form p", "archivos y sus entregas se conservarán intactos"), "confirmación de desvinculación");
   };
   try {
-    await button("+ Nuevo scope");
+    await button("Nuevo scope");
     const instructions = document.querySelector("#scope-composer textarea");
     input(instructions, "Borrador E3", HTMLTextAreaElement);
-    await button("Ocultar formulario", "#scope-composer button");
+    await button("Cerrar", "#scope-composer footer button");
     await button("Ver lista compacta");
     const query = document.querySelector('.jobViews ~ label input') ?? [...document.querySelectorAll('input[type="search"]')][0];
     input(query, "Muestra");
@@ -167,7 +168,7 @@ async function exercise() {
     assert(row(11).textContent.includes("1 encargo") && row(12).textContent.includes("1 encargo") && row(13).textContent.includes("3 encargos"), "Contadores vigentes incorrectos");
     await button("Filtros");
     const scopeFilter = [...document.querySelectorAll(".jobFilterPanel label")].find((label) => label.textContent.startsWith("Scope"));
-    choose(scopeFilter.querySelector("select"), 12);
+    choose(scopeFilter.control, 12);
     await button("Filtros");
     await button("Muestra vinculable", ".compactjobs button");
     await openManager();
@@ -191,9 +192,9 @@ async function exercise() {
     await wait(() => find("#detail-title", "Muestra vinculable"), "retorno del origen");
     await button("Volver a encargos");
     assert(query.value === "Muestra" && find(".activeJobFilters button", "Scope #12") && find("[role=status]", "No hay encargos que coincidan"), "Se perdió el contexto del listado o se contó historia como vigente");
-    await button("+ Nuevo scope");
+    await button("Nuevo scope");
     assert(instructions.value === "Borrador E3", "Se perdió el borrador del scope");
-    await button("Ocultar formulario", "#scope-composer button");
+    await button("Cerrar", "#scope-composer footer button");
 
     await button("Historial de trabajo");
     const dayJob = await wait(() => record(1), "encargo en jornada original");
