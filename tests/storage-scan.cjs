@@ -113,7 +113,7 @@ async function exercise() {
   const waitingForScan = () => wait(() => state.running, "análisis en ejecución");
   async function openAssessment(name) {
     await click(name);
-    await click("Archivos");
+    (await wait(() => find("main button", "Archivos"), "pestaña Archivos de la ficha")).click();
     await click("Revisar archivos");
   }
 

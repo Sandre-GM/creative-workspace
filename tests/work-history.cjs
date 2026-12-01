@@ -126,7 +126,8 @@ async function exercise() {
     await wait(() => record(99)?.textContent.includes("Papelera administrativa"), "papelera incluida");
     record(1).querySelector("button.jobtitle").focus();
     const albumButton = document.activeElement;
-    const scroll = window.scrollY;
+    const workspace = document.querySelector("[data-work-scroll]");
+    const scroll = workspace.scrollTop;
     albumButton.click();
     await wait(() => find("#detail-title", "Álbum del encargo"), "ficha del encargo");
     await button("Muestra ficticia 2 · #2");
@@ -134,7 +135,7 @@ async function exercise() {
     await button("Volver a la ficha anterior");
     await button("Volver al historial");
     await wait(() => document.activeElement === albumButton, "retorno de foco al historial");
-    assert(document.getElementById("history-search").value === "#1" && record(99) && Math.abs(window.scrollY - scroll) <= 1, "Se perdió el criterio, filtro o desplazamiento");
+    assert(document.getElementById("history-search").value === "#1" && record(99) && Math.abs(workspace.scrollTop - scroll) <= 1, "Se perdió el criterio, filtro o desplazamiento");
 
     await button("Abrir carpeta", '[data-history-job="1"] button');
     await button("Ver enlaces de entrega", '[data-history-job="1"] button');

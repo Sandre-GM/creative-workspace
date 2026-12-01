@@ -65,10 +65,12 @@ function Subfolders({
 }
 export function Storage({
   client,
+  active,
   openJob,
   storageScan,
 }: {
   client: number;
+  active: boolean;
   openJob: (id: number) => void;
   storageScan: StorageScan;
 }) {
@@ -97,6 +99,7 @@ export function Storage({
     ? storageScan.result : null;
   const loadSummary = () => invoke<Summary>("storage_summary", { client });
   useEffect(() => {
+    if (!active) return;
     let mounted = true;
     setBusy(true);
     Promise.all([invoke<CleanupRow[]>("storage_list", { client }), loadSummary()])
@@ -114,7 +117,7 @@ export function Storage({
         if (mounted) setBusy(false);
       });
     return () => { mounted = false; };
-  }, [client, observation]);
+  }, [active, client, observation]);
   async function protect(r: CleanupRow) {
     setBusy(true);
     setError("");
@@ -232,7 +235,7 @@ export function Storage({
   }
   return (
     <div>
-      <h2>Archivos y almacenamiento</h2>
+      <h2 id="storage-heading" tabIndex={-1}>Archivos y almacenamiento</h2>
       <dl className="storageSummary">
         {[
           [

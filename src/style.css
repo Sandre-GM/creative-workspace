@@ -3,13 +3,9 @@
 
 /* Keep existing styles on legacy surfaces when they share a page with .cw-ui. */
 :root{font-family:Inter,"Segoe UI",sans-serif;color:#33302f;background:#f6f3ec;font-size:15px}
-.shell{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:100vh}
-aside:where(:not(.cw-ui,.cw-ui *)){background:#292625;color:#f6f3ec;padding:30px 20px;display:flex;flex-direction:column}
-header:where(:not(.cw-ui,.cw-ui *)){font:36px/0.98 Georgia,serif;letter-spacing:-1.5px;margin-bottom:54px}.dot{color:#d29c78}
+.cw-work-area{padding:calc(6 * var(--spacing-cw-unit));scrollbar-gutter:stable}
+.cw-work-area > main{max-width:none;margin:0}
 .context{font-size:12px;font-weight:700;letter-spacing:.11em;text-transform:uppercase;color:#81505a}
-aside .context,footer:where(:not(.cw-ui,.cw-ui *)){color:#d5beb1}footer:where(:not(.cw-ui,.cw-ui *)){font-size:12px;margin-top:auto;padding-top:32px}
-nav button:where(:not(.cw-ui,.cw-ui *)),.add{width:100%;text-align:left;color:inherit;background:none}nav:where(:not(.cw-ui,.cw-ui *)){margin:12px 0}
-nav button[aria-current]:where(:not(.cw-ui,.cw-ui *)){background:#574247}.add{border:1px solid #79706a}
 section:where(:not(.cw-ui,.cw-ui *)){padding:clamp(24px,5vw,68px);min-width:0}main:where(:not(.cw-ui,.cw-ui *)){max-width:850px;margin:auto}
 h1:where(:not(.cw-ui,.cw-ui *)){font:clamp(36px,5vw,64px)/1.05 Georgia,serif;letter-spacing:-.04em;margin:10px 0 16px;overflow-wrap:anywhere}
 h2:where(:not(.cw-ui,.cw-ui *)){font:28px Georgia,serif;margin:36px 0 16px}h2 span:where(:not(.cw-ui,.cw-ui *)){font:14px "Segoe UI",sans-serif;color:#76545b}
@@ -29,7 +25,7 @@ article label:where(:not(.cw-ui,.cw-ui *)){margin-top:12px}summary:where(:not(.c
 
 .sheet{padding:16px 0 0;margin-top:16px;border-top:1px solid #d6cdc0}.sheet h3,.sheet h4{font-weight:650;margin:16px 0 8px}.sheet code{overflow-wrap:anywhere}.sheet textarea{width:100%}
 
-.shell>section:where(:not(.cw-ui,.cw-ui *)){padding:clamp(18px,3vw,48px)}main:where(:not(.cw-ui,.cw-ui *)){max-width:1500px}h1:where(:not(.cw-ui,.cw-ui *)){font-size:clamp(34px,3.4vw,52px)}
+main:where(:not(.cw-ui,.cw-ui *)){max-width:1500px}h1:where(:not(.cw-ui,.cw-ui *)){font-size:clamp(34px,3.4vw,52px)}
 .jobgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:12px;align-items:start}
 .jobgrid article{margin:0}.jobgrid article>button{margin-top:10px}
 label>input:not([type=checkbox]):where(:not(.cw-ui,.cw-ui *)),label>select:where(:not(.cw-ui,.cw-ui *)){display:block;width:100%;margin-top:5px}
@@ -37,9 +33,7 @@ input[type=search]:where(:not(.cw-ui,.cw-ui *)){margin-bottom:14px;max-width:48r
 :focus-visible:where(:not(.cw-ui,.cw-ui *)){outline:3px solid #955520;outline-offset:3px}.detailContext{margin-top:22px}
 .sheet{padding:0;border:0}.sheet form{max-width:44rem}.sheet label select{max-width:35rem}
 .feedback:not(:empty){border-left:3px solid #467052;padding:8px;color:#254b36}
-.startup{max-width:42rem;margin:12vh auto;padding:24px}.tabs{border-bottom:1px solid #cbbdb2;padding-bottom:12px}
-@media(max-width:900px){.shell{grid-template-columns:165px minmax(0,1fr)}aside:where(:not(.cw-ui,.cw-ui *)){padding:20px 12px}aside header:where(:not(.cw-ui,.cw-ui *)){font-size:28px}}
-@media(max-width:640px){.shell{display:block}aside:where(:not(.cw-ui,.cw-ui *)){display:block}aside header:where(:not(.cw-ui,.cw-ui *)){margin:0 0 12px}aside footer:where(:not(.cw-ui,.cw-ui *)){display:none}}
+.tabs{border-bottom:1px solid #cbbdb2;padding-bottom:12px}
 
 .jobgrid{align-items:stretch;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))}
 .jobcard{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);gap:6px 12px;align-content:start}

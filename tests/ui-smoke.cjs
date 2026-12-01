@@ -417,7 +417,7 @@ async function exercise() {
     await button("Verificar manualmente");
     await button("Confirmar disponibilidad");
     await wait(() => find(".jobCurrentDelivery", "Verificado"));
-    await button("Archivos");
+    (await wait(() => find("main button", "Archivos"), "pestaña Archivos de la ficha")).click();
     await button("Comprobar carpeta");
     await wait(() => find(".jobLocalContext[data-warning]", "Ruta no encontrada"));
     await button("Volver a encargos");
@@ -638,7 +638,7 @@ async function exercise() {
     await wait(() => document.getElementById("detail-title")?.textContent === "Portada de otoño");
     await button("Volver a la ficha anterior");
     await wait(() => document.getElementById("detail-title")?.textContent === "Adaptación ficticia");
-    await button("Archivos");
+    (await wait(() => find("main button", "Archivos"), "pestaña Archivos de la ficha")).click();
     await button("Revisar archivos");
     await wait(() => find("p","Sin medición de una carpeta vinculada"));
     await button("Volver a encargos");
@@ -682,7 +682,7 @@ async function exercise() {
     if (dailyCard() || scopeComposer().querySelector("textarea").value || document.querySelectorAll("[data-history-group]").length !== 1)
       throw Error("El cliente histórico recibió un resumen o borrador ajeno");
     await button("Estudio ficticio");
-    await button("Nuevo scope · Borrador");
+    if (scopeComposer().hidden) await button("Nuevo scope · Borrador");
     await wait(() => !scopeComposer().querySelector("fieldset").disabled, "borrador listo para edición");
     const resumed = scopeComposer().querySelector("form");
     if (scopeComposer().querySelector("textarea").value !== brief || resumed.querySelector("input").value !== "Ilustración editada")

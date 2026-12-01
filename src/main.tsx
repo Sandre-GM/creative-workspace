@@ -1,5 +1,7 @@
-import { useEffect, useState, useRef, useLayoutEffect } from "react";
+import { useEffect, useState, useRef, useLayoutEffect, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { BriefcaseBusiness, Folder, Plus } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { JobCreate } from "./JobCreate";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -18,29 +20,62 @@ import { Startup, type Client } from "./Startup";
 import type { Job } from "./JobState";
 import { JobContextSummary } from "./JobContextView";
 import { useStorageScan, type StorageScan } from "./useStorageScan";
+import { Button } from "./ui/Button";
+import { Icon } from "./ui/Icon";
+import { FormField, TextInput } from "./ui/FormField";
+import { InlineAlert } from "./ui/Feedback";
 
-type Position = { element: HTMLElement | null; x: number; y: number };
-function currentPosition(element: HTMLElement | null = document.activeElement as HTMLElement | null): Position {
-  return { element, x: window.scrollX, y: window.scrollY };
+type Module = "jobs" | "storage";
+type Position = { element: Element | null; top: number };
+
+function currentPosition(work: HTMLElement | null, element = document.activeElement): Position {
+  return { element, top: work?.scrollTop ?? 0 };
 }
-function restorePosition(position: Position | null, fallback: string) {
+function restorePosition(work: HTMLElement | null, position: Position | null, fallback: string) {
   const element = position?.element;
-  const target = (element?.isConnected ? element : element?.id ? document.getElementById(element.id) : null)
-    ?? document.getElementById(fallback);
+  const target = element instanceof HTMLElement && work?.contains(element) && !element.closest("[hidden]")
+    ? element
+    : work?.querySelector<HTMLElement>(`#${CSS.escape(element?.id || fallback)}`)
+      ?? work?.querySelector<HTMLElement>(`#${fallback}`);
   target?.focus({ preventScroll: position !== null });
-  if (position) window.scrollTo(position.x, position.y);
+  if (work) work.scrollTop = position?.top ?? 0;
 }
 
-function ClientView({ client, scopeDrafts, onScopeBusy, storageScan }: {
+// Each visited client keeps its React state in one stable portal. Only the
+// active portal is attached, so legacy IDs and keyboard targets stay unique.
+function ClientWorkspace({ outlet, children }: { outlet: HTMLDivElement | null; children: ReactNode }) {
+  const [host] = useState(() => document.createElement("div"));
+  const scroll = useRef(0);
+  useLayoutEffect(() => {
+    if (!outlet) return;
+    host.className = "h-full min-w-0";
+    outlet.append(host);
+    const work = host.querySelector<HTMLElement>("[data-work-scroll]");
+    if (work) work.scrollTop = scroll.current;
+    return () => {
+      scroll.current = work?.scrollTop ?? 0;
+      host.remove();
+    };
+  }, [host, outlet]);
+  return createPortal(children, host);
+}
+
+function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan }: {
   client: Client;
+  active: boolean;
   scopeDrafts: Map<number, ScopeDraft>;
   onScopeBusy: (busy: boolean) => void;
   storageScan: StorageScan;
 }) {
   const [trail, setTrail] = useState<number[]>([]);
+  const [tab, setTab] = useState<Module>("jobs");
+  const [detailModule, setDetailModule] = useState<Module>("jobs");
+  const [storageVisited, setStorageVisited] = useState(false);
   const detail = trail.at(-1) ?? null;
-
-  const [tab, setTab] = useState<"jobs" | "storage">("jobs");
+  const showDetail = detail !== null && tab === detailModule;
+  const work = useRef<HTMLDivElement>(null);
+  const moduleScroll = useRef({ jobs: 0, storage: 0 });
+  const switchingModule = useRef(false);
   const [originScope, setOriginScope] = useState<number | null>(null);
   const [historyEntry, setHistoryEntry] = useState<HistoryEntry | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -58,35 +93,49 @@ function ClientView({ client, scopeDrafts, onScopeBusy, storageScan }: {
   const historyPosition = useRef<Position | null>(null);
   const historyNavigation = useRef(false);
   useLayoutEffect(() => {
-    if (detail !== null) {
-      document.getElementById("detail-title")?.focus();
+    if (switchingModule.current) {
+      switchingModule.current = false;
+      if (work.current) work.current.scrollTop = moduleScroll.current[tab];
+    } else if (showDetail) {
+      work.current?.querySelector<HTMLElement>("#detail-title")?.focus({ preventScroll: true });
+      if (work.current) work.current.scrollTop = 0;
     } else if (detailOrigin.current) {
-      restorePosition(detailOrigin.current, historyEntry && tab === "jobs" ? "history-heading" : "jobs-heading");
+      restorePosition(work.current, detailOrigin.current,
+        tab === "storage" ? "storage-heading" : historyEntry ? "history-heading" : "jobs-heading");
       detailOrigin.current = null;
     }
-  }, [detail]);
+  }, [detail, showDetail, tab]);
   useLayoutEffect(() => {
     if (!historyNavigation.current) return;
     historyNavigation.current = false;
     if (historyEntry) {
-      restorePosition(historyEntry.scope === null ? historyPosition.current : null, "history-heading");
+      restorePosition(work.current, historyEntry.scope === null ? historyPosition.current : null, "history-heading");
     } else {
-      restorePosition(jobsPosition.current, "jobs-heading");
+      restorePosition(work.current, jobsPosition.current, "jobs-heading");
     }
   }, [historyEntry]);
+  function selectModule(next: Module) {
+    if (next === tab || scopeWrite.current) return;
+    moduleScroll.current[tab] = work.current?.scrollTop ?? 0;
+    switchingModule.current = true;
+    if (next === "storage") setStorageVisited(true);
+    setTab(next);
+  }
+
   function openJob(id: number, scope: number | null = null, trigger?: HTMLElement) {
-    detailOrigin.current = currentPosition(trigger);
+    detailOrigin.current = currentPosition(work.current, trigger);
     setOriginScope(scope);
+    setDetailModule(tab);
     setTrail([id]);
   }
   function openHistory(trigger: HTMLElement, scope?: number) {
-    if (!historyEntry) jobsPosition.current = currentPosition(trigger);
-    else if (historyEntry.scope === null) historyPosition.current = currentPosition(trigger);
+    if (!historyEntry) jobsPosition.current = currentPosition(work.current, trigger);
+    else if (historyEntry.scope === null) historyPosition.current = currentPosition(work.current, trigger);
     historyNavigation.current = true;
     setHistoryEntry({ scope: scope ?? null });
   }
   function returnToJobs() {
-    if (historyEntry?.scope === null) historyPosition.current = currentPosition();
+    if (historyEntry?.scope === null) historyPosition.current = currentPosition(work.current);
     historyNavigation.current = true;
     setHistoryEntry(null);
   }
@@ -143,9 +192,26 @@ function ClientView({ client, scopeDrafts, onScopeBusy, storageScan }: {
   }
   const selected = jobs.find((j) => j.id === detail);
   return (
-    <>
+    <div className="grid h-full min-w-0 grid-rows-[auto_minmax(0,1fr)]">
+      <header className="cw-ui flex min-h-cw-header min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-cw-border-subtle bg-cw-surface-primary px-4 py-2 min-[640px]:px-6">
+        <div className="min-w-0 flex-1 basis-40">
+          <p className="text-cw-section">{client.name}</p>
+          <p className="text-cw-caption text-cw-text-secondary">Laboratorio / {client.root}</p>
+        </div>
+        <nav aria-label="Módulos del espacio" className="flex flex-wrap items-center gap-1 rounded-cw-full bg-cw-surface-secondary p-1">
+          <Button icon={BriefcaseBusiness} size="compact" variant={tab === "jobs" ? "outline" : "ghost"}
+            className="aria-[current=page]:bg-cw-surface-selected"
+            aria-current={tab === "jobs" ? "page" : undefined} disabled={scopeWriting}
+            onClick={() => selectModule("jobs")}>Encargos</Button>
+          <Button icon={Folder} size="compact" variant={tab === "storage" ? "outline" : "ghost"}
+            className="aria-[current=page]:bg-cw-surface-selected"
+            aria-current={tab === "storage" ? "page" : undefined} disabled={scopeWriting}
+            onClick={() => selectModule("storage")}>Archivos</Button>
+        </nav>
+      </header>
+      <div ref={work} data-work-scroll className="cw-work-area min-h-0 min-w-0 overflow-auto">
       {selected && (
-        <main key={selected.id}>
+        <main key={selected.id} hidden={!showDetail}>
           <button
             className="secondary"
             disabled={scopeWriting}
@@ -194,27 +260,11 @@ function ClientView({ client, scopeDrafts, onScopeBusy, storageScan }: {
           )}
         </main>
       )}
-      <main hidden={!!selected}>
-        <div className="context">Espacio de cliente</div>
-        <h1>{client.name}</h1>
-        <p className="path">Laboratorio / {client.root}</p>
-        <div className="actions">
-          <button
-            className={tab === "jobs" ? "" : "secondary"}
-            onClick={() => setTab("jobs")}
-          >
-            Encargos
-          </button>
-          <button
-            className={tab === "storage" ? "" : "secondary"}
-            onClick={() => setTab("storage")}
-          >
-            Archivos
-          </button>
-        </div>
-        {tab === "storage" && !selected && (
-          <Storage key={client.id} client={client.id} openJob={openJob} storageScan={storageScan} />
-        )}
+      <main hidden={showDetail}>
+        {storageVisited && <div hidden={tab !== "storage"}>
+          <Storage client={client.id} active={active && tab === "storage" && !showDetail}
+            openJob={openJob} storageScan={storageScan} />
+        </div>}
         <div hidden={tab !== "jobs"}>
           <p role="status" className="feedback">
             {message}
@@ -282,7 +332,8 @@ function ClientView({ client, scopeDrafts, onScopeBusy, storageScan }: {
           </div>
         </div>
       </main>
-    </>
+      </div>
+    </div>
   );
 }
 
@@ -292,12 +343,24 @@ function App({ initial }: { initial: Client[] }) {
   const [scopeBusy, setScopeBusy] = useState(false);
   const [clients, setClients] = useState<Client[]>(initial);
   const [active, setActive] = useState<number | null>(initial[0]?.id ?? null);
+  const [visited, setVisited] = useState(() => new Set(initial.slice(0, 1).map(client => client.id)));
+  const [outlet, setOutlet] = useState<HTMLDivElement | null>(null);
   const [creating, setCreating] = useState(!initial.length);
   const [name, setName] = useState("");
   const [root, setRoot] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const current = clients.find((c) => c.id === active);
+  const clientName = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (creating) clientName.current?.focus();
+  }, [creating]);
+
+  function selectClient(id: number) {
+    setVisited(previous => previous.has(id) ? previous : new Set([...previous, id]));
+    setActive(id);
+    setCreating(false);
+    setError("");
+  }
   async function pick() {
     setBusy(true);
     setError("");
@@ -316,8 +379,7 @@ function App({ initial }: { initial: Client[] }) {
     try {
       const id = await invoke<number>("create_client", { name, root });
       setClients(await invoke<Client[]>("clients"));
-      setActive(id);
-      setCreating(false);
+      selectClient(id);
       setRoot("");
       setName("");
     } catch (e) {
@@ -327,93 +389,79 @@ function App({ initial }: { initial: Client[] }) {
     }
   }
   return (
-    <div className="shell">
-      <aside>
-        <header>
-          Creative
-          <br />
-          Workspace<span className="dot">.</span>
-        </header>
-        <div className="context">Clientes</div>
-        <nav>
+    <div className="grid h-dvh min-w-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-cw-surface-canvas min-[640px]:grid-cols-[clamp(160px,25vw,var(--spacing-cw-sidebar))_minmax(0,1fr)] min-[640px]:grid-rows-1">
+      <aside className="cw-ui grid min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)_auto] gap-2 border-b border-cw-border-subtle bg-cw-surface-primary p-3 min-[640px]:gap-4 min-[640px]:border-e min-[640px]:border-b-0 min-[640px]:p-4">
+        <div className="flex flex-wrap items-center gap-2 px-1 text-cw-subheading font-cw-semibold">
+          <Icon icon={BriefcaseBusiness} className="text-cw-brand-text" />
+          <span>Creative Workspace</span>
+        </div>
+        <nav aria-label="Espacios de clientes" className="max-h-[min(22dvh,124px)] min-w-0 overflow-auto p-1 min-[640px]:max-h-none">
+          <p className="mb-2 px-2 text-cw-caption text-cw-text-secondary">Clientes</p>
+          <div className="grid gap-1">
           {clients.map((c) => (
-            <button
+            <Button
               key={c.id}
+              variant="ghost"
+              size="compact"
+              className="w-full justify-start rounded-cw-md px-2 text-start aria-[current=page]:bg-cw-surface-selected"
               disabled={busy || scopeBusy}
               aria-current={!creating && c.id === active ? "page" : undefined}
-              onClick={() => {
-                setCreating(false);
-                setActive(c.id);
-                setError("");
-              }}
+              onClick={() => selectClient(c.id)}
             >
               {c.name}
-            </button>
+            </Button>
           ))}
+          </div>
         </nav>
-        <button
-          className="add"
-          disabled={busy || scopeBusy}
-          onClick={() => {
-            setCreating(true);
-            setError("");
-          }}
-        >
-          + Nuevo espacio
-        </button>
-        <footer>Laboratorio local · PoC 0.4.6</footer>
+        <div className="grid justify-items-start gap-2 border-t border-cw-border-divider pt-2">
+          <Button icon={Plus} variant="outline" size="compact" disabled={busy || scopeBusy}
+            onClick={() => {
+              setCreating(true);
+              setError("");
+              clientName.current?.focus();
+            }}>Nuevo espacio</Button>
+          <p className="hidden text-cw-caption text-cw-text-secondary min-[640px]:block">Laboratorio local · PoC 0.4.6</p>
+        </div>
       </aside>
-      <section>
-        {error && (
-          <p role="alert" className="error">
-            {error}
-          </p>
-        )}
-        {creating ? (
-          <main>
-            <div className="context">Clientes</div>
-            <h1>Nuevo espacio</h1>
-            <form
+      <div className="relative min-h-0 min-w-0">
+        {creating && (
+          <main className="cw-ui h-full overflow-auto p-6">
+            <h1 className="text-cw-page">Nuevo espacio</h1>
+            <form className="mt-4 grid w-full max-w-cw-modal-standard gap-4 rounded-cw-lg border border-cw-border-subtle bg-cw-surface-primary p-4"
               onSubmit={(e) => {
                 e.preventDefault();
                 void save();
               }}
             >
-              <label htmlFor="client">Nombre del cliente ficticio</label>
-              <input
-                id="client"
-                required
-                maxLength={90}
-                value={name}
-                placeholder="Estudio Bruma"
-                onChange={(e) => setName(e.target.value)}
-              />
-              <label>Carpeta raíz de prueba</label>
-              <p>
-                Elige una carpeta vacía dentro de Laboratorio. Para tu primer
-                espacio puedes usar Estudio Demo.
-              </p>
-              <button
-                type="button"
-                className="secondary"
-                disabled={busy}
-                onClick={() => void pick()}
-              >
-                Seleccionar carpeta…
-              </button>
-              {root && <p className="path">Laboratorio / {root}</p>}
-              <div className="mt-6">
-                <button disabled={busy || !root || !name.trim()}>
-                  Crear espacio
-                </button>
+              {error && <InlineAlert tone="danger" title={error} urgent />}
+              <FormField label="Nombre del cliente ficticio" id="client" required>
+                {(field) => <TextInput {...field} ref={clientName} maxLength={90} value={name}
+                  onChange={(e) => setName(e.target.value)} />}
+              </FormField>
+              <div className="grid justify-items-start gap-2">
+                <p className="text-cw-label">Carpeta raíz de prueba</p>
+                <p className="text-cw-text-secondary">
+                  Elige una carpeta vacía dentro de Laboratorio. Para tu primer espacio puedes usar Estudio Demo.
+                </p>
+                <Button icon={Folder} variant="outline" disabled={busy}
+                  onClick={() => void pick()}>Seleccionar carpeta…</Button>
+                {root && <p className="text-cw-text-secondary">Laboratorio / {root}</p>}
               </div>
+              <div><Button type="submit" variant="primary" disabled={busy || !root || !name.trim()}>Crear espacio</Button></div>
             </form>
           </main>
-        ) : current ? (
-          <ClientView key={current.id} client={current} scopeDrafts={scopeDrafts.current}
-            onScopeBusy={setScopeBusy} storageScan={storageScan} />
-        ) : null}
-      </section>
+        )}
+        <div ref={setOutlet} className="absolute inset-0 min-w-0 empty:hidden" />
+        {clients.filter(client => visited.has(client.id)).map(client => {
+          const shown = !creating && client.id === active;
+          return (
+            <ClientWorkspace key={client.id} outlet={shown ? outlet : null}>
+              <ClientView client={client} active={shown} scopeDrafts={scopeDrafts.current}
+                onScopeBusy={setScopeBusy} storageScan={storageScan} />
+            </ClientWorkspace>
+          );
+        })}
+      </div>
     </div>
   );
 }
