@@ -76,12 +76,14 @@ export function Storage({
   active,
   openJob,
   storageScan,
+  laboratory,
   startCleanup, inventoryVersion, onPolicyChanged, reviewPending,
 }: {
   client: number;
   active: boolean;
   openJob: (id: number) => void;
   storageScan: StorageScan;
+  laboratory: boolean;
   startCleanup: StartCleanup;
   inventoryVersion: number;
   onPolicyChanged: () => void;
@@ -507,7 +509,7 @@ export function Storage({
           <CleanupHistory events={summary.history} />
         </details>}
       </section>
-      {surface === "inventory" && <div className="mt-3">
+      {laboratory && surface === "inventory" && <div className="mt-3">
         <SupervisedLab />
         <div className="cw-ui flex flex-wrap gap-2 bg-transparent">
           <Button variant="ghost" size="compact" onClick={() => invoke("launch_lab").catch(failure)}>Abrir laboratorio en otra ventana</Button>

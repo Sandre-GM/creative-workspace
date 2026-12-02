@@ -1,8 +1,8 @@
 {
   "identifier": "main-window",
-  "description": "Ventana local de la PoC",
+  "description": "Ventanas locales de Creative Workspace",
   "windows": [
-    "main", "laboratorio"
+    "main", "laboratorio-principal", "laboratorio"
   ],
   "permissions": []
 }

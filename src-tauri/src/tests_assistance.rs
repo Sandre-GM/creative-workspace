@@ -9,6 +9,7 @@ fn token(n: u32) -> String {
 fn lab(base: &Path) -> Lab {
     Lab {
         db: base.join("sample.sqlite3"),
+        environment: crate::workspace_roots::Environment::Laboratory,
         arena: base.join("CW-Laboratorio"),
         scan: Mutex::new(()),
     }

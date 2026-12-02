@@ -37,9 +37,10 @@ fn assisted_native_tree_pins_leave_new_entries_possible() {
     let client = store::add_client(&db, "Taller G3-C ficticio", root_name).unwrap();
     let job = store::insert_job(&db, client, "01-01-25", "Portada", true).unwrap();
     f.lab.provision(job).unwrap();
-    let [_arena, root, parent, folder] = f.lab.folders(job).unwrap();
+    let dirs = f.lab.folders(job).unwrap();
+    let [_, root, parent, folder] = dirs.as_slice() else { panic!("Falta la jerarquía del laboratorio"); };
     assert_eq!(storage_scan::identity(root.handle()).unwrap().0, root_id);
-    f.checked_volume(&folder).unwrap();
+    f.checked_volume(folder).unwrap();
     let other = tmp.path().join(root_name);
     fs::create_dir(&other).unwrap();
     assert_ne!(

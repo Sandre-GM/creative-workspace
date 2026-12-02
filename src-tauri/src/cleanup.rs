@@ -247,14 +247,12 @@ fn local_folder(
             Err(error) => {
                 // A missing client root is an unavailable location. Confirm the
                 // client root before classifying a missing path within it.
-                let arena = Dir::pin(&lab.arena)?;
-                let base = arena.child(&client_root, false)?;
+                let held = lab.client_pins(&client_root)?;
+                let base = held.last().ok_or("Falta la carpeta del cliente.")?;
                 storage_scan::safe_ancestors(&base.path, &roots)?;
                 storage_scan::check_markers(&base.path)?;
-                let parts: Vec<_> = std::iter::once(client_root.as_str())
-                    .chain(relative.split('\\'))
-                    .collect();
-                return if fsops::availability(&lab.arena, &parts) == "missing" {
+                let parts: Vec<_> = relative.split('\\').collect();
+                return if lab.client_availability(&client_root, &parts) == "missing" {
                     Ok(None)
                 } else {
                     Err(error)
@@ -505,6 +503,7 @@ pub async fn cleanup_review(
     .await
     .map_err(|e| e.to_string())?
 }
+#[cfg(feature = "laboratory")]
 #[tauri::command]
 pub fn open_recycle_bin() -> Result<()> {
     std::process::Command::new(

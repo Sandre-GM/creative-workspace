@@ -229,7 +229,7 @@ pub(crate) fn identity(file: &fs::File) -> io::Result<((u32, u64), u32)> {
         info.nNumberOfLinks,
     ))
 }
-fn confirm_location(file: &fs::File, expected: &Path) -> Result<()> {
+pub(crate) fn confirm_location(file: &fs::File, expected: &Path) -> Result<()> {
     use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
     let mut buffer = vec![0u16; 32768];
     // The pinned handle stays open; the returned length excludes the terminating NUL on success.

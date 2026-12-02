@@ -6,15 +6,15 @@ use rusqlite::{params, TransactionBehavior};
 use std::{fs, io};
 
 impl Lab {
-    pub fn folders(&self, job: i64) -> Result<[Dir; 4]> {
+    pub fn folders(&self, job: i64) -> Result<Vec<Dir>> {
         let db = store::connect(&self.db)?;
         let (root, day, folder, _) = store::location(&db, job)?;
         let folder = folder.ok_or("Este encargo no tiene carpeta vinculada.")?;
-        let arena = Dir::pin(&self.arena)?;
-        let client = arena.child(&root, false)?;
-        let date = client.child(&day, false)?;
+        let mut held = self.client_pins(&root)?;
+        let date = held.last().ok_or("Falta la carpeta del cliente.")?.child(&day, false)?;
         let dir = date.child(&folder, false)?;
-        Ok([arena, client, date, dir])
+        held.extend([date, dir]);
+        Ok(held)
     }
     pub fn provision(&self, job: i64) -> Result<()> {
         let mut db = store::connect(&self.db)?;
@@ -66,8 +66,8 @@ impl Lab {
                 return Err("La carpeta de fecha pertenece a una revisión histórica.".into());
             }
             fsops::name(&title)?;
-            let arena = Dir::pin(&self.arena)?;
-            let client = arena.child(&root, false)?;
+            let held = self.client_pins(&root)?;
+            let client = held.last().ok_or("Falta la carpeta del cliente.")?;
             let date = client.child(&day, true)?;
             for attempt in 0..1000 {
                 let candidate = match attempt {

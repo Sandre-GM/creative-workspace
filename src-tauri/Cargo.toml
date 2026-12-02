@@ -6,6 +6,7 @@ license = "MIT"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
+laboratory = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

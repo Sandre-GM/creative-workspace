@@ -6,9 +6,10 @@ import { InlineAlert, LoadingIndicator } from "./ui/Feedback";
 import { Icon } from "./ui/Icon";
 export type Client = { id: number; name: string; root: string };
 export function Startup({
-  children,
+  children, laboratory,
 }: {
   children: (clients: Client[]) => ReactNode;
+  laboratory: boolean;
 }) {
   const [phase, setPhase] = useState("loading");
   const [clients, setClients] = useState<Client[]>([]);
@@ -46,15 +47,16 @@ export function Startup({
           <p className="text-cw-text-secondary">
             {phase === "legacy"
               ? "Encontramos tus espacios anteriores. Guardaremos un respaldo antes de actualizar una copia."
-              : "Puedes crear tu primer espacio o recuperar un respaldo de Creative Workspace."}
+              : laboratory ? "Puedes crear tu primer espacio o recuperar un respaldo de Creative Workspace."
+                : "Crea tu primer espacio para organizar encargos y entregas."}
           </p>
           <div className="flex flex-wrap gap-2">
             <Button variant="primary" onClick={() => void start("continue")}>
               {phase === "legacy" ? "Continuar con mis espacios" : "Empezar"}
             </Button>
-            <Button variant="outline" onClick={() => void start("restore")}>
+            {laboratory && <Button variant="outline" onClick={() => void start("restore")}>
               Elegir un respaldo anterior…
-            </Button>
+            </Button>}
           </div>
         </>
       )}

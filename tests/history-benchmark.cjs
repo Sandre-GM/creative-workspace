@@ -52,7 +52,7 @@ async function measureInterface(size) {
     const opened = await waitFor(dayRecent, open);
     const samples = { day: [], scope: [] };
     for (const [mode, term, recent, older] of [["day", "#1", dayRecent, dayOlder], ["scope", "brief unico", scopeRecent, scopeOlder]]) {
-      if (mode === "scope") await waitFor(recent, () => document.querySelector('.workHistory [aria-pressed="false"]').click());
+      if (mode === "scope") await waitFor(recent, () => document.querySelector('.workHistory input[type="radio"][value="scope"]').click());
       for (let i = 0; i < 9; i++) {
         const elapsed = await waitFor(older, () => query(term));
         if (i > 1) samples[mode].push(elapsed);

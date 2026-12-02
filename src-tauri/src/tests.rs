@@ -13,6 +13,7 @@ pub(super) fn fixture() -> (TempDir, Lab, i64) {
     (
         temp,
         Lab {
+            environment: Environment::Laboratory,
             arena,
             db,
             scan: Mutex::new(()),

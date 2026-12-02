@@ -6,6 +6,7 @@ mod assistance;
 pub(crate) mod cleanup;
 #[path = "inventory_eligibility.rs"]
 mod eligibility;
+#[cfg(any(test, feature = "laboratory"))]
 #[path = "recycle_lab.rs"]
 pub(crate) mod recycle_lab;
 #[cfg(test)]
@@ -39,7 +40,7 @@ fn root(db: &Connection, client: i64) -> Result<String> {
             r.get(0)
         })
         .map_err(err)?;
-    Ok(fsops::root_name(&root)?.into())
+    Ok(root)
 }
 fn date(path: &str) -> bool {
     path.len() == 8 && chrono::NaiveDate::parse_from_str(path, "%m-%d-%y").is_ok()
@@ -322,7 +323,8 @@ fn inventory_pins(
     let relative = relative(path)?;
     let held = recovery::pins(lab, root, Path::new(&relative))?;
     storage_scan::safe_ancestors(&held.last().unwrap().path, roots)?;
-    for ancestor in &held[1..] {
+    let base = lab.client_path(root)?;
+    for ancestor in held.iter().filter(|dir| dir.path.starts_with(&base)) {
         storage_scan::check_markers(&ancestor.path)?;
     }
     Ok(held)
@@ -368,11 +370,11 @@ fn scan_with_roots(
     }
     let mut total = None;
     let discovery = (|| {
-        let arena = Dir::pin(&lab.arena)?;
-        let dir = arena.child(&root, false)?;
+        let held = lab.client_pins(&root)?;
+        let dir = held.last().ok_or("Falta la carpeta del cliente.")?;
         storage_scan::safe_ancestors(&dir.path, roots)?;
-        total = Some(storage_scan::measure(&dir, cancel, roots)?);
-        discover(&dir, "", &mut paths, cancel, roots)
+        total = Some(storage_scan::measure(dir, cancel, roots)?);
+        discover(dir, "", &mut paths, cancel, roots)
     })();
     checkpoint(cancel)?;
     // A missing root still yields historical rows. Incomplete discovery can never yield candidates.
@@ -390,8 +392,6 @@ fn scan_with_roots(
             evidence_paths.contains(&p.to_lowercase()) && uncertain.is_none(),
         );
         checkpoint(cancel)?;
-        let mut parts = vec![root.as_str()];
-        parts.extend(p.split('\\'));
         let (state, risk, m) = match result {
             Ok(mut m) if discovery_issue.is_some() => {
                 m.skipped += 1;
@@ -412,7 +412,7 @@ fn scan_with_roots(
             Ok(m) if m.skipped == 0 => ("Disponible", String::new(), Some(m)),
             Ok(m) => ("Parcial", m.risk.clone(), Some(m)),
             Err(e) => {
-                let state = if fsops::availability(&lab.arena, &parts) == "missing" {
+                let state = if lab.client_availability(&root, &p.split('\\').collect::<Vec<_>>()) == "missing" {
                     "Ruta no encontrada"
                 } else {
                     "Inaccesible"
@@ -460,7 +460,7 @@ fn view(lab: &Lab, db: &Connection, client: i64) -> Result<Vec<Row>> {
 }
 
 fn rows_with_paths(lab: &Lab, db: &Connection, client: i64) -> Result<Vec<Row>> {
-    let base = lab.arena.join(root(db, client)?);
+    let base = lab.client_path(&root(db, client)?)?;
     let mut rows = list(db, client)?;
     for r in &mut rows {
         r.absolute = base.join(&r.path).to_string_lossy().into_owned();

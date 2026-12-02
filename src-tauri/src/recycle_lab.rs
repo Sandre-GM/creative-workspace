@@ -85,6 +85,7 @@ impl Fixture {
             .to_string();
         let name = format!("Encargo terminado {suffix}");
         let lab = Lab {
+            environment: crate::workspace_roots::Environment::Laboratory,
             arena: base.join("Laboratorio"),
             db: base.join("laboratorio.sqlite3"),
             scan: Mutex::new(()),

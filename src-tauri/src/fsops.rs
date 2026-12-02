@@ -90,6 +90,7 @@ impl Dir {
     }
     // Re-pin a fixture's date container before a child rename. Both handles overlap:
     // the container itself never grants DELETE sharing.
+    #[cfg(any(test, feature = "laboratory"))]
     pub(crate) fn allow_child_rename(&mut self) -> Result<()> {
         let replacement = Self::open(&self.path, 1 | 2).map_err(|e| e.to_string())?;
         if crate::storage_scan::identity(self.handle())
@@ -104,7 +105,7 @@ impl Dir {
         *self = replacement;
         Ok(())
     }
-    fn open(path: &Path, sharing: u32) -> io::Result<Self> {
+    pub(crate) fn open(path: &Path, sharing: u32) -> io::Result<Self> {
         let handle = fs::OpenOptions::new()
             .access_mode(0x81)
             .share_mode(sharing)
@@ -192,9 +193,14 @@ pub fn measure(dir: &Dir) -> Result<Size> {
     Ok(total)
 }
 
+#[cfg(test)]
 pub fn availability(arena: &Path, parts: &[&str]) -> &'static str {
+    availability_from(Dir::open(arena, 1).map(|dir| vec![dir]), parts)
+}
+
+pub(crate) fn availability_from(initial: io::Result<Vec<Dir>>, parts: &[&str]) -> &'static str {
     let probe = || -> io::Result<()> {
-        let mut pins = vec![Dir::open(arena, 1)?];
+        let mut pins = initial?;
         for part in parts {
             let part = component(part).map_err(io::Error::other)?;
             let path = pins.last().unwrap().path.join(part);

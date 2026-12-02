@@ -20,9 +20,8 @@ fn root(db: &Connection, client: i64, job: i64) -> Result<String> {
 }
 /// Hold every ancestor until the operation has finished; never create a missing directory.
 pub(super) fn pins(lab: &Lab, client_root: &str, relative: &Path) -> Result<Vec<Dir>> {
-    let arena = Dir::pin(&lab.arena)?;
-    let client = arena.child(client_root, false)?;
-    let mut held = vec![arena, client];
+    let mut held = lab.client_pins(client_root)?;
+    let root_depth = held.len();
     for part in relative.components() {
         let Component::Normal(part) = part else {
             return Err("Carpeta fuera de la raíz del cliente.".into());
@@ -33,7 +32,7 @@ pub(super) fn pins(lab: &Lab, client_root: &str, relative: &Path) -> Result<Vec<
             .child(part.to_str().ok_or("Ruta inválida")?, false)?;
         held.push(next);
     }
-    if held.len() < 3 {
+    if held.len() == root_depth {
         return Err("Selecciona una subcarpeta de trabajo del cliente.".into());
     }
     Ok(held)
@@ -45,7 +44,7 @@ pub fn add(lab: &Lab, client: i64, job: i64, title: &str, picked: Option<&Path>)
     if title.is_empty() || title.chars().count() > 240 || title.chars().any(char::is_control) {
         return Err("Escribe un título de revisión de 1 a 240 caracteres.".into());
     }
-    let parent = lab.arena.join(&client_root);
+    let parent = lab.client_path(&client_root)?;
     let relative = picked
         .map(|p| {
             p.strip_prefix(&parent)
@@ -79,7 +78,7 @@ pub async fn add_revision(
 ) -> Result<Option<i64>> {
     tauri::async_runtime::spawn_blocking(move || {
         let lab = app.state::<Lab>();
-        let base = lab.arena.join(root(&connect(&lab.db)?, client, job)?);
+        let base = lab.client_path(&root(&connect(&lab.db)?, client, job)?)?;
         let picked = if choose {
             match rfd::FileDialog::new()
                 .set_directory(base)
@@ -130,7 +129,7 @@ pub async fn link_revision_folder(
 ) -> Result<bool> {
     tauri::async_runtime::spawn_blocking(move||{
  let lab=app.state::<Lab>();let db=connect(&lab.db)?;let client_root=root(&db,client,job)?;
- let parent=lab.arena.join(&client_root);
+ let parent=lab.client_path(&client_root)?;
  let Some(picked)=rfd::FileDialog::new().set_title("Vincular carpeta existente a esta revisión").set_directory(&parent).pick_folder() else{return Ok(false)};
  let relative=picked.strip_prefix(&parent).map_err(|_|"Selecciona una carpeta de este cliente.")?;
  let _held=pins(&lab,&client_root,relative)?;

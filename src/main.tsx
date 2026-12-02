@@ -61,12 +61,13 @@ function ClientWorkspace({ outlet, children }: { outlet: HTMLDivElement | null; 
   return createPortal(children, host);
 }
 
-function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan }: {
+function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan, laboratory }: {
   client: Client;
   active: boolean;
   scopeDrafts: Map<number, ScopeDraft>;
   onScopeBusy: (busy: boolean) => void;
   storageScan: StorageScan;
+  laboratory: boolean;
 }) {
   const [trail, setTrail] = useState<number[]>([]);
   const [tab, setTab] = useState<Module>("jobs");
@@ -219,7 +220,7 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan }: {
       <header className="cw-ui flex min-h-cw-header min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-cw-border-subtle bg-cw-surface-primary px-4 py-2 min-[640px]:px-6">
         <div className="min-w-0 flex-1 basis-40">
           <p className="text-cw-section">{client.name}</p>
-          <p className="text-cw-caption text-cw-text-secondary">Laboratorio / {client.root}</p>
+          <p className="text-cw-caption text-cw-text-secondary [overflow-wrap:anywhere]">{laboratory && "Laboratorio / "}{client.root}</p>
         </div>
         <nav aria-label="Módulos del espacio" className="flex flex-wrap items-center gap-1 rounded-cw-full bg-cw-surface-secondary p-1">
           <Button icon={BriefcaseBusiness} size="compact" variant={tab === "jobs" ? "outline" : "ghost"}
@@ -296,6 +297,7 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan }: {
       <main hidden={showDetail}>
         {storageVisited && <div hidden={tab !== "storage"}>
           <Storage client={client.id} active={active && tab === "storage" && !showDetail}
+            laboratory={laboratory}
             openJob={openJob} storageScan={storageScan} startCleanup={startCleanup}
             inventoryVersion={inventoryVersion} reviewPending={cleanup !== null} onPolicyChanged={() => {
               cleanupPolicyChanged();
@@ -392,7 +394,7 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan }: {
   );
 }
 
-function App({ initial }: { initial: Client[] }) {
+function App({ initial, laboratory }: { initial: Client[]; laboratory: boolean }) {
   const storageScan = useStorageScan();
   const scopeDrafts = useRef(new Map<number, ScopeDraft>());
   const [scopeBusy, setScopeBusy] = useState(false);
@@ -419,6 +421,7 @@ function App({ initial }: { initial: Client[] }) {
   async function pick() {
     setBusy(true);
     setError("");
+    if (!laboratory) setRoot("");
     try {
       const path = await invoke<string | null>("pick_root");
       if (path) setRoot(path);
@@ -475,7 +478,7 @@ function App({ initial }: { initial: Client[] }) {
               setError("");
               clientName.current?.focus();
             }}>Nuevo espacio</Button>
-          <p className="hidden text-cw-caption text-cw-text-secondary min-[640px]:block">Laboratorio local · PoC 0.4.6</p>
+          <p className="hidden text-cw-caption text-cw-text-secondary min-[640px]:block">{laboratory && "Laboratorio local · "}PoC 0.4.6</p>
         </div>
       </aside>
       <div className="relative min-h-0 min-w-0">
@@ -489,18 +492,19 @@ function App({ initial }: { initial: Client[] }) {
               }}
             >
               {error && <InlineAlert tone="danger" title={error} urgent />}
-              <FormField label="Nombre del cliente ficticio" id="client" required>
+              <FormField label={laboratory ? "Nombre del cliente ficticio" : "Nombre del cliente"} id="client" required>
                 {(field) => <TextInput {...field} ref={clientName} maxLength={90} value={name}
                   onChange={(e) => setName(e.target.value)} />}
               </FormField>
               <div className="grid justify-items-start gap-2">
-                <p className="text-cw-label">Carpeta raíz de prueba</p>
+                <p className="text-cw-label">{laboratory ? "Carpeta raíz de prueba" : "Carpeta del espacio"}</p>
                 <p className="text-cw-text-secondary">
-                  Elige una carpeta vacía dentro de Laboratorio. Para tu primer espacio puedes usar Estudio Demo.
+                  {laboratory ? "Elige una carpeta vacía dentro de Laboratorio. Para tu primer espacio puedes usar Estudio Demo."
+                    : "Elige una carpeta local vacía para guardar los archivos de este espacio."}
                 </p>
                 <Button icon={Folder} variant="outline" disabled={busy}
                   onClick={() => void pick()}>Seleccionar carpeta…</Button>
-                {root && <p className="text-cw-text-secondary">Laboratorio / {root}</p>}
+                {root && <p className="min-w-0 text-cw-text-secondary [overflow-wrap:anywhere]">{laboratory && "Laboratorio / "}{root}</p>}
               </div>
               <div><Button type="submit" variant="primary" disabled={busy || !root || !name.trim()}>Crear espacio</Button></div>
             </form>
@@ -512,7 +516,7 @@ function App({ initial }: { initial: Client[] }) {
           return (
             <ClientWorkspace key={client.id} outlet={shown ? outlet : null}>
               <ClientView client={client} active={shown} scopeDrafts={scopeDrafts.current}
-                onScopeBusy={setScopeBusy} storageScan={storageScan} />
+                onScopeBusy={setScopeBusy} storageScan={storageScan} laboratory={laboratory} />
             </ClientWorkspace>
           );
         })}
@@ -521,9 +525,11 @@ function App({ initial }: { initial: Client[] }) {
   );
 }
 const root = createRoot(document.getElementById("root")!);
-function labWindow() {
-  try { return getCurrentWindow().label === "laboratorio"; } catch { return false; }
+function windowLabel() {
+  try { return getCurrentWindow().label; } catch { return "main"; }
 }
-root.render(labWindow() ? <main><h1>Laboratorio de almacenamiento</h1><SupervisedLab standalone /></main> :
-  <Startup>{(initial) => <App initial={initial} />}</Startup>,
+const label = windowLabel();
+const laboratory = label === "laboratorio-principal";
+root.render(label === "laboratorio" ? <main><h1>Laboratorio de almacenamiento</h1><SupervisedLab standalone /></main> :
+  <Startup laboratory={laboratory}>{(initial) => <App initial={initial} laboratory={laboratory} />}</Startup>,
 );

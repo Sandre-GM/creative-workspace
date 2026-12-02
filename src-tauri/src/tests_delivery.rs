@@ -241,6 +241,7 @@ fn restart_worker() {
     let source = base.join("anterior.sqlite3");
     let path = upgrade::prepare(&base, write.then_some(source.as_path())).unwrap();
     let lab = Lab {
+        environment: crate::workspace_roots::Environment::Laboratory,
         arena: base.join("Laboratorio"),
         db: path,
         scan: Mutex::new(()),

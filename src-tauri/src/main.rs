@@ -8,6 +8,7 @@ mod provision;
 mod recovery;
 mod scopes;
 mod storage_scan;
+#[cfg(any(test, feature = "laboratory"))]
 mod storage_validation;
 mod store;
 #[cfg(test)]
@@ -19,12 +20,15 @@ mod tests_memberships;
 #[cfg(test)]
 mod tests_scopes;
 mod upgrade;
+mod workspace_roots;
 
 use fsops::{Dir, Result, Size};
 use std::{fs, path::PathBuf, process::Command, sync::Mutex};
 use tauri::{Manager, State};
+use workspace_roots::{Environment, PendingRoot, SelectedRoot};
 
 struct Lab {
+    environment: Environment,
     arena: PathBuf,
     db: PathBuf,
     scan: Mutex<()>,
@@ -92,24 +96,44 @@ async fn jobs(lab: State<'_, Lab>, client: i64) -> Result<Vec<store::Job>> {
     store::jobs(&store::connect(&lab.db)?, client)
 }
 #[tauri::command]
-async fn pick_root(lab: State<'_, Lab>) -> Result<Option<String>> {
-    let arena = lab.arena.clone();
+async fn pick_root(app: tauri::AppHandle) -> Result<Option<String>> {
     tauri::async_runtime::spawn_blocking(move || {
-        let _guard = Dir::pin(&arena)?;
-        let picked = rfd::FileDialog::new()
-            .set_directory(&arena)
-            .set_title("Crea o selecciona una carpeta vacía en Laboratorio")
-            .pick_folder();
-        picked.map(|p| fsops::selected(&arena, &p)).transpose()
+        let lab = app
+            .try_state::<Lab>()
+            .ok_or("Prepara tus espacios antes de seleccionar una carpeta.")?;
+        if lab.environment == Environment::Laboratory {
+            let _guard = Dir::pin(&lab.arena)?;
+            return rfd::FileDialog::new()
+                .set_directory(&lab.arena)
+                .set_title("Crea o selecciona una carpeta vacía en Laboratorio")
+                .pick_folder()
+                .map(|p| fsops::selected(&lab.arena, &p)).transpose();
+        }
+        let pending = app.state::<PendingRoot>();
+        let mut selected = pending.try_lock().map_err(|_| "Ya hay una selección de carpeta en curso.")?;
+        *selected = None;
+        let Some(path) = rfd::FileDialog::new().set_title("Selecciona una carpeta vacía para este espacio").pick_folder()
+        else { return Ok(None); };
+        let approved = SelectedRoot::from_picker(&lab, &path)?;
+        let value = approved.path().to_owned();
+        *selected = Some(approved);
+        Ok(Some(value))
     })
     .await
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
-async fn create_client(lab: State<'_, Lab>, name: String, root: String) -> Result<i64> {
+async fn create_client(lab: State<'_, Lab>, pending: State<'_, PendingRoot>, name: String, root: String) -> Result<i64> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 90 || name.chars().any(char::is_control) {
         return Err("Escribe un nombre de cliente de 1 a 90 caracteres.".into());
+    }
+    if lab.environment == Environment::Operational {
+        let mut selected = pending.try_lock().map_err(|_| "Ya hay una selección de carpeta en curso.")?;
+        let approval = selected.as_ref().ok_or("Selecciona primero una carpeta con el diálogo de Windows.")?;
+        let id = approval.register(&lab, name, &root)?;
+        *selected = None;
+        return Ok(id);
     }
     let arena = Dir::pin(&lab.arena)?;
     let folder = arena.child(fsops::root_name(&root)?, false)?;
@@ -151,7 +175,7 @@ async fn scan_job(app: tauri::AppHandle, client: i64, job: i64) -> Result<Size> 
             .try_lock()
             .map_err(|_| "Hay un escaneo en curso.")?;
         let paths = lab.folders(job)?;
-        fsops::measure(&paths[3])
+        fsops::measure(paths.last().ok_or("Falta la carpeta vinculada.")?)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -162,7 +186,7 @@ async fn open_job(lab: State<'_, Lab>, client: i64, job: i64) -> Result<()> {
     let paths = lab.folders(job)?;
     let windows = std::env::var_os("SystemRoot").ok_or("Falta SystemRoot")?;
     Command::new(PathBuf::from(windows).join("explorer.exe"))
-        .arg(&paths[3].path)
+        .arg(&paths.last().ok_or("Falta la carpeta vinculada.")?.path)
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -173,16 +197,31 @@ async fn initialize(app: tauri::AppHandle, action: String) -> Result<String> {
     tauri::async_runtime::spawn_blocking(move || {
         let lock = app.state::<Mutex<()>>();
         let _guard = lock.lock().map_err(|e| e.to_string())?;
+        let environment = if cfg!(feature = "laboratory") { Environment::Laboratory } else { Environment::Operational };
+        if environment == Environment::Operational && !matches!(action.as_str(), "probe" | "continue") {
+            return Err("La importación de respaldos queda pendiente para el entorno operativo.".into());
+        }
         if app.try_state::<Lab>().is_some() {
             return Ok("ready".into());
         }
-        let base = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
-        fs::create_dir_all(&base).map_err(|e| e.to_string())?;
+        let app_data = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+        fs::create_dir_all(&app_data).map_err(|e| e.to_string())?;
+        let data_guard = Dir::pin_app_data(&app_data)?;
+        let base = if environment == Environment::Laboratory { app_data.clone() } else { app_data.join("Operativo") };
+        if environment == Environment::Operational {
+            match fs::create_dir(&base) {
+                Ok(()) => (),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (),
+                Err(error) => return Err(error.to_string()),
+            }
+        }
         let guard = Dir::pin_app_data(&base)?;
         let existing = upgrade::database_exists(&base.join(upgrade::ACTIVE))?;
         let mut source = None;
         if !existing {
-            source = upgrade::legacy(&base)?;
+            if environment == Environment::Laboratory {
+                source = upgrade::legacy(&base)?;
+            }
             let choice = if source.is_some() { "legacy" } else { "new" };
             match action.as_str() {
                 "probe" => return Ok(choice.into()),
@@ -201,13 +240,20 @@ async fn initialize(app: tauri::AppHandle, action: String) -> Result<String> {
             }
         }
         let db = upgrade::prepare(&base, source.as_deref())?;
-        let arena = guard.child("Laboratorio", true)?;
-        if store::clients(&store::connect(&db)?)?.is_empty() {
-            arena.child("Estudio Demo", true)?;
-        }
-        app.manage(guard);
+        let arena = if environment == Environment::Laboratory {
+            let directory = guard.child("Laboratorio", true)?;
+            if store::clients(&store::connect(&db)?)?.is_empty() {
+                directory.child("Estudio Demo", true)?;
+            }
+            directory.path
+        } else {
+            app_data
+        };
+        app.manage(data_guard);
+        if environment == Environment::Operational { app.manage(OperationalDataGuard { _pin: guard }); }
         app.manage(Lab {
-            arena: arena.path,
+            environment,
+            arena,
             db,
             scan: Mutex::new(()),
         });
@@ -238,7 +284,7 @@ fn inspect_folder(lab: &Lab, client: i64, job: i64) -> Result<()> {
     let (root, day, folder, _) = store::location(&db, job)?;
     let state = folder
         .as_ref()
-        .map(|f| fsops::availability(&lab.arena, &[&root, &day, f]))
+        .map(|f| lab.client_availability(&root, &[&day, f]))
         .unwrap_or("unlinked");
     db.execute(
         "UPDATE jobs SET availability=?,checked_at=? WHERE client_id=? AND id=?",
@@ -248,7 +294,14 @@ fn inspect_folder(lab: &Lab, client: i64, job: i64) -> Result<()> {
     Ok(())
 }
 
+struct OperationalDataGuard { _pin: Dir }
+
 fn main() {
+    #[cfg(not(feature = "laboratory"))]
+    if std::env::args_os().skip(1).any(|arg| matches!(arg.to_str(), Some("--laboratorio-supervisado" | "--validar-seguridad" | "--validar-papelera"))) {
+        std::process::exit(2);
+    }
+    #[cfg(feature = "laboratory")]
     if std::env::args_os()
         .skip(1)
         .eq([std::ffi::OsString::from("--laboratorio-supervisado")])
@@ -268,6 +321,7 @@ fn main() {
             .expect("Error al abrir el laboratorio");
         return;
     }
+    #[cfg(feature = "laboratory")]
     if std::env::args_os()
         .skip(1)
         .eq([std::ffi::OsString::from("--validar-seguridad")])
@@ -282,6 +336,7 @@ fn main() {
             .show();
         return;
     }
+    #[cfg(feature = "laboratory")]
     if std::env::args_os()
         .skip(1)
         .eq([std::ffi::OsString::from("--validar-papelera")])
@@ -289,10 +344,17 @@ fn main() {
         inventory::recycle_lab::interactive();
         return;
     }
-    tauri::Builder::default()
+    let mut context = tauri::generate_context!();
+    if cfg!(feature = "laboratory") {
+        context.config_mut().app.windows[0].label = "laboratorio-principal".into();
+    }
+    let builder = tauri::Builder::default()
         .manage(Mutex::new(()))
-        .manage(inventory::Scans::default())
-        .manage(inventory::recycle_lab::supervised::Session::default())
+        .manage(PendingRoot::default())
+        .manage(inventory::Scans::default());
+    #[cfg(feature = "laboratory")]
+    let builder = builder.manage(inventory::recycle_lab::supervised::Session::default());
+    builder
         .invoke_handler(tauri::generate_handler![
             delivery::job_detail,
             delivery::record_delivery,
@@ -306,10 +368,10 @@ fn main() {
             inventory::cleanup::storage_summary,
             inventory::cleanup::cleanup_review,
             inventory::cleanup::cleanup_local_folder,
-            inventory::cleanup::open_recycle_bin,
-            inventory::recycle_lab::launch_lab,
-            inventory::recycle_lab::supervised::supervised_lab,
-            inventory::recycle_lab::supervised::previous_attempts,
+            #[cfg(feature = "laboratory")] inventory::cleanup::open_recycle_bin,
+            #[cfg(feature = "laboratory")] inventory::recycle_lab::launch_lab,
+            #[cfg(feature = "laboratory")] inventory::recycle_lab::supervised::supervised_lab,
+            #[cfg(feature = "laboratory")] inventory::recycle_lab::supervised::previous_attempts,
             inventory::storage_children,
             inventory::storage_assessment,
             inventory::storage_list,
@@ -335,6 +397,6 @@ fn main() {
             scan_job,
             open_job
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("Error al iniciar Creative Workspace");
 }
