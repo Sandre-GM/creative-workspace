@@ -9,7 +9,7 @@ import {
   type Job,
 } from "./JobState";
 import { deliveryCycleLabel } from "./jobContext";
-import { CleanupFolder, CleanupHistory, CleanupReview, type CleanupAssessment } from "./CleanupReview";
+import { CleanupFolder, CleanupHistory, folderStatus, type CleanupAssessment, type StartCleanup } from "./CleanupReview";
 import { formatSize } from "./presentation";
 import { DeliveryLink, openDelivery, type DeliveryReference } from "./JobAccess";
 import type { StorageScan } from "./useStorageScan";
@@ -48,19 +48,21 @@ type Detail = {
   deliveries: Delivery[];
 };
 
-function JobFiles({ client, record, storageScan, renderFolder, policy }: {
+function JobFiles({ client, record, storageScan, renderFolder, policy, startCleanup, inventoryVersion, reviewPending }: {
   client: number;
   record: Job;
   storageScan: StorageScan;
   renderFolder: (inventory: CleanupAssessment | undefined) => ReactNode;
   policy: ReactNode;
+  startCleanup: StartCleanup;
+  inventoryVersion: number;
+  reviewPending: boolean;
 }) {
   const launcher = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [assessment, setAssessment] = useState<{ observation: number; rows: CleanupAssessment[] } | null>(null);
   const [error, setError] = useState("");
   const [update, setUpdate] = useState(0);
-  const [review, setReview] = useState<CleanupAssessment | null>(null);
   const [stale, setStale] = useState(false);
   const [outdatedEvidence, setOutdatedEvidence] = useState<number | null>(null);
   const observation = storageScan.observations[client] ?? 0;
@@ -80,7 +82,6 @@ function JobFiles({ client, record, storageScan, renderFolder, policy }: {
   useEffect(() => {
     let active = true;
     if (observationChanged) {
-      setReview(null);
       setStale(true);
     }
     setAssessment(null);
@@ -89,7 +90,7 @@ function JobFiles({ client, record, storageScan, renderFolder, policy }: {
       .then(rows => { if (active) setAssessment({ observation, rows }); })
       .catch(e => { if (active) setError(String(e)); });
     return () => { active = false; };
-  }, [client, record, update, observation]);
+  }, [client, record, update, observation, inventoryVersion]);
   return (
     <div className="grid gap-3">
       {renderFolder(original)}
@@ -149,21 +150,16 @@ function JobFiles({ client, record, storageScan, renderFolder, policy }: {
                   <div className="mt-1"><CleanupFolder row={{ ...row, absolute: "" }} job={record.id} /></div>
                 </details>
                 <Button variant="outline" size="compact" className="justify-self-start"
-                  disabled={clientScanning} onClick={() => setReview(row)}>Revisar carpeta</Button>
+                  disabled={clientScanning || reviewPending} onClick={() => startCleanup({
+                    job: record.id, rows: [row], returnFocus: launcher, onClose: (outdated, _abandoned, needsAnalysis) => {
+                      setStale(outdated.length > 0);
+                      if (needsAnalysis) setOutdatedEvidence(observation);
+                      setUpdate(previous => previous + 1);
+                    },
+                  })}>Revisar carpeta</Button>
                 <div className="basis-full text-cw-caption"><CleanupHistory events={row.history} /></div>
               </article>
             ))}
-            {review && !observationChanged && (
-              <div className="cleanupReviewHost"><CleanupReview client={client} job={record.id} rows={[review]} sequential={false}
-                onClose={(outdated, _abandoned, needsAnalysis) => {
-                  setStale(outdated.length > 0);
-                  if (needsAnalysis) setOutdatedEvidence(observation);
-                  setAssessment(null);
-                  setReview(null);
-                  setUpdate(previous => previous + 1);
-                  launcher.current?.focus();
-                }} /></div>
-            )}
           </>
         )}
       </section>
@@ -187,6 +183,10 @@ export function JobDetail({
   openSource,
   refresh,
   storageScan,
+  startCleanup,
+  inventoryVersion,
+  onPolicyChanged,
+  reviewPending,
   scopesPanel,
 }: {
   client: number;
@@ -195,6 +195,10 @@ export function JobDetail({
   openSource: (id: number) => void;
   refresh: () => Promise<void>;
   storageScan: StorageScan;
+  startCleanup: StartCleanup;
+  inventoryVersion: number;
+  onPolicyChanged: () => void;
+  reviewPending: boolean;
   scopesPanel?: ReactNode;
 }) {
   const job = record.id;
@@ -344,7 +348,10 @@ export function JobDetail({
   }
 
   function update(field: string, value: string) {
-    void act(() => command("update_state", { field, value }),
+    void act(async () => {
+      await command("update_state", { field, value });
+      if (field === "retention") onPolicyChanged();
+    },
       field === "retention" ? "Política de conservación guardada." : "Cambio guardado.");
   }
 
@@ -372,6 +379,10 @@ export function JobDetail({
   }
 
   function renderFolder(inventory: CleanupAssessment | undefined) {
+    const latestInventory = inventory && (!record.checked_at || Date.parse(inventory.checked) > Date.parse(record.checked_at))
+      ? inventory : undefined;
+    const checkedAt = latestInventory?.checked ?? record.checked_at;
+    const available = folderAvailable && (!latestInventory || latestInventory.state === "Disponible");
     const scanned = inventory?.measured && inventory.bytes !== null && inventory.files !== null
       ? { at: inventory.measured, bytes: inventory.bytes, files: inventory.files, skipped: inventory.skipped,
           historical: inventory.measured !== inventory.checked || inventory.state !== "Disponible" }
@@ -379,7 +390,7 @@ export function JobDetail({
     const measured = measurement && (!scanned || measurement.at > scanned.at)
       ? { ...measurement, historical: false }
       : scanned;
-    const current = folderAvailable && !measured?.historical ? measured : null;
+    const current = available && !measured?.historical ? measured : null;
     const previous = current ? null : measured;
     const sizeSummary = (sample: NonNullable<typeof measured>) =>
       `${sample.files} ${sample.files === 1 ? "archivo" : "archivos"}${sample.skipped > 0 ? ` · ${sample.skipped} omitidos` : ""}`;
@@ -391,8 +402,8 @@ export function JobDetail({
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               {current && <strong className="text-cw-heading">{formatSize(current.bytes)}</strong>}
               <p role="status">
-                <StatusIndicator tone={checking ? "progress" : folderAvailable ? "success" : record.folder ? "warning" : "neutral"}>
-                  {checking ? "Comprobando carpeta…" : folderLabel(record)}
+                <StatusIndicator tone={checking ? "progress" : latestInventory ? folderStatus(latestInventory.state) : available ? "success" : record.folder ? "warning" : "neutral"}>
+                  {checking ? "Comprobando carpeta…" : latestInventory?.state ?? folderLabel(record)}
                 </StatusIndicator>
               </p>
               {current && <span className="text-cw-caption text-cw-text-secondary">
@@ -400,13 +411,13 @@ export function JobDetail({
               </span>}
             </div>
             <p className="text-cw-caption text-cw-text-secondary">
-              {record.checked_at ? `Última comprobación · ${new Date(record.checked_at).toLocaleString("es-MX")}` : "Sin comprobación registrada"}
+              {checkedAt ? `Última comprobación · ${new Date(checkedAt).toLocaleString("es-MX")}` : "Sin comprobación registrada"}
             </p>
             <p className="text-cw-caption text-cw-text-secondary">
               {current ? `Última medición · ${new Date(current.at).toLocaleString("es-MX")}` : "Sin medición vigente"}
             </p>
           </div>
-          {folderAvailable && (
+          {available && (
             <Button icon={FolderOpen} variant="secondary" size="compact" onClick={() => void act(() => command("open_job"))}>
               Abrir carpeta
             </Button>
@@ -426,7 +437,7 @@ export function JobDetail({
             <Button variant="outline" size="compact" disabled={checking} onClick={() => void check()}>
               {record.availability === "unknown" ? "Reintentar comprobación" : "Comprobar carpeta"}
             </Button>
-            {folderAvailable && (
+            {available && (
               <Button variant="outline" size="compact" onClick={() => void act(async () => {
                 const size = await invoke<{ bytes: number; files: number; skipped: number }>("scan_job", { client, job });
                 setMeasurement({ ...size, at: new Date().toISOString() });
@@ -508,7 +519,8 @@ export function JobDetail({
             ))}
           </div>
           {tab === "Archivos" ? (
-            <JobFiles client={client} record={record} storageScan={storageScan} renderFolder={renderFolder} policy={
+            <JobFiles client={client} record={record} storageScan={storageScan} renderFolder={renderFolder}
+              startCleanup={startCleanup} inventoryVersion={inventoryVersion} reviewPending={reviewPending} policy={
               <>
                 <label className="flex min-w-0 flex-wrap items-center gap-2 text-cw-label">
                   Conservación

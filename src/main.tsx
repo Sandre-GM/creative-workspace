@@ -24,6 +24,7 @@ import { Button } from "./ui/Button";
 import { Icon } from "./ui/Icon";
 import { FormField, TextInput } from "./ui/FormField";
 import { InlineAlert } from "./ui/Feedback";
+import { CleanupReview, type CleanupSession, type StartCleanup } from "./CleanupReview";
 
 type Module = "jobs" | "storage";
 type Position = { element: Element | null; top: number };
@@ -81,6 +82,24 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan }: {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [scopes, setScopes] = useState<Scope[]>([]);
   const [periods, setPeriods] = useState<ScopeMembership[]>([]);
+  const [cleanup, setCleanup] = useState<(CleanupSession & { observation: number; policyVersion: number }) | null>(null);
+  const [cleanupOpen, setCleanupOpen] = useState(false);
+  const cleanupResume = useRef<HTMLButtonElement>(null);
+  const [inventoryVersion, setInventoryVersion] = useState(0);
+  const [policyVersion, setPolicyVersion] = useState(0);
+  const observation = storageScan.observations[client.id] ?? 0;
+  const startCleanup: StartCleanup = (session) => {
+    if (cleanup) return;
+    setCleanup({ ...session, observation, policyVersion });
+    setCleanupOpen(true);
+  };
+  function refreshInventory() {
+    setInventoryVersion(version => version + 1);
+  }
+  function cleanupPolicyChanged() {
+    setPolicyVersion(version => version + 1);
+    refreshInventory();
+  }
   const [scopeWriting, setScopeWriting] = useState(false);
   const scopeWrite = useRef(false);
   function setScopeBusy(busy: boolean) {
@@ -214,6 +233,10 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan }: {
         </nav>
       </header>
       <div ref={work} data-work-scroll className="cw-work-area min-h-0 min-w-0 overflow-auto">
+      {cleanup && !cleanupOpen && <div className="cw-ui sticky top-0 z-10 mb-3 flex flex-wrap items-center gap-2 rounded-cw-md border border-cw-border-subtle bg-cw-surface-primary p-3">
+        <p role="status">Hay una revisión de limpieza en pausa en este espacio.</p>
+        <Button ref={cleanupResume} variant="primary" size="compact" onClick={() => setCleanupOpen(true)}>Reanudar revisión</Button>
+      </div>}
       {selected && (
         <main key={selected.id} hidden={!showDetail} className="cw-ui jobDetail bg-transparent">
           <Button
@@ -262,6 +285,10 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan }: {
               }}
               refresh={refresh}
               storageScan={storageScan}
+              inventoryVersion={inventoryVersion}
+              startCleanup={startCleanup}
+              reviewPending={cleanup !== null}
+              onPolicyChanged={cleanupPolicyChanged}
               scopesPanel={scopesPanel}
             />
         </main>
@@ -269,7 +296,11 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan }: {
       <main hidden={showDetail}>
         {storageVisited && <div hidden={tab !== "storage"}>
           <Storage client={client.id} active={active && tab === "storage" && !showDetail}
-            openJob={openJob} storageScan={storageScan} />
+            openJob={openJob} storageScan={storageScan} startCleanup={startCleanup}
+            inventoryVersion={inventoryVersion} reviewPending={cleanup !== null} onPolicyChanged={() => {
+              cleanupPolicyChanged();
+              void refreshAfterChange();
+            }} />
         </div>}
         <div hidden={tab !== "jobs"}>
           <p role="status" className="feedback">
@@ -334,6 +365,28 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan }: {
           />
         </div>
       </main>
+      {cleanup && <>
+        <CleanupReview client={client.id} job={cleanup.job} rows={cleanup.rows} returnFocus={cleanup.returnFocus} open={active && cleanupOpen} storageScan={storageScan}
+          invalidated={cleanup.observation !== observation || cleanup.policyVersion !== policyVersion}
+          onSuspend={() => {
+            setCleanupOpen(false);
+            requestAnimationFrame(() => cleanupResume.current?.focus({ preventScroll: true }));
+          }}
+          onRefresh={() => { refreshInventory(); void refreshAfterChange(); }}
+          onClose={(stale, abandoned, needsAnalysis, finished) => {
+            cleanup.onClose(stale, abandoned, needsAnalysis, finished);
+            setCleanup(null);
+            setCleanupOpen(false);
+            refreshInventory();
+            if (needsAnalysis) void refreshAfterChange();
+            requestAnimationFrame(() => {
+              if (document.activeElement !== document.body) return;
+              const target = showDetail ? "detail-title" : tab === "storage" ? "storage-heading"
+                : historyEntry ? "history-heading" : "jobs-heading";
+              work.current?.querySelector<HTMLElement>(`#${target}`)?.focus({ preventScroll: true });
+            });
+          }} />
+      </>}
       </div>
     </div>
   );

@@ -85,6 +85,8 @@ function fixture() {
         case "initialize":
           if (!attempt++) throw Error("Bloqueo ficticio");
           return "ready";
+        case "cleanup_local_folder":
+          return { id: args.selection.id, status: args.action === "open" ? "Apertura solicitada" : "Carpeta disponible", detail: "" };
         case "cleanup_review":
           return args.selection.map(({ id }) => ({
             id,
@@ -499,36 +501,32 @@ async function exercise() {
         !find("button", "Analizar carpetas").disabled,
     );
     await button("Analizar carpetas");
-    await wait(() => !find("button", "Limpiar archivos").disabled);
-    await button("Limpiar archivos");
-    const folderRow = (await wait(() => find("summary", "11-20-26 › Portada"))).closest(".inventoryRow");
-    const selection = folderRow.querySelector(".cleanupRowSelection input");
+    (await wait(() => document.querySelector('input[type="radio"][value="cleanup"]'))).click();
+    const folderRow = (await wait(() => find(".inventoryRow summary", "Portada"))).closest(".inventoryRow");
+    const selection = folderRow.querySelector('input[type="checkbox"]');
     if (!selection?.checkVisibility()) throw Error("La carpeta contraída ocultó la selección");
     selection.click();
     if (folderRow.querySelector("details").open) throw Error("Seleccionar desplegó la carpeta");
-    await wait(() => find("summary", "Vista previa · 1 carpeta"));
-    if (!find("dl", "Liberado físicamenteSin medición"))
-      throw Error("La simulación indicó espacio liberado");
+    await wait(() => find('[aria-label="Selección de limpieza"]', "1 carpeta en la selección"));
     fit();
     await button("Revisar selección");
     await wait(() => document.querySelector("dialog[open]"));
-    if (find("button", "Enviar a Papelera") || !find("dialog[open]", "Retirada no habilitada"))
+    if (find("button", "Enviar a Papelera") || !find("dialog[open]", "la carpeta completa de este encargo"))
       throw Error("La revisión ofreció un traslado");
-    await button("Simular selección");
-    await wait(() => find("dialog[open]", "Simulación realizada"));
-    await wait(() => !find("button","Comprobar selección")?.disabled);
-    await button("Comprobar selección");
-    await wait(() => document.querySelector("dialog[open]")?.textContent.includes("Muestra comprobada"));
-    if (!find("button","Comprobar selección").disabled) throw Error("Reintento duplicado");
-    await button("Cerrar");
+    await button("Abrir en Explorador");
+    await button("Finalizar limpieza");
+    await wait(() => document.querySelector("dialog[open]")?.textContent.includes("Sin cambios observados"));
+    await button("Finalizar");
     await wait(() => !document.querySelector("dialog[open]"));
+    await wait(() => !selection.disabled && !selection.checked);
+    selection.click();
     await wait(() => !find("button", "Revisar selección").disabled);
     await button("Revisar selección");
     await wait(() => document.querySelector("dialog[open]") && !find("button","Cancelar").disabled);
     await button("Cancelar");
     await wait(() => !document.querySelector("dialog[open]"));
-    await button("Quitar de la selección");
-    await wait(() => !find("summary", "Vista previa · 1 carpeta"));
+    await button("Quitar selección");
+    await wait(() => !find('[aria-label="Selección de limpieza"]', "1 carpeta en la selección"));
     await button("Encargos");
     await button("Por atender");
     const launcher = await wait(() => find("button", "Nuevo encargo"));

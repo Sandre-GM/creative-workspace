@@ -1,7 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { retentionLabels, type Job } from "./JobState";
 import { formatSize } from "./presentation";
+import { FolderOpen } from "lucide-react";
+import { Button } from "./ui/Button";
+import { InlineAlert, StatusIndicator } from "./ui/Feedback";
+import { Modal } from "./ui/Modal";
+import { ContextMenu } from "./ui/ContextMenu";
+import type { StorageScan } from "./useStorageScan";
 
 export type CleanupClaim = {
   job: number;
@@ -126,48 +132,100 @@ export function CleanupHistory({ events }: { events: readonly CleanupEvent[] }) 
   );
 }
 
-type Operation = { client: number; action: Action; request: string; selection: ReturnType<typeof cleanupSelection>[] };
-type Result = Outcome & { action: Action };
-
-export function CleanupReview({ client, job, rows, sequential, onClose }: {
-  client: number;
+type Operation = { client: number; action: "review" | "cancel"; request: string; selection: ReturnType<typeof cleanupSelection>[] };
+export type CleanupSession = {
   job?: number;
   rows: readonly CleanupRow[];
-  sequential: boolean;
-  onClose: (stale: readonly number[], abandoned: boolean, needsAnalysis: boolean) => void;
+  returnFocus?: RefObject<HTMLElement | null>;
+  onClose: (stale: readonly number[], abandoned: boolean, needsAnalysis: boolean, finished?: readonly number[]) => void;
+};
+export type StartCleanup = (session: CleanupSession) => void;
+
+export function folderStatus(state: string): "success" | "warning" | "neutral" {
+  return state === "Disponible" ? "success" : ["Ruta no encontrada", "Inaccesible", "Parcial", "Requiere revisión"].includes(state)
+    ? "warning" : "neutral";
+}
+
+function completeMeasurement(row: CleanupRow): row is CleanupRow & { bytes: number; files: number } {
+  return row.state === "Disponible" && row.skipped === 0 && !row.risk &&
+    row.measured !== null && row.measured === row.checked && row.bytes !== null && row.files !== null;
+}
+
+function compareMeasurement(before: CleanupRow, outcome?: Outcome, after?: CleanupRow) {
+  if (!after || before.path !== after.path || !(Date.parse(after.checked) > Date.parse(before.checked))) return null;
+  // A fresh absent route has no footprint at that location. Its retained bytes
+  // describe the earlier measurement, not the result of this scan.
+  if (outcome?.status === "Carpeta ausente" && after.state === "Ruta no encontrada" && completeMeasurement(before)) {
+    return { empty: false, reduction: before.bytes };
+  }
+  if (outcome?.status !== "Carpeta modificada" || !completeMeasurement(after)) return null;
+  return {
+    empty: after.bytes === 0 && after.files === 0,
+    reduction: completeMeasurement(before) ? before.bytes - after.bytes : null,
+  };
+}
+
+function outcomeLabel(outcome?: Outcome, measurement?: ReturnType<typeof compareMeasurement>) {
+  if (outcome?.status === "Carpeta ausente") return "Retirada de su ubicación registrada";
+  if (measurement?.empty) return "Carpeta sin archivos";
+  if (measurement?.reduction != null && measurement.reduction > 0) return "Contenido reducido";
+  if (outcome?.status === "Carpeta disponible") return "Carpeta disponible · Sin cambios observados";
+  if (outcome?.status === "Carpeta modificada") return "Contenido modificado";
+  if (!outcome) return "Comprobación pendiente";
+  return "Disponibilidad sin confirmar";
+}
+
+export function CleanupReview({ client, job, rows, returnFocus, open, invalidated, onSuspend, onRefresh, onClose, storageScan }: Omit<CleanupSession, "onClose"> & {
+  client: number;
+  open: boolean;
+  invalidated: boolean;
+  onSuspend: () => void;
+  onRefresh: () => void;
+  onClose: CleanupSession["onClose"];
+  storageScan: StorageScan;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const active = useRef(false);
+  const mounted = useRef(true);
   const inFlight = useRef(false);
   const [position, setPosition] = useState(0);
-  const [paused, setPaused] = useState(false);
+  const [opened, setOpened] = useState(false);
   const [omitted, setOmitted] = useState<number[]>([]);
-  const [results, setResults] = useState<Result[]>([]);
-  const [localResults, setLocalResults] = useState<Outcome[]>([]);
-  const [localError, setLocalError] = useState("");
-  const [busy, setBusy] = useState<Action | LocalAction | null>(null);
+  const [results, setResults] = useState<Outcome[] | null>(null);
+  const [observations, setObservations] = useState<Record<number, Outcome>>({});
+  const [busy, setBusy] = useState<"open" | "finish" | "cancel" | "scan" | null>(null);
   const [failed, setFailed] = useState<{ operation: Operation; message: string } | null>(null);
+  const [openError, setOpenError] = useState("");
   const [leaving, setLeaving] = useState(false);
-  const finished = sequential && position === rows.length;
-  const shown = sequential && !finished ? [rows[position]] : rows;
-  const stale = [...results, ...localResults].filter(result => result.stale).map(result => result.id);
-  const individual = !finished && shown.length === 1 ? shown[0] : null;
-  const reviewed = results.some(result => result.action === "review" || result.stale) || localResults.length > 0;
-  const recorded = (row: CleanupRow, action: Action) =>
-    results.some(result => result.id === row.id && result.action === action && !result.stale);
-  const blocked = shown.some(row => stale.includes(row.id));
+  const [updated, setUpdated] = useState<CleanupRow[] | null>(null);
+  const row = rows[position];
+  const complete = !row;
+  const result = row && results?.find(item => item.id === row.id);
+  const canOpen = row?.eligible && row.has_evidence && !observations[row.id]?.stale &&
+    (!results || result?.status === "Comprobación correcta" && !result.stale);
+  const stale = invalidated ? rows.map(item => item.id) : [...new Set([
+    ...Object.values(observations).filter(item => item.stale).map(item => item.id),
+    ...(results ?? []).filter(item => item.stale || item.status === "Modificada desde el análisis").map(item => item.id),
+  ])];
+  const display = rows.map(item => ({
+    item,
+    outcome: observations[item.id],
+    measurement: compareMeasurement(item, observations[item.id], updated?.find(entry => entry.id === item.id)),
+  }));
+  const comparable = display.filter(({ measurement }) => measurement?.reduction != null);
+  const comparablePaths = comparable.map(({ item }) => item.path.replaceAll("/", "\\").toLowerCase());
+  const reduction = comparable.reduce((total, { measurement }, index) => total +
+    (comparablePaths.some((path, other) => comparablePaths[index].startsWith(path + "\\") ||
+      other < index && comparablePaths[index] === path) ? 0 : (measurement?.reduction ?? 0)), 0);
+  const favorable = display.some(({ outcome, measurement }) =>
+    outcome?.status === "Carpeta ausente" || (measurement?.reduction ?? 0) > 0);
+  const checked = Object.values(observations);
+  const hasUncertain = checked.some(outcome => !["Carpeta ausente", "Carpeta disponible", "Carpeta modificada"].includes(outcome.status));
+  const hasChanges = checked.some(outcome => ["Carpeta ausente", "Carpeta modificada"].includes(outcome.status));
+  const pending = !complete || busy !== null;
 
-  useLayoutEffect(() => {
-    const element = dialog.current;
-    active.current = true;
-    element?.showModal();
-    return () => {
-      active.current = false;
-      element?.close();
-    };
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
   }, []);
-
-  const pending = (sequential && !finished) || busy !== null || failed !== null;
   useEffect(() => {
     if (!pending) return;
     function confirmExit(event: BeforeUnloadEvent) {
@@ -179,151 +237,220 @@ export function CleanupReview({ client, job, rows, sequential, onClose }: {
   }, [pending]);
 
   function close(abandoned = false) {
-    dialog.current?.close();
-    onClose(stale, abandoned, localResults.some(result => result.stale) ||
-      results.some(result => result.status === "Modificada desde el análisis"));
+    const finished = complete && !abandoned ? display.filter(({ outcome, measurement }) =>
+      outcome?.status === "Carpeta ausente" || outcome?.status === "Carpeta disponible" || measurement?.reduction != null,
+    ).map(({ item }) => item.id) : [];
+    onClose(stale.filter(id => !finished.includes(id)), abandoned, !updated && (checked.some(item => item.stale) ||
+      Boolean(results?.some(item => item.status === "Modificada desde el análisis"))), finished);
   }
 
-  async function execute(operation: Operation) {
-    if (inFlight.current) return;
+  function operation(action: Operation["action"]): Operation {
+    return { client, action, request: crypto.randomUUID(), selection: rows.map(item => cleanupSelection(item, job)) };
+  }
+
+  async function prepareAndOpen(folder: CleanupRow) {
+    if (inFlight.current || invalidated || !canOpen) return;
     inFlight.current = true;
-    setBusy(operation.action);
-    setFailed(null);
+    setBusy("open");
+    setOpenError("");
     try {
-      const outcomes = await invoke<Outcome[]>("cleanup_review", operation);
-      if (!active.current) return;
-      const nextStale = outcomes.filter(outcome => outcome.stale).map(outcome => outcome.id);
-      if (operation.action === "cancel" && nextStale.length === 0) {
-        close();
-      } else {
-        setResults(previous => [...previous, ...outcomes.map(outcome => ({ ...outcome, action: operation.action }))]);
+      let prepared = results;
+      if (!prepared) {
+        const request = failed?.operation ?? operation("review");
+        try {
+          prepared = await invoke<Outcome[]>("cleanup_review", request);
+        } catch (error) {
+          if (mounted.current) setFailed({ operation: request, message: String(error) });
+          return;
+        }
+        if (!mounted.current) return;
+        setFailed(null);
+        setResults(prepared);
       }
-    } catch (error) {
-      if (active.current) setFailed({ operation, message: String(error) });
-    } finally {
-      inFlight.current = false;
-      if (active.current) setBusy(null);
-    }
-  }
-
-  function send(action: Action, targets: readonly CleanupRow[] = shown) {
-    void execute({
-      client,
-      action,
-      request: crypto.randomUUID(),
-      selection: targets.map(row => cleanupSelection(row, job)),
-    });
-  }
-
-  async function inspectLocal(action: LocalAction, row: CleanupRow) {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setBusy(action);
-    setLocalError("");
-    try {
+      if (!prepared.some(item => item.id === folder.id && item.status === "Comprobación correcta" && !item.stale)) return;
       const outcome = await invoke<Outcome>("cleanup_local_folder", {
-        client, action, selection: cleanupSelection(row, job),
+        client, action: "open" satisfies LocalAction, selection: cleanupSelection(folder, job),
       });
-      if (active.current) {
-        setLocalResults(previous => [...previous.filter(result => result.id !== row.id), outcome]);
+      if (!mounted.current) return;
+      if (outcome.status === "Apertura solicitada") setOpened(true);
+      else {
+        // An absence discovered during opening did not follow a successful
+        // opening for this review, so it cannot count as a completed removal.
+        setObservations(previous => ({ ...previous, [folder.id]: { ...outcome, status: "Disponibilidad sin confirmar" } }));
       }
     } catch (error) {
-      if (active.current) setLocalError(String(error));
+      if (mounted.current) setOpenError(String(error));
     } finally {
       inFlight.current = false;
-      if (active.current) setBusy(null);
+      if (mounted.current) setBusy(null);
     }
   }
 
-  function leave() {
+  async function next(outcome?: Outcome, skip = false) {
+    const nextPosition = position + 1;
+    const observed = outcome ? { ...observations, [outcome.id]: outcome } : observations;
+    if (outcome) setObservations(observed);
+    if (skip && row) setOmitted(previous => [...previous, row.id]);
+    setOpened(false);
+    setOpenError("");
+    setPosition(nextPosition);
+    if (nextPosition === rows.length && Object.values(observed).some(item =>
+      item.status === "Carpeta ausente" || item.status === "Carpeta modificada")) {
+      setBusy("scan");
+      const snapshot = await storageScan.start(client, "cleanup");
+      const summary = snapshot && await invoke<{ total: number | null; warning: string }>("storage_summary", { client }).catch(() => null);
+      if (mounted.current) {
+        if (summary && summary.total !== null && !summary.warning) setUpdated(snapshot);
+        onRefresh();
+      }
+    }
+  }
+
+  async function finishFolder() {
+    if (inFlight.current || invalidated || !row || !opened) return;
+    inFlight.current = true;
+    setBusy("finish");
+    try {
+      let outcome: Outcome;
+      try {
+        outcome = await invoke<Outcome>("cleanup_local_folder", {
+          client, action: "check" satisfies LocalAction, selection: cleanupSelection(row, job),
+        });
+      } catch (error) {
+        outcome = { id: row.id, status: "Disponibilidad sin confirmar", detail: String(error) };
+      }
+      if (mounted.current) await next(outcome);
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setBusy(null);
+    }
+  }
+
+  async function skipFolder() {
     if (inFlight.current) return;
-    if (finished || (!sequential && !failed && reviewed)) {
-      close();
-    } else if (sequential || failed) {
-      setLeaving(true);
-    } else {
-      send("cancel", rows);
+    inFlight.current = true;
+    try {
+      await next(undefined, true);
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setBusy(null);
     }
   }
 
+  async function cancel() {
+    if (inFlight.current) return;
+    if (invalidated || complete) {
+      close();
+      return;
+    }
+    if (rows.length > 1 || opened || results || failed?.operation.action === "review") {
+      setLeaving(true);
+      return;
+    }
+    const request = failed?.operation ?? operation("cancel");
+    inFlight.current = true;
+    setBusy("cancel");
+    try {
+      const outcomes = await invoke<Outcome[]>("cleanup_review", request);
+      if (!mounted.current) return;
+      onClose(outcomes.filter(item => item.stale).map(item => item.id), false, false);
+    } catch (error) {
+      if (mounted.current) setFailed({ operation: request, message: String(error) });
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setBusy(null);
+    }
+  }
+
+  const reviewOptions = [
+    { id: "pause", label: "Pausar revisión", onSelect: onSuspend },
+    { id: "skip", label: "Omitir", onSelect: () => void skipFolder() },
+  ];
+  const doneTitle = favorable && !hasUncertain ? "Limpieza completada" : hasUncertain ? "Resultado de la limpieza" : "Revisión finalizada";
   return (
-    <dialog ref={dialog} className="cleanupDialog" aria-labelledby="cleanup-heading"
-      onCancel={event => { event.preventDefault(); leave(); }}>
-      <h2 id="cleanup-heading">{sequential ? "Revisión secuencial" : "Revisar carpetas seleccionadas"}</h2>
-      <p>{rows.length} {rows.length === 1 ? "carpeta" : "carpetas"} · Tamaño lógico candidato · {candidateSize(rows)}</p>
-      {sequential && (
-        <p role="status">{finished ? "Fin del recorrido" : `Carpeta ${position + 1} de ${rows.length}`}
-          {paused && " · Revisión en pausa"}{omitted.length > 0 && ` · ${omitted.length} omitidas`}
-        </p>
-      )}
-      {!paused && shown.map(row => (
-        <article key={row.id}>
-          <CleanupFolder row={row} job={job} />
-          {omitted.includes(row.id) && <p>Omitida en el recorrido.</p>}
-          {results.filter(result => result.id === row.id).map((result, index) => (
-            <p key={index} role="status">
-              <strong>{result.action === "simulate" && !result.stale ? "Simulación realizada" : result.status}</strong>
-              {" · "}{result.detail}
-              {result.action === "review" && result.status === "Comprobación correcta" && " Comprobación realizada."}
-            </p>
-          ))}
-          {localResults.filter(result => result.id === row.id).map(result => (
-            <p key={result.id} role="status"><strong>{result.status}</strong> · {result.detail}</p>
-          ))}
-        </article>
-      ))}
-      {busy && <p role="status">{busy === "review" || busy === "check" ? "Comprobación en curso…" :
-        busy === "open" ? "Validando carpeta para abrir…" : "Registrando la solicitud…"}</p>}
-      {localError && <p role="alert">{localError}</p>}
-      {failed && (
-        <p role="alert">La solicitud no se pudo confirmar por completo. Puede haber resultados registrados. {failed.message}</p>
-      )}
-      {leaving && (
-        <div role="group" aria-label="Confirmar abandono de la revisión">
-          <p>Si sales ahora, perderás la selección temporal. Los resultados registrados seguirán disponibles.</p>
-          <button onClick={() => close(true)}>Abandonar revisión</button>{" "}
-          <button className="secondary" onClick={() => setLeaving(false)}>Seguir en la revisión</button>
-        </div>
-      )}
-      <p>La simulación registra la vista previa. La comprobación contrasta la carpeta con la huella del análisis.</p>
-      <p>Retirada no habilitada en Creative Workspace. Cualquier retirada se realiza manualmente en Windows.</p>
-      {!leaving && (
-        <div className="actions">
-          <button className="secondary" disabled={!!busy} onClick={leave}>
-            {finished || (!sequential && reviewed) ? "Cerrar" : sequential ? "Salir de la revisión" : "Cancelar"}
-          </button>
-          {failed && <button disabled={!!busy} onClick={() => void execute(failed.operation)}>Reintentar solicitud</button>}
-          {!finished && !paused && (
-            <>
-              <button disabled={!!busy || !!failed || blocked || shown.every(row => recorded(row, "simulate"))}
-                onClick={() => send("simulate")}>{sequential ? "Simular carpeta" : "Simular selección"}</button>
-              <button disabled={!!busy || !!failed || blocked || shown.every(row => recorded(row, "review")) ||
-                !shown.some(row => row.eligible && row.has_evidence)}
-                onClick={() => send("review")}>{sequential ? "Comprobar carpeta seleccionada" : "Comprobar selección"}</button>
-              {individual?.eligible && !blocked && <>
-                <button disabled={!!busy || !!failed}
-                  onClick={() => void inspectLocal("open", individual)}>Abrir carpeta para revisar</button>
-                <button className="secondary" disabled={!!busy || !!failed}
-                  onClick={() => void inspectLocal("check", individual)}>Comprobar disponibilidad local</button>
-              </>}
-            </>
-          )}
-          {sequential && !finished && (
-            <>
-              <button className="secondary" disabled={!!busy || !!failed} onClick={() => setPaused(!paused)}>
-                {paused ? "Reanudar" : "Pausar"}
-              </button>
-              {!paused && (
-                <>
-                  <button disabled={!!busy || !!failed} onClick={() => { setLocalError(""); setPosition(position + 1); }}>Continuar</button>
-                  <button className="secondary" disabled={!!busy || !!failed}
-                    onClick={() => { setLocalError(""); setOmitted([...omitted, rows[position].id]); setPosition(position + 1); }}>Omitir</button>
-                </>
-              )}
-            </>
-          )}
-        </div>
-      )}
-    </dialog>
+    <Modal open={open} returnFocus={returnFocus} title={busy === "scan" ? "Finalizando limpieza" : complete ? doneTitle : "Preparar limpieza"}
+      className="cw-ui cleanupDialog" canClose={!busy} onRequestClose={() => void cancel()} footer={leaving ? <>
+        <Button variant="outline" onClick={() => setLeaving(false)}>Seguir en la revisión</Button>
+        <Button variant="danger" onClick={() => close(true)}>Abandonar revisión</Button>
+      </> : complete ? <>
+        {busy === "scan" && <Button variant="ghost" disabled={storageScan.active?.cancelling}
+          onClick={() => storageScan.cancel(client, "cleanup")}>Cancelar actualización</Button>}
+        <Button variant="primary" disabled={!!busy} onClick={() => close()}>Finalizar</Button>
+      </> : <>
+        <Button variant="ghost" disabled={!!busy} onClick={() => void cancel()}>
+          {invalidated ? "Cerrar revisión" : failed?.operation.action === "cancel" ? "Reintentar cancelación" : "Cancelar"}
+        </Button>
+        {!invalidated && !busy && <ContextMenu label="Opciones de revisión" actions={reviewOptions} />}
+        {!invalidated && !opened && (canOpen || busy === "open") && failed?.operation.action !== "cancel" && (
+          <Button variant="primary" icon={FolderOpen} loading={busy === "open"} disabled={!!busy}
+            onClick={() => void prepareAndOpen(row)}>Abrir en Explorador</Button>
+        )}
+        {!invalidated && opened && <Button variant="primary" loading={busy === "finish"} disabled={!!busy}
+          onClick={() => void finishFolder()}>Finalizar limpieza</Button>}
+      </>}>
+      <div className="grid gap-3">
+        {leaving && <InlineAlert tone="warning" title="¿Abandonar la revisión?">
+          Perderás la selección temporal. Los registros de los encargos se conservarán.
+        </InlineAlert>}
+        {!complete && invalidated && <InlineAlert tone="warning" title="Selección desactualizada">
+          Actualiza la evaluación antes de abrir la carpeta.
+        </InlineAlert>}
+        {complete ? busy === "scan" ? <p role="status">Actualizando el resultado de las carpetas revisadas…</p> : <>
+          {favorable && <p><StatusIndicator tone="success">Cambios confirmados en el espacio de trabajo</StatusIndicator></p>}
+          {reduction > 0 && <p className="text-cw-heading text-cw-status-success">
+            {formatSize(reduction)} menos de almacenamiento lógico analizado en las ubicaciones revisadas.
+          </p>}
+          <ul className="grid gap-2">
+            {display.map(({ item, outcome, measurement }) => (
+              <li key={item.id} className="grid gap-1 rounded-cw-md border border-cw-border-subtle bg-cw-surface-secondary p-3">
+                <strong>{item.path.split(/[\\/]/).at(-1)}</strong>
+                <StatusIndicator tone={outcome?.status === "Carpeta ausente" || measurement?.empty || (measurement?.reduction ?? 0) > 0 ? "success"
+                  : !outcome || outcome.status === "Carpeta disponible" ? "neutral" : "warning"}>
+                  {omitted.includes(item.id) ? "Omitida" : outcomeLabel(outcome, measurement)}
+                </StatusIndicator>
+                {item.bytes !== null && (measurement?.reduction == null || reduction <= 0) &&
+                  <p className="text-cw-caption text-cw-text-secondary">Tamaño anterior registrado · {formatSize(item.bytes)}</p>}
+              </li>
+            ))}
+          </ul>
+          <p>El encargo, sus entregas, relaciones y enlaces históricos permanecen registrados.</p>
+          <details>
+            <summary className="cursor-pointer text-cw-label text-cw-brand-text">Detalles del resultado y la medición</summary>
+            {hasChanges && !updated && <p>No se obtuvo un análisis actualizado para comparar tamaños.</p>}
+            {updated && <p>La comparación se limita a las ubicaciones revisadas y excluye tamaños superpuestos.</p>}
+            {display.map(({ item, outcome }) => (
+              <div key={item.id} className="mt-2">
+                <p>{item.path} · {outcome?.status ?? "Comprobación pendiente"}</p>
+                {outcome && <p>{outcome.detail}</p>}
+                {outcome?.status === "Carpeta ausente" && <p>El destino de los materiales no está confirmado.</p>}
+              </div>
+            ))}
+          </details>
+        </> : row && <>
+          <p role="status" className="text-cw-text-secondary">Carpeta {position + 1} de {rows.length}</p>
+          <article className="grid gap-2 rounded-cw-lg border border-cw-border-subtle bg-cw-surface-secondary p-4">
+            <h3 className="text-cw-heading">{row.path.split(/[\\/]/).at(-1)}</h3>
+            <p className="text-cw-caption text-cw-text-secondary">{row.path}</p>
+            {!row.eligible && <p><StatusIndicator tone="warning">Candidato bloqueado</StatusIndicator> · {row.reason}</p>}
+            {row.eligible && !row.has_evidence && <p>Actualiza el análisis antes de abrir esta carpeta.</p>}
+            {result && !canOpen && !busy && row.eligible && <p>No se pudo preparar esta carpeta.</p>}
+            {observations[row.id] && <p><StatusIndicator tone="warning">Disponibilidad sin confirmar</StatusIndicator></p>}
+          </article>
+          <p>{opened ? "Cuando termines en Explorer, vuelve y pulsa Finalizar limpieza."
+            : "En Windows puedes retirar los archivos o la carpeta completa de este encargo. Conserva las carpetas de otros encargos, jornadas y recursos protegidos."}</p>
+          {busy === "open" && <p role="status">Preparando la apertura…</p>}
+          {busy === "finish" && <p role="status">Guardando el resultado de la carpeta…</p>}
+          {openError && <InlineAlert tone="warning" title="No se pudo abrir la carpeta. Puedes volver a intentarlo." urgent />}
+          {failed && <InlineAlert tone="warning" title="No se pudo completar la solicitud. Puedes volver a intentarlo." urgent />}
+          <details>
+            <summary className="cursor-pointer text-cw-label text-cw-brand-text">Detalles de la carpeta</summary>
+            <CleanupFolder row={row} job={job} />
+            {result && <p>{result.status} · {result.detail}</p>}
+            {openError && <p>{openError}</p>}
+            {failed && <p>{failed.message}</p>}
+          </details>
+        </>}
+      </div>
+    </Modal>
   );
 }

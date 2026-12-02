@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { ChevronRight, FolderOpen, RefreshCw, Search } from "lucide-react";
 import { SupervisedLab } from "./SupervisedLab";
 import { formatSize } from "./presentation";
 import type { StorageScan } from "./useStorageScan";
-import {
-  candidateSize, CleanupFolder, CleanupHistory, CleanupReview, logicalSize,
-  sameCleanupSelection, type CleanupEvent, type CleanupRow,
-} from "./CleanupReview";
+import { candidateSize, CleanupFolder, CleanupHistory, folderStatus, logicalSize,
+  sameCleanupSelection, type CleanupEvent, type CleanupRow, type StartCleanup } from "./CleanupReview";
+import { retentionLabels, type Job } from "./JobState";
+import { Button } from "./ui/Button";
+import { Checkbox, FormField, Select, TextInput } from "./ui/FormField";
+import { InlineAlert, StatusIndicator } from "./ui/Feedback";
+import { Icon } from "./ui/Icon";
+import { SegmentedControl } from "./ui/SegmentedControl";
 type Summary = {
   total: number | null;
   sent: number;
@@ -14,6 +19,9 @@ type Summary = {
   history: CleanupEvent[];
 };
 const selectionLimit = 100;
+const sectionStyle = "min-w-0 rounded-cw-lg border border-cw-border-subtle bg-cw-surface-primary";
+const disclosure = "cursor-pointer rounded-cw-xs text-cw-label text-cw-brand-text";
+const surfaces = [{ value: "inventory", label: "Inventario" }, { value: "cleanup", label: "Limpieza" }] as const;
 const folderCount = (count: number) => `${count} ${count === 1 ? "carpeta" : "carpetas"}`;
 const originKey = (day: string | null) =>
   day ? day.slice(6) + day.slice(0, 2) + day.slice(3, 5) : "";
@@ -49,11 +57,11 @@ function Subfolders({
         if (e.currentTarget.open) void expand();
       }}
     >
-      <summary>{parts[parts.length - 1] ?? "Ver subcarpetas"}</summary>
+      <summary className={disclosure}>{parts[parts.length - 1] ?? "Ver subcarpetas"}</summary>
       {busy && <small>Leyendo…</small>}
       {error && <small role="alert">{error}</small>}
       {items?.length === 0 && <small>Sin subcarpetas.</small>}
-      <ul>
+      <ul className="ps-3">
         {items?.map((name) => (
           <li key={name}>
             <Subfolders client={client} id={id} parts={[...parts, name]} />
@@ -68,11 +76,16 @@ export function Storage({
   active,
   openJob,
   storageScan,
+  startCleanup, inventoryVersion, onPolicyChanged, reviewPending,
 }: {
   client: number;
   active: boolean;
   openJob: (id: number) => void;
   storageScan: StorageScan;
+  startCleanup: StartCleanup;
+  inventoryVersion: number;
+  onPolicyChanged: () => void;
+  reviewPending: boolean;
 }) {
   const [rows, setRows] = useState<CleanupRow[]>([]),
     [selected, select] = useState<CleanupRow[]>([]),
@@ -81,13 +94,12 @@ export function Storage({
     [message, setMessage] = useState(""),
     [search, setSearch] = useState(""),
     [sort, setSort] = useState("size"),
-    [mode, setMode] = useState("all"),
+    [modes, setModes] = useState({ inventory: "all", cleanup: "eligible" }),
     [limit, setLimit] = useState(40);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [surface, setSurface] = useState<"inventory" | "cleanup">("inventory");
-  const [review, setReview] = useState<{ rows: readonly CleanupRow[]; sequential: boolean } | null>(null);
+  const mode = modes[surface];
   const [invalidated, setInvalidated] = useState<readonly number[]>([]);
-  const cleanupHeading = useRef<HTMLHeadingElement>(null);
   const observation = storageScan.observations[client] ?? 0;
   const [loadedObservation, setLoadedObservation] = useState(observation);
   const inventoryOutdated = observation !== loadedObservation;
@@ -117,7 +129,7 @@ export function Storage({
         if (mounted) setBusy(false);
       });
     return () => { mounted = false; };
-  }, [active, client, observation]);
+  }, [active, client, observation, inventoryVersion]);
   async function protect(r: CleanupRow) {
     setBusy(true);
     setError("");
@@ -134,8 +146,23 @@ export function Storage({
           ? "Protección del inventario retirada."
           : "Recurso protegido.",
       );
+      onPolicyChanged();
     } catch (e) {
       setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function changeRetention(job: number, value: Job["retention"]) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await invoke("update_state", { client, job, field: "retention", value });
+      setMessage("Política de conservación guardada.");
+      onPolicyChanged();
+    } catch (reason) {
+      failure(reason);
     } finally {
       setBusy(false);
     }
@@ -166,6 +193,8 @@ export function Storage({
   const selectionIsOutdated = selected.some(outdated);
 
   function includeFolders(folders: readonly CleanupRow[]) {
+    const newIds = new Set(folders.filter(row => !selectedIds.has(row.id)).map(row => row.id));
+    setInvalidated(previous => previous.filter(id => !newIds.has(id)));
     select(previous => {
       const next = new Map(previous.map(row => [row.id, row]));
       for (const row of folders) {
@@ -233,273 +262,258 @@ export function Storage({
   function failure(e: unknown) {
     setError(String(e));
   }
-  return (
-    <div>
-      <h2 id="storage-heading" tabIndex={-1}>Archivos y almacenamiento</h2>
-      <dl className="storageSummary">
-        {[
-          [
-            "Total lógico analizado",
-            summary?.total == null ? "Sin medición" : formatSize(summary.total),
-          ],
-          ...(surface === "cleanup" ? [
-            ["Tamaño lógico candidato", candidateSize(rows)],
-            ["Carpetas seleccionadas", String(selected.length)],
-            ["Subtotal candidato de la selección", selectedSize],
-          ] : []),
-          ["Envíos confirmados (histórico)", summary ? formatSize(summary.sent ?? 0) : "Sin consulta"],
-          ["Liberado físicamente", "Sin medición"],
-        ].map(([label, value]) => (
-          <div key={label}>
-            <dt>{label}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-      </dl>
-      {summary?.warning && (
-        <p role="status">Análisis con limitaciones · {summary.warning}</p>
-      )}
-      <div className="actions">
-        <button disabled={busy || activeScan !== null} onClick={() => {
-          setError("");
-          setMessage("");
-          void storageScan.start(client, "storage");
-        }}>
-          Analizar carpetas
-        </button>
-        {scanningHere && (
-          <button
-            className="secondary"
-            disabled={activeScan.cancelling}
-            onClick={() => storageScan.cancel(client, "storage")}
-          >
-            Cancelar análisis
-          </button>
-        )}
-      </div>
-      <p role="status" className="feedback">
-        {scanningHere
-          ? activeScan.cancelling ? "Cancelando el análisis…" : "Analizando las carpetas del cliente…"
-          : activeScan ? "Hay otro análisis en curso."
-            : message || (scanResult?.status !== "error" ? scanResult?.message : "")}
-      </p>
-      {(error || (scanningHere && activeScan.cancelError) || scanResult?.status === "error") && (
-        <p role="alert" className="error">
-          {error || (scanningHere && activeScan.cancelError) || scanResult?.message}
-        </p>
-      )}
-      <div className="actions tabs" role="group" aria-label="Vistas de Archivos">
-        <button aria-pressed={surface === "inventory"} className={surface === "inventory" ? "" : "secondary"}
-          disabled={busy} onClick={() => { setSurface("inventory"); setMode("all"); setLimit(40); }}>Inventario</button>
-        <button aria-pressed={surface === "cleanup"} className={surface === "cleanup" ? "" : "secondary"}
-          disabled={busy} onClick={() => { setSurface("cleanup"); setMode("all"); setLimit(40); }}>Limpiar archivos</button>
-      </div>
-      {surface === "cleanup" && <>
-        <h3 tabIndex={-1} ref={cleanupHeading}>Limpieza</h3>
-        <p>Retirada no habilitada. Los tamaños corresponden al inventario lógico.</p>
-        <button className="secondary" disabled={busy} onClick={() => void refreshEvaluation()}>Actualizar evaluación</button>
-        <CleanupHistory events={summary?.history ?? []} />
-      </>}
-      {surface === "cleanup" && selected.length > 0 && (
-        <details open>
-          <summary>Vista previa · {folderCount(selected.length)}</summary>
-          <ul>
-            {selected.map((row) => (
-              <li key={row.id}>
-                <strong>{row.path}</strong> · {logicalSize(row.bytes)} · {row.reason}{" "}
-                {outdated(row) && <strong>Selección desactualizada. {rowsById.get(row.id)?.reason}</strong>}{" "}
-                <button
-                  className="secondary"
-                  disabled={clientScanning}
-                  onClick={() => removeFolder(row.id)}
-                >
-                  Quitar de la selección
-                </button>
-              </li>
-            ))}
-          </ul>
-          <div className="actions">
-            {selectionIsOutdated && (
-              <button disabled={busy} onClick={() => void updateSelection()}>Actualizar selección</button>
-            )}
-            <button disabled={busy || selectionIsOutdated}
-              onClick={() => setReview({ rows: selected, sequential: false })}>Revisar selección</button>
-            <button className="secondary" disabled={busy || selectionIsOutdated}
-              onClick={() => setReview({ rows: selected, sequential: true })}>Revisión secuencial</button>
-          </div>
-        </details>
-      )}
-      {review && (
-        <CleanupReview client={client} rows={review.rows} sequential={review.sequential}
-          onClose={(stale, abandoned) => {
-            if (abandoned) clearSelection();
-            else if (stale.length) setInvalidated(previous => [...new Set([...previous, ...stale])]);
-            setReview(null);
-            void refreshEvaluation();
-            cleanupHeading.current?.focus();
-          }} />
-      )}
-      <div className="filtergrid storageFilters">
-        <label>
-          Buscar carpeta o encargo
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setLimit(40);
-            }}
-          />
-        </label>
-        <label>
-          Mostrar
-          <select
-            value={mode}
-            onChange={(e) => {
-              setMode(e.target.value);
-              setLimit(40);
-            }}
-          >
-            <option value="all">{surface === "inventory" ? "Todo el inventario" : "Todas las evaluaciones"}</option>
-            {surface === "inventory" ? <option value="missing">Rutas no encontradas</option> : <>
-              <option value="eligible">Candidatos evaluados</option>
-              <option value="undecided">Pendientes de decisión</option>
-              <option value="blocked">Bloqueados</option>
-            </>}
-          </select>
-        </label>
-        <label>
-          Ordenar por
-          <select value={sort} onChange={(e) => setSort(e.target.value)}>
-            <option value="size">Mayor tamaño</option>
-            <option value="origin">Fecha de origen</option>
-            <option value="date">Análisis más reciente</option>
-            <option value="state">Disponibilidad</option>
-          </select>
-        </label>
-      </div>
-      {surface === "cleanup" && (
-        <div className="actions">
-          <button className="secondary" disabled={busy || inventoryOutdated || atSelectionLimit || !selectableCandidates.length}
-            onClick={() => includeFolders(selectableCandidates)}>Seleccionar candidatos visibles</button>
-          <button className="secondary" disabled={busy || !selected.length}
-            onClick={clearSelection}>Limpiar selección</button>
-          {atSelectionLimit && <span role="status">Límite alcanzado. Puedes seleccionar hasta 100 carpetas.</span>}
-        </div>
-      )}
-      {!busy && !visible.length && (
-        <p>
-          {rows.length
-            ? "Sin coincidencias."
-            : observation > 0
-              ? "No se encontraron carpetas."
-              : "Analiza este espacio para consultar sus carpetas."}
-        </p>
-      )}
-      {displayed.map((r) => (
-        <article className={surface === "cleanup" ? "inventoryRow cleanupInventoryRow" : "inventoryRow"} key={r.id}>
-          <details>
-            <summary>
-              <strong>{r.path.split(/[\\/]/).join(" › ")}</strong>
-              <span>
-                {r.kind} · {r.state}
-                {surface === "cleanup" && (r.eligible ? " · Candidato para limpieza" :
-                  pendingDecision(r) ? " · Pendiente de decisión" : " · Candidato bloqueado")}
+  const candidateRows = rows.filter(row => row.eligible);
+  const displayedIds = new Set(displayed.map(row => row.id));
+  const hiddenOutdated = selected.filter(row => outdated(row) && !displayedIds.has(row.id));
+  const lastMeasured = rows.reduce((last, row) => row.measured && row.measured > last ? row.measured : last, "");
+  const lastScan = storageScan.completedAt[client];
+  const groups = new Map<string | null, CleanupRow[]>();
+  for (const row of displayed) {
+    const group = surface === "inventory" ? row.origin : null;
+    const others = groups.get(group) ?? [];
+    others.push(row);
+    groups.set(group, others);
+  }
+
+  function launchReview(folders: readonly CleanupRow[]) {
+    startCleanup({
+      rows: folders,
+      onClose: (stale, abandoned, _needsAnalysis, finished = []) => {
+        if (abandoned) clearSelection();
+        else {
+          if (finished.length) select(previous => previous.filter(row => !finished.includes(row.id)));
+          if (stale.length || finished.length) setInvalidated(previous => [...new Set([
+            ...previous.filter(id => !finished.includes(id)), ...stale.filter(id => selectedIds.has(id)),
+          ])]);
+        }
+      },
+    });
+  }
+
+  function renderRow(row: CleanupRow) {
+    const selectedRow = selected.find(item => item.id === row.id);
+    const stale = selectedRow && outdated(selectedRow);
+    const cleanup = surface === "cleanup";
+    const evaluation = row.eligible ? "Candidato para limpieza" : pendingDecision(row) ? "Pendiente de decisión" : "Candidato bloqueado";
+    const name = row.path.split(/[\\/]/).at(-1);
+    return (
+      <article key={row.id} className={`inventoryRow grid min-w-0 gap-2 px-3 py-2 ${selectedRow && cleanup ? "bg-cw-surface-selected" : ""}`}>
+        <div className={`grid min-w-0 gap-2 ${cleanup ? "grid-cols-[auto_minmax(0,1fr)]" : ""}`}>
+          {cleanup && <Checkbox aria-label={`Incluir en la revisión: ${row.path}`} checked={Boolean(selectedRow)}
+            disabled={reviewPending || clientScanning || (working && !selectedRow) || (!selectedRow && (inventoryOutdated || atSelectionLimit))}
+            onChange={event => event.target.checked ? includeFolders([row]) : removeFolder(row.id)}>{null}</Checkbox>}
+          <details className="group min-w-0">
+            <summary className="storageRowSummary cursor-pointer rounded-cw-xs">
+              <span className="flex min-w-0 items-start gap-2">
+                <Icon icon={ChevronRight} size={16} className="mt-1 text-cw-brand-text group-open:rotate-90" />
+                <span className="grid min-w-0">
+                  <strong className="text-cw-button">{row.kind === "Fecha" && !cleanup ? "Carpeta de jornada" : name}</strong>
+                  <span className="text-cw-caption text-cw-text-secondary">
+                    {row.kind}{row.origin && cleanup && ` · ${row.origin}`}
+                    {row.protected && " · Protección de inventario"}
+                  </span>
+                </span>
               </span>
-              <b>{logicalSize(r.bytes)}</b>
+              <b className="text-cw-label">{logicalSize(row.bytes)}</b>
+              <StatusIndicator tone={cleanup ? row.eligible ? "success" : "warning" : folderStatus(row.state)}>
+                {cleanup ? evaluation : row.state}
+              </StatusIndicator>
             </summary>
-            <p>
-              Carpeta de fecha de origen · {r.origin ?? "Sin fecha vinculada"}
-            </p>
-            <CleanupFolder row={r} />
-            {surface === "cleanup" && (
-              <button className="secondary" disabled={busy || inventoryOutdated}
-                onClick={() => setReview({ rows: [r], sequential: false })}>Revisar carpeta</button>
-            )}
-            <p>
-              {r.retired
-                ? "Retirada registrada el " + new Date(r.retired).toLocaleString("es-MX")
-                : r.state === "Ruta no encontrada"
-                  ? "Ausencia detectada. Se conserva la ruta histórica."
-                  : ""}
-            </p>
-            {surface === "inventory" && r.state === "Disponible" && (
-              <Subfolders key={r.checked} client={client} id={r.id} />
-            )}
-            {surface === "inventory" && r.claims.map((c) => (
-              <div className="actions" key={c.job + "-" + c.revision}>
-                <button className="jobtitle" onClick={() => openJob(c.job)}>
-                  {c.name} ·{" "}
-                  {c.revision ? "Revisión #" + c.revision : "Original"}
-                </button>
-                {c.link && (
-                  <button
-                    className="secondary"
-                    onClick={() =>
-                      invoke("open_delivery", {
-                        client,
-                        job: c.job,
-                        id: c.link,
-                      }).catch(failure)
-                    }
-                  >
-                    Abrir entrega histórica
-                  </button>
-                )}
+            <div className="mt-2 grid gap-2 border-t border-cw-border-divider pt-2">
+              <CleanupFolder row={row} />
+              {row.retired && <p>Retirada registrada el {new Date(row.retired).toLocaleString("es-MX")}</p>}
+              {row.state === "Ruta no encontrada" && <p>Ausencia detectada. Se conserva la ruta histórica.</p>}
+              <div className="flex flex-wrap items-center gap-2">
+                {cleanup ? (
+                  <Button variant="outline" size="compact" disabled={busy || inventoryOutdated || reviewPending}
+                    onClick={() => launchReview([row])}>Revisar carpeta</Button>
+                ) : <>
+                  {["Disponible", "Parcial", "Requiere revisión"].includes(row.state) &&
+                    <Button icon={FolderOpen} variant="outline" size="compact"
+                      onClick={() => invoke("storage_open", { client, id: row.id }).catch(failure)}>Abrir carpeta</Button>}
+                  <Button variant="ghost" size="compact" disabled={busy} onClick={() => void protect(row)}>
+                    {row.protected ? "Quitar protección del inventario" : "Proteger carpeta y descendientes"}
+                  </Button>
+                </>}
               </div>
-            ))}
-            {surface === "inventory" && <div className="actions">
-              {["Disponible", "Parcial", "Requiere revisión"].includes(
-                r.state,
-              ) && (
-                <button
-                  className="secondary"
-                  onClick={() =>
-                    invoke("storage_open", { client, id: r.id }).catch(failure)
-                  }
-                >
-                  Abrir carpeta
-                </button>
-              )}
-              <button
-                className="secondary"
-                disabled={busy}
-                onClick={() => void protect(r)}
-              >
-                {r.protected
-                  ? "Quitar protección del inventario"
-                  : "Proteger carpeta y descendientes"}
-              </button>
-            </div>}
+              {!cleanup && row.state === "Disponible" && <Subfolders key={row.checked} client={client} id={row.id} />}
+              {row.claims.map((claim, index) => (
+                <div key={`${claim.job}/${claim.revision}`} className="grid gap-1 border-t border-cw-border-divider pt-2">
+                  <div className="flex flex-wrap items-center gap-x-3">
+                    <button type="button" className="cursor-pointer rounded-cw-xs text-cw-label text-cw-brand-text hover:underline"
+                      onClick={() => openJob(claim.job)}>{claim.name} · {claim.revision === null ? "Original" : `Revisión #${claim.revision}`}</button>
+                    {!cleanup && claim.link && (
+                      <Button variant="ghost" size="compact" onClick={() => invoke("open_delivery", {
+                        client, job: claim.job, id: claim.link,
+                      }).catch(failure)}>Abrir entrega histórica</Button>
+                    )}
+                  </div>
+                  {claim.lifecycle !== "removed" && row.claims.findIndex(item => item.job === claim.job) === index && (
+                    <label className="flex flex-wrap items-center gap-2 text-cw-label">
+                      Conservación
+                      <Select className="w-auto! max-w-full" disabled={busy} value={claim.retention}
+                        onChange={event => void changeRetention(claim.job, event.target.value as Job["retention"])}>
+                        {Object.entries(retentionLabels)
+                          .filter(([value]) => ["keep", "protect", "review", claim.retention].includes(value))
+                          .map(([value, label]) => (
+                            <option key={value} value={value} disabled={value === "conflict" || value === "unspecified"}>{label}</option>
+                          ))}
+                      </Select>
+                    </label>
+                  )}
+                </div>
+              ))}
+            </div>
           </details>
-          {surface === "cleanup" && (
-            <label className="cleanupRowSelection">
-              <input
-                type="checkbox"
-                aria-label={`Incluir en la revisión: ${r.path}`}
-                disabled={busy || inventoryOutdated || (atSelectionLimit && !selectedIds.has(r.id))}
-                checked={selectedIds.has(r.id)}
-                onChange={event => event.target.checked ? includeFolders([r]) : removeFolder(r.id)}
-              />
-              Incluir
-            </label>
-          )}
-        </article>
-      ))}
-      {visible.length > limit && (
-        <button className="secondary" onClick={() => setLimit(limit + 40)}>
-          Mostrar más carpetas
-        </button>
-      )}
-      {surface === "inventory" && (
-        <>
-          <SupervisedLab />
-          <div className="actions">
-            <button className="secondary" onClick={() => invoke("launch_lab").catch(failure)}>Abrir laboratorio en otra ventana</button>
-            <button className="secondary" onClick={() => invoke("open_recycle_bin").catch(failure)}>Abrir Papelera de Windows</button>
+        </div>
+        {cleanup && !row.eligible && <p className="ps-8 text-cw-caption text-cw-text-secondary">{row.reason}</p>}
+        {cleanup && stale && <p role="status" className="ps-8 text-cw-caption text-cw-status-warning">
+          Selección desactualizada. {row.reason}
+        </p>}
+      </article>
+    );
+  }
+
+  return (
+    <>
+      <section className="cw-ui grid min-w-0 gap-3 bg-transparent">
+        <header className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 id="storage-heading" tabIndex={-1} className="text-cw-page">Archivos</h2>
+            <p className="text-cw-caption text-cw-text-secondary">
+              {lastScan ? `Último análisis · ${new Date(lastScan).toLocaleString("es-MX")}`
+                : lastMeasured ? `Última medición del inventario · ${new Date(lastMeasured).toLocaleString("es-MX")}` : "Sin análisis registrado"}
+            </p>
           </div>
-        </>
-      )}
-    </div>
+          <div className="flex flex-wrap gap-2">
+            <Button icon={RefreshCw} variant="primary" disabled={busy || activeScan !== null} onClick={() => {
+              setError("");
+              setMessage("");
+              void storageScan.start(client, "storage");
+            }}>{summary?.total == null ? "Analizar carpetas" : "Actualizar análisis"}</Button>
+            {scanningHere && <Button variant="outline" disabled={activeScan.cancelling}
+              onClick={() => storageScan.cancel(client, "storage")}>Cancelar análisis</Button>}
+          </div>
+        </header>
+        <dl className="grid grid-cols-2 gap-2">
+          <div className={`${sectionStyle} grid gap-1 p-3`}>
+            <dt className="text-cw-caption text-cw-text-secondary">Tamaño lógico analizado</dt>
+            <dd className="text-cw-section">{summary?.total == null ? "Sin medición" : formatSize(summary.total)}</dd>
+          </div>
+          <div className={`${sectionStyle} grid gap-1 p-3`}>
+            <dt className="text-cw-caption text-cw-text-secondary">Tamaño lógico candidato</dt>
+            <dd className="text-cw-section">{candidateSize(candidateRows)}</dd>
+            <dd className="text-cw-caption text-cw-text-secondary">{folderCount(candidateRows.length)} con dictamen favorable</dd>
+          </div>
+        </dl>
+        {summary?.warning && <InlineAlert tone="warning" title="Análisis con limitaciones">{summary.warning}</InlineAlert>}
+        <p role="status" className="empty:hidden">
+          {scanningHere ? activeScan.cancelling ? "Cancelando el análisis…" : "Analizando las carpetas del cliente…"
+            : activeScan ? "Hay otro análisis en curso."
+              : message || (scanResult?.status !== "error" ? scanResult?.message : "")}
+        </p>
+        {(error || (scanningHere && activeScan.cancelError) || scanResult?.status === "error") && (
+          <InlineAlert tone="danger" title={error || (scanningHere && activeScan.cancelError) || scanResult?.message || ""} urgent />
+        )}
+        <SegmentedControl label="Vistas de Archivos" options={surfaces} value={surface}
+          onChange={next => { setSurface(next); setLimit(40); }} />
+        <div className="storageFilters grid items-end gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
+          <FormField label="Buscar carpeta o encargo">
+            {binding => <div className="relative">
+              <Icon icon={Search} size={16} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-cw-text-secondary" />
+              <TextInput {...binding} type="search" className="ps-9!" value={search} onChange={event => {
+                setSearch(event.target.value);
+                setLimit(40);
+              }} />
+            </div>}
+          </FormField>
+          <FormField label="Mostrar">
+            {binding => <Select {...binding} value={mode} onChange={event => {
+              const mode = event.target.value;
+              setModes(previous => ({ ...previous, [surface]: mode }));
+              setLimit(40);
+            }}>
+              <option value="all">{surface === "inventory" ? "Todo el inventario" : "Todas las evaluaciones"}</option>
+              {surface === "inventory" ? <option value="missing">Rutas no encontradas</option> : <>
+                <option value="eligible">Candidatos evaluados</option>
+                <option value="undecided">Pendientes de decisión</option>
+                <option value="blocked">Bloqueados</option>
+              </>}
+            </Select>}
+          </FormField>
+          <FormField label="Ordenar por">
+            {binding => <Select {...binding} value={sort} onChange={event => setSort(event.target.value)}>
+              <option value="size">Mayor tamaño</option>
+              <option value="origin">Fecha de origen</option>
+              <option value="date">Análisis más reciente</option>
+              <option value="state">Disponibilidad</option>
+            </Select>}
+          </FormField>
+        </div>
+        {surface === "cleanup" && <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="compact" disabled={busy || reviewPending || inventoryOutdated || atSelectionLimit || !selectableCandidates.length}
+            onClick={() => includeFolders(selectableCandidates)}>Seleccionar candidatos visibles</Button>
+          <Button variant="ghost" size="compact" disabled={busy}
+            onClick={() => void refreshEvaluation()}>Actualizar evaluación</Button>
+          {atSelectionLimit && <span role="status">Límite alcanzado. Puedes seleccionar hasta 100 carpetas.</span>}
+        </div>}
+        {!busy && !visible.length && <p className={`${sectionStyle} p-4 text-cw-text-secondary`}>
+          {rows.length ? "Sin coincidencias." : observation > 0 ? "No se encontraron carpetas." : "Analiza este espacio para consultar sus carpetas."}
+        </p>}
+        {displayed.length > 0 && <div className={`${sectionStyle} divide-y divide-cw-border-divider`}>
+          <div aria-hidden="true" className={`storageRowSummary bg-cw-surface-secondary px-3 py-2 text-cw-label ${surface === "cleanup" ? "ps-[2.75rem]" : ""}`}>
+            <span>Encargo / Carpeta</span><span>Tamaño</span><span>{surface === "cleanup" ? "Evaluación" : "Disponibilidad"}</span>
+          </div>
+          {[...groups].map(([origin, folders]) => (
+            <section key={origin ?? "other"} className="divide-y divide-cw-border-divider">
+              {surface === "inventory" && <h3 className="bg-cw-surface-secondary px-3 py-1 text-cw-label text-cw-text-secondary">
+                {origin ? `Jornada ${origin}` : "Sin jornada vinculada"}
+              </h3>}
+              {folders.map(renderRow)}
+            </section>
+          ))}
+        </div>}
+        {visible.length > limit && <Button className="justify-self-start" variant="outline" size="compact"
+          onClick={() => setLimit(limit + 40)}>Mostrar más carpetas</Button>}
+        {surface === "cleanup" && selected.length > 0 && (
+          <section aria-label="Selección de limpieza" className={`${sectionStyle} sticky bottom-0 grid gap-2 border-cw-border-control p-3 shadow-cw-floating`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div role="status">
+                <p className="text-cw-button">{folderCount(selected.length)} en la selección</p>
+                <p className="text-cw-caption text-cw-text-secondary">{selectedSize}{!selectionIsOutdated && " · Tamaño lógico candidato"}</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="ghost" size="compact" disabled={busy || reviewPending} onClick={clearSelection}>Quitar selección</Button>
+                {selectionIsOutdated && <Button variant="outline" size="compact" disabled={busy || reviewPending} onClick={() => void updateSelection()}>
+                  Actualizar selección
+                </Button>}
+                <Button variant="primary" size="compact" disabled={busy || reviewPending || selectionIsOutdated}
+                  onClick={() => launchReview(selected)}>Revisar selección</Button>
+              </div>
+            </div>
+            {hiddenOutdated.length > 0 && <details>
+              <summary className={disclosure}>Incidencias fuera de la vista ({hiddenOutdated.length})</summary>
+              <ul className="grid gap-1">{hiddenOutdated.map(row => <li key={row.id} className="flex flex-wrap items-center gap-2 text-cw-caption">
+                <span>{row.path} · Selección desactualizada. {rowsById.get(row.id)?.reason}</span>
+                <Button variant="ghost" size="compact" disabled={busy || reviewPending}
+                  onClick={() => removeFolder(row.id)}>Quitar de la selección</Button>
+              </li>)}</ul>
+            </details>}
+          </section>
+        )}
+        {summary && <details>
+          <summary className={disclosure}>Datos históricos del almacenamiento</summary>
+          <p>Envíos confirmados (histórico) · {formatSize(summary.sent ?? 0)} de tamaño lógico registrado.</p>
+          <CleanupHistory events={summary.history} />
+        </details>}
+      </section>
+      {surface === "inventory" && <div className="mt-3">
+        <SupervisedLab />
+        <div className="cw-ui flex flex-wrap gap-2 bg-transparent">
+          <Button variant="ghost" size="compact" onClick={() => invoke("launch_lab").catch(failure)}>Abrir laboratorio en otra ventana</Button>
+          <Button variant="ghost" size="compact" onClick={() => invoke("open_recycle_bin").catch(failure)}>Abrir Papelera de Windows</Button>
+        </div>
+      </div>}
+    </>
   );
 }

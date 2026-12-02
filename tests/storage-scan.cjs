@@ -77,6 +77,8 @@ function fixture() {
           state.running.cancel();
           if (state.holdCancel) return new Promise(resolve => { state.releaseCancel = resolve; });
           return;
+        case "cleanup_local_folder":
+          return { id: args.selection.id, status: args.action === "open" ? "Apertura solicitada" : "Carpeta disponible", detail: "" };
         case "cleanup_review":
           return args.selection.map(item => {
             const row = rows[args.client].find(row => row.id === item.id);
@@ -103,6 +105,8 @@ async function exercise() {
   };
   const assert = (condition, message) => { if (!condition) throw Error(message); };
   const button = text => find("button", text);
+  const inventoryScan = () => [...document.querySelectorAll("button")].find(node =>
+    node.checkVisibility() && /^(Analizar carpetas|Actualizar análisis)$/.test(node.textContent));
   const click = async text => (await wait(() => {
     const target = button(text);
     return target && !target.disabled && target;
@@ -153,12 +157,14 @@ async function exercise() {
       calls("storage_assessment").at(-1).args.job === 1 && !calls("cleanup_review").length &&
       !button("Analizar carpetas del cliente"), "Se perdió el contexto o se comprobó automáticamente");
     await click("Revisar carpeta");
-    await click("Comprobar selección");
-    await wait(() => find(".cleanupDialog", "Comprobación realizada"), "comprobación explícita");
+    await click("Abrir en Explorador");
+    await wait(() => find(".cleanupDialog", "Cuando termines en Explorer"), "preparación y apertura");
     const reviewed = calls("cleanup_review").at(-1).args.selection[0];
     assert(reviewed.checked === "2026-11-22T12:00:00Z" && reviewed.expected.job === 1,
       "La revisión usó la observación anterior");
-    await click("Cerrar");
+    await click("Finalizar limpieza");
+    await wait(() => find(".cleanupDialog", "Sin cambios observados"), "resultado");
+    await click("Finalizar");
     await click("Volver a encargos");
 
     await openAssessment("Folleto de muestra");
@@ -168,11 +174,10 @@ async function exercise() {
     await click("Volver a encargos");
     await click("Archivos");
     await wait(() => find("[role=status]", "Hay otro análisis en curso"), "concurrencia en Archivos");
-    assert(!button("Cancelar análisis") && button("Analizar carpetas").disabled &&
+    assert(!button("Cancelar análisis") && inventoryScan()?.disabled &&
       calls("storage_cancel").length === 1, "Archivos interfirió con el análisis de la ficha");
     fromJob.finish();
-    await wait(() => !button("Analizar carpetas").disabled, "inventario disponible tras el análisis");
-    await click("Analizar carpetas");
+    (await wait(() => inventoryScan() && !inventoryScan().disabled && inventoryScan(), "inventario disponible tras el análisis")).click();
     const fromStorage = await waitingForScan();
     await click("Encargos");
     await openAssessment("Folleto de muestra");

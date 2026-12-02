@@ -67,6 +67,17 @@ function fixture() {
         case "storage_summary": return { total: args.client === 1 ? 220 : null, sent: 0, warning: "",
           history: args.client === 1 ? structuredClone(events) : [] };
         case "storage_list": return args.client === 1 ? structuredClone(rows) : [];
+        case "update_state": {
+          const job = jobs.find(item => item.id === args.job);
+          if (args.client !== 1 || !job || args.field !== "retention") throw Error("Política fuera de contexto");
+          job.retention = args.value;
+          for (const row of rows) for (const claim of row.claims.filter(item => item.job === job.id)) {
+            claim.retention = args.value;
+            row.eligible = args.value === "review" && row.id === 11 && row.state === "Disponible";
+            row.reason = row.eligible ? "Ciclo comprobable." : "La política de conservación bloquea la candidatura.";
+          }
+          return;
+        }
         case "storage_scan":
           if (control.holdScan) {
             return new Promise((_, reject) => { control.releaseScan = () => reject(Error("Análisis cancelado")); });
@@ -92,6 +103,7 @@ function fixture() {
               "path" in selection || !["open", "check"].includes(action)) {
             throw Error("Destino ficticio inválido");
           }
+          if (action === "check" && control.checkError) throw Error("Acceso ficticio rechazado");
           if (action === "check" && control.folderAbsent) {
             row.checked = "2026-11-24T12:00:00Z";
             row.state = "Ruta no encontrada";
@@ -139,7 +151,7 @@ async function exercise() {
   const state = window.cleanupFixture;
   const assert = (condition, message) => { if (!condition) throw Error(message); };
   const find = (selector, text, root = document) => [...root.querySelectorAll(selector)]
-    .find(node => node.checkVisibility() && node.textContent.includes(text));
+    .find(node => node.checkVisibility() && (node.textContent.includes(text) || node.getAttribute("aria-label") === text));
   const wait = async (read, label) => {
     for (let i = 0; i < 120; i++) {
       const result = read();
@@ -167,11 +179,17 @@ async function exercise() {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   }
-  const subtotal = () => find("dt", "Subtotal candidato de la selección").nextElementSibling.textContent;
-  const preview = () => find("summary", "Vista previa")?.textContent ?? "";
+  const selection = () => document.querySelector('[aria-label="Selección de limpieza"]');
+  const subtotal = () => selection()?.querySelector('[role="status"] p:last-child')?.textContent.split(" · Tamaño")[0] ?? "Ninguna carpeta seleccionada";
+  const preview = () => selection()?.querySelector('[role="status"] p')?.textContent ?? "";
+  async function scan() {
+    const action = await wait(() => [...document.querySelectorAll("button")].find(button =>
+      button.checkVisibility() && !button.disabled && /^(Analizar carpetas|Actualizar análisis)$/.test(button.textContent)), "acción de análisis");
+    action.click();
+  }
   async function folderControl(name) {
     const summary = await wait(() => find(".inventoryRow summary", name), name);
-    return { summary, box: summary.closest(".inventoryRow").querySelector(".cleanupRowSelection input") };
+    return { summary, box: summary.closest(".inventoryRow").querySelector('input[type="checkbox"]') };
   }
   async function selectFolder(name) {
     const { summary, box } = await folderControl(name);
@@ -198,25 +216,21 @@ async function exercise() {
       "La ficha perdió tamaño cero, fechas o contexto");
     await click("Revisar carpeta");
     assert(local().length === 0, "La ficha abrió o comprobó la carpeta automáticamente");
-    await click("Abrir carpeta para revisar", dialog());
-    await wait(() => find(".cleanupDialog", "Apertura solicitada"), "apertura de ficha");
+    await click("Abrir en Explorador", dialog());
+    await wait(() => find(".cleanupDialog", "Cuando termines en Explorer"), "apertura de ficha");
     assert(local().at(-1).selection.id === 11 && local().at(-1).selection.expected.job === 1, "Apertura de ficha ajena");
-    await click("Comprobar disponibilidad local", dialog());
+    await click("Finalizar limpieza", dialog());
     await wait(() => find(".cleanupDialog", "Carpeta disponible"), "disponibilidad en ficha");
     assert(!state.calls.some(({ cmd }) => cmd === "storage_scan"), "La apertura o consulta inició un análisis completo");
-    await click("Simular selección", dialog());
-    await wait(() => find(".cleanupDialog", "Simulación realizada"), "simulación de ficha");
-    assert(operations().at(-1).selection[0].expected.job === 1 &&
-      !find(".cleanupDialog", "Comprobación realizada"), "El resultado simulado se presentó como comprobado");
-    await click("Comprobar selección", dialog());
-    await wait(() => find(".cleanupDialog", "Comprobación realizada"), "comprobación del archivado");
-    await click("Cerrar", dialog());
+    await click("Finalizar", dialog());
     await wait(() => document.activeElement?.textContent === "Revisar archivos", "retorno del foco a ficha");
     await click("Resultados anteriores", document, "summary");
     await wait(() => find("details p", "Comprobación correcta"), "historial de ficha");
     await click("Volver a encargos");
     await click("Archivos");
-    await click("Limpiar archivos");
+    const cleanupMode = await wait(() => document.querySelector('.cw-work-area input[type="radio"][value="cleanup"]'), "selector de Limpieza");
+    cleanupMode.click();
+    await wait(() => find(".inventoryRow summary", "Cartel archivado"), "candidatos iniciales");
     assert(subtotal() === "Ninguna carpeta seleccionada", "Una selección vacía indicó falta de medición");
     filter("undecided");
     await wait(() => find(".inventoryRow summary", "Folleto sin decisión"), "carpeta sin decisión");
@@ -227,9 +241,9 @@ async function exercise() {
     await selectFolder("Muestra retirada");
     await wait(() => subtotal() === "Sin candidatos elegibles", "subtotal de bloqueados con tamaño conocido");
     await click("Revisar selección");
-    assert(find(".cleanupDialog", "Sin candidatos elegibles") && find("button", "Comprobar selección", dialog()).disabled,
+    assert(find(".cleanupDialog", "Candidato bloqueado"),
       "El diálogo presentó un bloqueado como candidato comprobable");
-    assert(!find("button", "Abrir carpeta para revisar", dialog()), "Una carpeta bloqueada admitió apertura contextual");
+    assert(!find("button", "Abrir en Explorador", dialog()), "Una carpeta bloqueada admitió apertura contextual");
     await click("Cancelar", dialog());
     await wait(() => !dialog(), "cierre de candidatos bloqueados");
     filter("all");
@@ -237,7 +251,7 @@ async function exercise() {
     await click("Seleccionar candidatos visibles");
     await wait(() => subtotal() === "Sin medición" && preview().includes("2 carpetas"), "subtotal de candidato sin tamaño");
     assert(!find(".inventoryRow summary", "Cartel archivado"), "La selección conjunta ignoró la búsqueda");
-    await click("Limpiar selección");
+    await click("Quitar selección");
     await wait(() => subtotal() === "Ninguna carpeta seleccionada", "limpieza de selección");
     search("");
     await click("Etiqueta sin huella", document, ".inventoryRow summary");
@@ -261,48 +275,63 @@ async function exercise() {
     assert((await folderControl("Cartel archivado")).box.checked && preview().includes("1 carpeta"), "Filtrar u ordenar perdió la selección");
     await selectFolder("Folleto sin decisión");
     await click("Revisar selección");
-    assert(!find("button", "Abrir carpeta para revisar", dialog()), "La revisión conjunta admitió apertura");
-    await click("Comprobar selección", dialog());
-    await wait(() => find(".cleanupDialog [role=alert]", "Puede haber resultados registrados"), "respuesta parcial");
+    await click("Abrir en Explorador", dialog());
+    await wait(() => find(".cleanupDialog [role=alert]", "No se pudo completar la solicitud"), "respuesta parcial");
     const partial = operations().at(-1);
-    await click("Reintentar solicitud", dialog());
-    await wait(() => find(".cleanupDialog", "Comprobación bloqueada"), "resultados recuperados");
+    await click("Abrir en Explorador", dialog());
+    await wait(() => find(".cleanupDialog", "Cuando termines en Explorer"), "resultados recuperados");
     assert(JSON.stringify(partial) === JSON.stringify(operations().at(-1)) &&
       find(".cleanupDialog", "Comprobación correcta"), "El reintento cambió la solicitud o perdió un resultado");
     fit();
-    await click("Cerrar", dialog());
-    await click("Analizar carpetas");
-    await wait(() => find("li", "Selección desactualizada"), "invalidación del análisis");
+    state.checkError = true;
+    await click("Finalizar limpieza", dialog());
+    state.checkError = false;
+    await wait(() => find(".cleanupDialog", "Comprobación bloqueada"), "resultado bloqueado");
+    await click("Opciones de revisión", dialog());
+    await click("Omitir", dialog());
+    await wait(() => find(".cleanupDialog", "Disponibilidad sin confirmar"), "error contextual");
+    assert(!find(".cleanupDialog", "Limpieza completada"), "El error se presentó como retirada");
+    await click("Finalizar", dialog());
+    await scan();
+    await wait(() => find(".inventoryRow [role=status]", "Selección desactualizada"), "invalidación del análisis");
     assert(find("button", "Revisar selección").disabled &&
-      find("summary", "Vista previa · 2 carpetas"), "La selección desapareció o quedó activa");
+      preview().includes("2 carpetas"), "La selección desapareció o quedó activa");
     await click("Actualizar selección");
-    await click("Revisión secuencial");
+    await click("Revisar selección");
     assert(find(".cleanupDialog", "Carpeta 1 de 2"), "Progreso inicial incorrecto");
     const previousLocal = local().length;
-    await click("Abrir carpeta para revisar", dialog());
-    await wait(() => find(".cleanupDialog", "Apertura solicitada"), "apertura secuencial");
+    await click("Abrir en Explorador", dialog());
+    await wait(() => find(".cleanupDialog", "Cuando termines en Explorer"), "apertura secuencial");
     assert(find(".cleanupDialog", "Carpeta 1 de 2") && local().at(-1).selection.id === 11,
       "La apertura cambió de carpeta o avanzó el recorrido");
-    await click("Pausar", dialog());
-    await wait(() => find(".cleanupDialog", "Revisión en pausa"), "pausa de la secuencia");
-    await click("Reanudar", dialog());
+    await click("Opciones de revisión", dialog());
+    await click("Pausar revisión", dialog());
+    await click("Encargos");
+    await click("Cliente ficticio B");
+    await wait(() => find("header", "Cliente ficticio B"), "segundo cliente");
+    assert(!find("button", "Reanudar revisión"), "El segundo cliente recibió una revisión ajena");
+    await click("Cliente ficticio A");
+    await click("Reanudar revisión");
+    assert(find(".cleanupDialog", "Cuando termines en Explorer"), "Se perdió el progreso tras cambiar de cliente");
+    await click("Opciones de revisión", dialog());
     await click("Omitir", dialog());
     await wait(() => find(".cleanupDialog", "Carpeta 2 de 2"), "avance tras omisión");
-    await click("Simular carpeta", dialog());
-    await wait(() => find(".cleanupDialog", "Simulación realizada"), "simulación secuencial");
-    await click("Continuar", dialog());
-    await wait(() => find(".cleanupDialog", "Fin del recorrido"), "fin de la secuencia");
+    await click("Opciones de revisión", dialog());
+    await click("Omitir", dialog());
+    await wait(() => find(".cleanupDialog", "Revisión finalizada"), "fin de la secuencia");
     assert(local().length === previousLocal + 1, "La secuencia hizo consultas o aperturas automáticas");
-    await click("Cerrar", dialog());
-    await click("Revisión secuencial");
-    await click("Salir de la revisión", dialog());
-    assert(find(".cleanupDialog", "perderás la selección temporal"), "Falta aviso de abandono");
+    await click("Finalizar", dialog());
+    await click("Archivos");
+    await click("Revisar selección");
+    await click("Cancelar", dialog());
+    assert(find(".cleanupDialog", "Perderás la selección temporal"), "Falta aviso de abandono");
     await click("Abandonar revisión", dialog());
-    await wait(() => !dialog() && !find("summary", "Vista previa"), "abandono de la selección");
+    await wait(() => !dialog() && !preview(), "abandono de la selección");
     state.holdScan = true;
-    await click("Analizar carpetas");
+    await scan();
     await click("Cancelar análisis");
     await wait(() => find("[role=status]", "Análisis cancelado"), "cancelación del análisis");
+    state.holdScan = false;
     assert(find(".inventoryRow summary", "Cartel archivado"), "La cancelación perdió la instantánea");
 
     state.addCandidates();
@@ -319,25 +348,36 @@ async function exercise() {
     await click("Seleccionar candidatos visibles");
     await wait(() => preview().includes("100 carpetas") && find("[role=status]", "Límite alcanzado"), "límite global de selección");
     assert(subtotal() === "99 B" && find("button", "Seleccionar candidatos visibles").disabled &&
-      find("li", "Muestra retirada"), "El límite descartó la selección anterior o sumó una carpeta bloqueada");
-    await click("Limpiar selección");
+      preview().includes("100 carpetas"), "El límite descartó la selección anterior o sumó una carpeta bloqueada");
+    await click("Quitar selección");
     await wait(() => !preview() && subtotal() === "Ninguna carpeta seleccionada", "limpieza del lote");
 
     search("Cartel archivado");
     const { summary: individual } = await folderControl("Cartel archivado");
     if (!individual.parentElement.open) individual.click();
     await selectFolder("Cartel archivado");
+    const conservation = individual.parentElement.querySelector("select");
+    conservation.value = "keep";
+    conservation.dispatchEvent(new Event("change", { bubbles: true }));
+    await wait(() => find(".inventoryRow [role=status]", "Selección desactualizada"), "invalidación por conservación");
+    assert(state.calls.at(-1).args.client === 1 &&
+      state.calls.some(call => call.cmd === "update_state" && call.args.job === 1 && call.args.value === "keep"),
+      "La conservación cambió un encargo ajeno");
+    conservation.value = "review";
+    conservation.dispatchEvent(new Event("change", { bubbles: true }));
+    await wait(() => find(".inventoryRow summary", "Candidato para limpieza"), "conservación restituida");
+    if (find("button", "Actualizar selección")) await click("Actualizar selección");
     await click("Revisar carpeta", individual.parentElement);
-    await click("Abrir carpeta para revisar", dialog());
-    await wait(() => find(".cleanupDialog", "Apertura solicitada"), "apertura desde Archivos");
+    await click("Abrir en Explorador", dialog());
+    await wait(() => find(".cleanupDialog", "Cuando termines en Explorer"), "apertura desde Archivos");
     assert(local().at(-1).selection.id === 11 && local().at(-1).selection.expected.job === null, "Apertura de inventario ajena");
     state.folderAbsent = true;
-    await click("Comprobar disponibilidad local", dialog());
-    await wait(() => find(".cleanupDialog", "Carpeta ausente"), "ausencia desde Archivos");
-    assert(!find("button", "Abrir carpeta para revisar", dialog()), "La ausencia permitió reabrir");
-    await click("Cerrar", dialog());
-    await wait(() => find("li", "Selección desactualizada"), "invalidación de selección por ausencia");
-    assert(local().filter(call => call.action === "open").length === 3, "Se realizaron aperturas no solicitadas");
+    await click("Finalizar limpieza", dialog());
+    await wait(() => find(".cleanupDialog", "Limpieza completada"), "ausencia desde Archivos");
+    assert(!find("button", "Abrir en Explorador", dialog()), "La ausencia permitió reabrir");
+    await click("Finalizar", dialog());
+    await wait(() => !preview() && find(".inventoryRow", "Ausencia detectada"), "retiro confirmado fuera de la selección");
+    assert(local().filter(call => call.action === "open").length === 4, "Se realizaron aperturas no solicitadas");
 
     await click("Encargos");
     await click("Cartel archivado");
