@@ -1,34 +1,72 @@
-# Instalación desde Git en Windows 11
+# Creative Workspace 0.5.0 para Windows 11 x64
 
-Usa una copia de trabajo del repositorio. Desde PowerShell, sitúate en la carpeta que contiene `package.json`. La PoC 0.4.6 experimental se desarrolla en `dev/poc-0.4`.
+## Instalar y abrir
 
-## Herramientas
+El MVP se distribuye para evaluación privada mediante NSIS por usuario. En la cuenta destinada a evaluación, compara el resultado de `Get-FileHash -Algorithm SHA256` con la huella que acompaña al candidato. Abre el instalador y, al terminar, selecciona **Creative Workspace (MVP)** en Inicio. El primer arranque ofrece **Empezar** y muestra la lista de clientes vacía. Al crear el primer cliente, elige una carpeta de trabajo vacía en un disco local fijo.
 
-Instala Git, Node.js 24.3 o posterior con npm, Rust estable para MSVC, las herramientas de compilación C++ de Microsoft con Windows SDK y WebView2 Runtime. Comprueba que PowerShell reconozca `git --version`, `node --version`, `npm.cmd --version`, `rustc --version` y `cargo --version`. [Prerrequisitos de Tauri para Windows](https://v2.tauri.app/start/prerequisites/).
+El paquete incluye WebView2 Evergreen apropiado para x64, IBM Plex Sans y los avisos en `licenses` junto al ejecutable. El instalador comprueba si el runtime está presente antes de ejecutar el redistribuible offline. La versión de Evergreen incluida puede variar entre construcciones. [Distribución oficial de WebView2](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution).
 
-## Instalar y ejecutar
+La aplicación y el candidato NSIS se entregan sin firma. Windows puede mostrar «Editor desconocido» y SmartScreen, Smart App Control o las políticas de la organización pueden bloquear la ejecución. Si ocurre, conserva las protecciones y comunica el bloqueo a ingeniería. [SmartScreen](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation) · [Smart App Control](https://learn.microsoft.com/windows/apps/develop/smart-app-control/overview).
+
+## Ubicaciones por usuario
+
+Si un lanzador define `WEBVIEW2_USER_DATA_FOLDER`, la aplicación termina con código 3 antes de abrir WebView2 o SQLite. Iníciala desde una sesión sin esa redirección para que use el perfil de su identificador.
+
+Las rutas de esta tabla son relativas a `%LOCALAPPDATA%`. WebView2 crea `EBWebView` dentro de cada directorio de datos. La raíz de materiales es la que se eligió para cada cliente.
+
+| Uso | Identificador y directorio de datos | Base administrativa dentro de ese directorio |
+| --- | --- | --- |
+| MVP instalado | `org.creativeworkspace.app` | `Operativo\workspace-v12.sqlite3` |
+| Desarrollo, incluido F5 o Cargo sin opciones | `org.creativeworkspace.dev` | `Operativo\workspace-v12.sqlite3` |
+| Laboratorio | `org.creativeworkspace.lab` | `workspace-v12.sqlite3` |
+| PoC histórica | `org.creativeworkspace.poc` | Ubicación propia de la versión histórica |
+
+El ejecutable instalado está en `%LOCALAPPDATA%\Programs\org.creativeworkspace.app\CreativeWorkspace.exe`. El acceso de Inicio y el opcional del escritorio llevan el sufijo **(MVP)**. En **Configuración → Aplicaciones → Aplicaciones instaladas**, la entrada es **Creative Workspace (MVP)**. Su clave por usuario es `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\org.creativeworkspace.app`.
+
+## Actualización y recuperación
+
+1. Cierra Creative Workspace. Con una herramienta SQLite compatible, crea una instantánea administrativa en un archivo **nuevo**, fuera del directorio de instalación y de las raíces creativas. El siguiente ejemplo usa el CLI `sqlite3`; el directorio de destino debe existir. Conserva juntos la versión del instalador compatible, su SHA-256 y la huella de la instantánea.
+
+   ```powershell
+   $base = Join-Path $env:LOCALAPPDATA 'org.creativeworkspace.app\Operativo\workspace-v12.sqlite3'
+   $snap = Join-Path $env:USERPROFILE ('Documents\cw-' + [guid]::NewGuid() + '.sqlite3')
+   $sqlPath = $snap.Replace("'", "''")
+   sqlite3 -bail -readonly $base "VACUUM INTO '$sqlPath';"
+   if ($LASTEXITCODE) { throw 'Falló la instantánea' }
+   sqlite3 -bail -readonly $snap 'PRAGMA user_version; PRAGMA integrity_check; PRAGMA foreign_key_check;'
+   Get-FileHash -Algorithm SHA256 -LiteralPath $snap
+   ```
+
+   Para este MVP la salida esperada es `12`, `ok` y cero filas de claves foráneas. Ante cualquier otro resultado, conserva el origen e investiga antes de actualizar. `VACUUM INTO` lee una transacción consistente, incluidas las transacciones confirmadas que aún residen en el WAL. Copiar solo el archivo principal mientras existe un WAL puede perder esos registros.
+
+2. Ejecuta el instalador nuevo desde la misma cuenta. Abre Inicio y coteja cliente, encargo, vínculo de carpeta y un archivo de muestra. Las actualizaciones del mismo identificador recuperan la base existente. La instalación inicial del MVP no importa bases de la PoC.
+3. Si la actualización falla, cierra todas las instancias. Conserva la instalación fallida y su evidencia si ingeniería necesita inspeccionarlas. Desinstala la aplicación desde Configuración y reinstala el instalador anterior cuya compatibilidad con el esquema esté comprobada. Prueba primero con la base existente. Para recuperar un esquema 12 utiliza una versión que admita ese esquema.
+4. Si hace falta restaurar, comprueba el SHA-256, la integridad y las claves foráneas de la instantánea. Con todos los procesos cerrados, renombra el directorio **Operativo** a un nombre de resguardo único dentro del mismo directorio de datos. Así se conservan juntos el archivo principal, `-wal`, `-shm` y cualquier diario. Crea **Operativo** vacío y copia allí la instantánea validada como `workspace-v12.sqlite3`. No mezcles diarios de la base retirada con la copia restaurada. Abre la aplicación y verifica IDs y rutas. Conserva el resguardo hasta confirmar el resultado. Restaurar vuelve los registros al momento de la instantánea.
+
+## Desinstalar y reinstalar
+
+Usa **Configuración → Aplicaciones instaladas → Creative Workspace (MVP) → Desinstalar**. El desinstalador retira los archivos del programa, sus accesos y sus claves de instalación. Conserva SQLite, el perfil WebView2 y las raíces creativas, también en modo silencioso. La misma cuenta recupera los registros al reinstalar. La instantánea administrativa no incluye los archivos creativos.
+
+## Construir desde el código
+
+En `dev/poc-0.5`, usa Node 24.3 o posterior, npm, Rust estable MSVC, las herramientas C++ de Microsoft con Windows SDK y WebView2. Desde la raíz:
 
 ```powershell
 npm.cmd ci
-npm.cmd run tauri -- dev
-```
-
-El primer arranque descarga y compila las dependencias Rust. Vite sirve el frontend en el puerto local 1420. La ventana de Tauri proporciona la integración con SQLite y el Explorador. Para desarrollar el laboratorio, usa `npm.cmd run tauri -- dev --features laboratory`.
-
-## Verificar y compilar
-
-```powershell
 npm.cmd test
 npm.cmd run build
 node tests/ui-smoke.cjs
-node tests/ui-smoke.cjs --related
+node tests/ui-smoke.cjs --supervised
+node tests/ui-smoke.cjs --cleanup
 cargo test --locked --manifest-path src-tauri/Cargo.toml
-cargo clippy --locked --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings
-npm.cmd run tauri -- build --no-bundle
+npm.cmd run tauri -- dev
 ```
 
-El ejecutable se genera en `src-tauri/target/release/creative-workspace.exe`. Para generar el paquete NSIS usa `npm.cmd run tauri -- build`. La prueba de junctions necesita que el entorno permita crear el enlace ficticio mediante `mklink /J`. Consulta los [casos de aceptación en Windows](validacion-windows.md).
+| Comando | Resultado |
+| --- | --- |
+| `npm.cmd run build:app` | Distribución release x64 y NSIS en `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/` |
+| `npm.cmd run build:lab` | `CreativeWorkspace-Laboratorio.exe` en `src-tauri/target/x86_64-pc-windows-msvc/release/` |
+| `npm.cmd run dev:lab` | Desarrollo interactivo del laboratorio ficticio |
+| `npm.cmd run tauri -- build` | Ejecutable de desarrollo con frontend integrado |
 
-La compilación operativa guarda su base en el subdirectorio `Operativo` de los datos locales. El laboratorio conserva la ubicación anterior y se compila con `npm.cmd run tauri -- build --no-bundle --features laboratory`. Para validar cualquiera de las compilaciones, usa `--config` con un identificador de prueba distinto de `org.creativeworkspace.poc` y usa únicamente carpetas y datos ficticios. La importación de una base anterior al entorno operativo queda pendiente de la estrategia de actualización.
-
-La 0.4.6 abre la base existente del esquema 10. Desde versiones anteriores a ese esquema, el primer inicio permite migrar los datos locales o restaurar una copia previa. Consulta el procedimiento en el [README](../README.md).
+Los comandos de distribución y laboratorio llaman al CLI local y pasan `--locked` a Cargo. La primera construcción del instalador necesita acceso a los servidores de Tauri y Microsoft. Conserva el instalador exacto y las huellas de sus entradas externas para inspección. [Prerrequisitos de Tauri](https://v2.tauri.app/start/prerequisites/) · [Casos históricos de Windows](validacion-windows.md).

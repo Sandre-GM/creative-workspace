@@ -16,6 +16,8 @@ mod tests;
 #[cfg(test)]
 mod tests_delivery;
 #[cfg(test)]
+mod tests_distribution;
+#[cfg(test)]
 mod tests_memberships;
 #[cfg(test)]
 mod tests_scopes;
@@ -297,6 +299,10 @@ fn inspect_folder(lab: &Lab, client: i64, job: i64) -> Result<()> {
 struct OperationalDataGuard { _pin: Dir }
 
 fn main() {
+    if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_some_and(|value| !value.is_empty()) {
+        eprintln!("WEBVIEW2_USER_DATA_FOLDER impide aislar el perfil de Creative Workspace.");
+        std::process::exit(3);
+    }
     #[cfg(not(feature = "laboratory"))]
     if std::env::args_os().skip(1).any(|arg| matches!(arg.to_str(), Some("--laboratorio-supervisado" | "--validar-seguridad" | "--validar-papelera"))) {
         std::process::exit(2);

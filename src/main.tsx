@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef, useLayoutEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { version } from "../package.json";
 import { ArrowLeft, BriefcaseBusiness, Folder, Plus } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { JobCreate } from "./JobCreate";
@@ -478,7 +479,7 @@ function App({ initial, laboratory }: { initial: Client[]; laboratory: boolean }
               setError("");
               clientName.current?.focus();
             }}>Nuevo espacio</Button>
-          <p className="hidden text-cw-caption text-cw-text-secondary min-[640px]:block">{laboratory && "Laboratorio local · "}PoC 0.4.6</p>
+          <p className="hidden text-cw-caption text-cw-text-secondary min-[640px]:block">{laboratory && "Laboratorio local · "}{version} · MVP de evaluación privada</p>
         </div>
       </aside>
       <div className="relative min-h-0 min-w-0">

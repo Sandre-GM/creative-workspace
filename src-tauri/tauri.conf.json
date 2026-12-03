@@ -1,7 +1,7 @@
 {
   "productName": "Creative Workspace",
-  "version": "0.4.6",
-  "identifier": "org.creativeworkspace.poc",
+  "version": "0.5.0",
+  "identifier": "org.creativeworkspace.dev",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://127.0.0.1:1420",
@@ -24,10 +24,13 @@
     }
   },
   "bundle": {
-    "active": true,
+    "active": false,
     "targets": [
       "nsis"
     ],
+    "windows": {
+      "nsis": { "template": "windows/installer.nsi", "installMode": "currentUser" }
+    },
     "icon": [
       "icons/icon.ico"
     ]

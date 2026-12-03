@@ -1,5 +1,13 @@
 # Arquitectura y decisiones
 
+## Distribución privada 0.5.0
+
+Windows 11 x64 usa el identificador Tauri para resolver el directorio local de la aplicación y el perfil WebView2. La configuración predeterminada selecciona `org.creativeworkspace.dev`. La superposición `app.conf.json` selecciona `org.creativeworkspace.app` y exige la característica Cargo `distribution`, release MSVC x64 y el protocolo de activos integrados. `lab.conf.json` selecciona `org.creativeworkspace.lab` y exige `laboratory`. El script de construcción valida la configuración fusionada que recibe Tauri y rechaza combinaciones cruzadas y redirecciones de los directorios. `org.creativeworkspace.poc` queda reservado a las versiones históricas.
+
+Distribución y desarrollo usan el flujo operativo de alta vacía y guardan `Operativo/workspace-v12.sqlite3` dentro de sus respectivos directorios. El laboratorio usa `workspace-v12.sqlite3` y el árbol ficticio `Laboratorio` dentro del suyo. El esquema y las migraciones se mantienen en la versión 12. El instalador administra sus archivos bajo `%LOCALAPPDATA%\Programs\org.creativeworkspace.app`. La base y los materiales tienen ciclos de vida independientes de NSIS. [Rutas y procedimiento de recuperación](instalacion.md).
+
+La plantilla NSIS procede del CLI bloqueado 2.12.6. Su adaptación fija el destino por usuario, identifica la instalación por la clave del bundle, distingue los accesos mediante el sufijo (MVP), omite la detección de MSI por nombre visible y conserva los directorios de datos al desinstalar. El nombre del producto y el icono original se mantienen en el binario. [Plantilla upstream](https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.12.6/crates/tauri-bundler/src/bundle/windows/nsis/installer.nsi).
+
 ## Persistencia y migración
 La fuente administrativa es SQLite, en el directorio de datos local de Tauri. La conexión exige claves foráneas y espera hasta cinco segundos por bloqueos. store::init obtiene una transacción IMMEDIATE antes de consultar user_version. Una instalación nueva aplica el esquema inicial y la migración dentro de la misma transacción. Una instalación v1 aplica las migraciones pendientes en orden. Una versión superior se rechaza.
 
@@ -18,7 +26,7 @@ La transacción administrativa del scope termina antes de iniciar esa preparaci�
 ## Límites de acceso y rendimiento
 La UI llama a los comandos Tauri por identificador. En la compilación operativa, el diálogo nativo autoriza una carpeta vacía en un disco local fijo. El backend comprueba nuevamente la identidad al registrar el espacio y rechaza raíces solapadas con otros espacios o con los datos de la aplicación. El sistema mantiene handles de los directorios activos, inspecciona puntos de reanálisis y excluye compartir escritura y borrado mientras procesa una ruta. Se asume que el usuario controla su perfil y base local.
 
-La compilación operativa usa el subdirectorio `Operativo` de los datos locales. La compilación con la característica Cargo `laboratory` conserva la base anterior y el selector de hijos directos y vacíos de `Laboratorio`. Los comandos experimentales y sus entradas por línea de comandos se compilan únicamente con esa característica.
+La compilación con la característica Cargo `laboratory` conserva el selector de hijos directos y vacíos de `Laboratorio`. Los comandos experimentales y sus entradas por línea de comandos se compilan únicamente en esa modalidad.
 
 El guardado de lotes y la medición se ejecutan fuera del hilo de UI. El escaneo suma tamaños lógicos, omite puntos de reanálisis, limita profundidad a 64 y cuenta entradas omitidas. Se admite un escaneo simultáneo por proceso. La búsqueda en la vista previa opera en los encargos ya cargados del cliente activo. El historial se carga por cliente y carece de paginación en esta PoC.
 

@@ -1,26 +1,20 @@
-# Creative Workspace · PoC 0.4.6 experimental
+# Creative Workspace 0.5.0 · MVP de evaluación privada
 
-Aplicación local para Windows x64. Cada cliente tiene su espacio, scopes, encargos, revisiones, entregas y decisiones de conservación. La etiqueta estable publicada es `v0.2.0`. El desarrollo de esta versión corresponde a `dev/poc-0.4`. Licencia [MIT](LICENSE).
-
-## Laboratorio de almacenamiento
-
-En **Archivos**, **Abrir laboratorio en otra ventana** inicia una interfaz aislada. El laboratorio revalida su única muestra elegible y permite mostrarla seleccionada en el Explorador. Cualquier envío a Papelera o restauración se realiza manualmente en Windows. La aplicación registra lo que verifica en el origen. El reciclaje automático queda pospuesto. [Informe 0.4.6](docs/poc-0.4.6.md) · [Recorrido de limpieza asistida](docs/poc-0.4.6-c.md).
+Aplicación local para Windows 11 x64. Cada cliente tiene su espacio, scopes, encargos, revisiones, entregas y decisiones de conservación. La rama de evaluación es `dev/poc-0.5`. [Licencia MIT](LICENSE).
 
 ## Primer inicio
 
-Cierra la versión anterior y ejecuta la aplicación desde el código. Requiere Windows x64 y WebView2. [Instalación desde el código](docs/instalacion.md).
+Instala el candidato NSIS por usuario y abre **Creative Workspace (MVP)** desde Inicio. El paquete incluye WebView2 Evergreen offline. Pulsa **Empezar** y crea el primer cliente eligiendo una carpeta de trabajo vacía. El MVP inicia con sus propios datos. El historial de las PoC permanece en su ubicación original.
 
-Selecciona **Continuar con mis espacios** para importar los registros anteriores detectados automáticamente. En un equipo nuevo aparece **Empezar**. **Elegir un respaldo anterior** sirve para recuperar voluntariamente una copia de Creative Workspace. Si aparece un error, cierra cualquier otra instancia que esté usando los datos y pulsa **Reintentar**.
-
-La aplicación conserva la base anterior y crea un respaldo consistente `respaldo-*.sqlite3` antes de migrar una copia. La base activa de esta versión es `workspace-v10.sqlite3` en el directorio local de `org.creativeworkspace.poc`. El respaldo cubre registros administrativos. Los materiales permanecen en sus carpetas. Las versiones anteriores y la nueva dejan de compartir cambios después de la migración.
+SQLite v12 guarda los registros en `%LOCALAPPDATA%\org.creativeworkspace.app\Operativo\workspace-v12.sqlite3`. Las actualizaciones y la reinstalación desde la misma cuenta recuperan esa base. Antes de actualizar, crea una instantánea SQLite coherente siguiendo la guía. [Instalación, desinstalación y recuperación](docs/instalacion.md).
 
 ## Estado de la entrega
 
-La 0.4.6 mantiene el esquema 10 y consolida la limpieza asistida del laboratorio, la validación nativa de enlaces y la corrección del cierre en el catálogo de sincronización. [Informe de la versión](docs/poc-0.4.6.md) · [Validación histórica de 0.4.4](docs/poc-0.4.4.md).
+El instalador está destinado a evaluación privada en una cuenta de prueba. Las capacidades experimentales requieren el ejecutable específico del laboratorio. [Entornos y límites](docs/arquitectura.md).
 
 Crea trabajos independientes desde Encargos o Scopes. **Ajuste de trabajo anterior** requiere un original cerrado. **Basado en trabajo anterior** admite un original en curso. Ambos reciben un ID, una carpeta de la fecha actual y sus propias entregas. Puedes abrir la ficha y el enlace del original desde **Trabajo relacionado**. [Informe y pruebas de 0.4.3](docs/poc-0.4.3.md).
 
-En Archivos, **Comprobar selección** muestra el resultado por carpeta y conserva abierto el diálogo. Las comprobaciones de los encargos del espacio de trabajo se limitan a la revisión y la simulación. [Límites de la PoC 0.4.6](docs/poc-0.4.6.md).
+En Limpieza 1.0, **Abrir carpeta para revisar** abre en Explorer la carpeta seleccionada y **Comprobar disponibilidad local** actualiza la observación. La persona decide sobre los archivos en Windows. [Recorrido de Limpieza 1.0](docs/arquitectura.md#limpieza-10-del-mvp).
 
 ## Archivos y almacenamiento
 
@@ -63,7 +57,7 @@ El analizador toma una línea no vacía como candidato, acepta viñetas, priorid
 
 ## Carpetas e identidad
 
-Cada alta recibe un ID propio. El primer encargo usa su título como nombre de carpeta cuando está disponible. Ante colisión con una carpeta, un archivo o una ruta ya vinculada, el sistema intenta «Nombre [ID]» y luego un sufijo numerado. Un encargo nuevo nunca adopta una carpeta de encargo preexistente. La fecha MM-DD-AA sí se comparte. Las raíces siguen limitadas a hijos de Laboratorio y exclusivas de un cliente.
+Cada alta recibe un ID propio. El primer encargo usa su título como nombre de carpeta cuando está disponible. Ante colisión con una carpeta, un archivo o una ruta ya vinculada, el sistema intenta «Nombre [ID]» y luego un sufijo numerado. Un encargo nuevo nunca adopta una carpeta de encargo preexistente. La fecha MM-DD-AA sí se comparte. Cada cliente tiene una raíz exclusiva. En el laboratorio, las raíces son hijos directos de `Laboratorio`.
 
 Los nombres de encargos admiten Unicode, incluidos acentos, caracteres no latinos y emoji. Una carpeta admite hasta 72 unidades UTF-16 para el título. Se rechazan separadores, caracteres de control, dispositivos DOS, tilde ASCII de alias corto, espacios exteriores y punto final. Las raíces mantienen las reglas ASCII de 0.1. Los elementos administrativos sin carpeta y las descripciones de revisión admiten hasta 240 caracteres.
 
@@ -79,13 +73,7 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml
 npm.cmd run tauri -- dev
 ~~~
 
-Compilar el ejecutable con frontend integrado:
-
-~~~powershell
-npm.cmd run tauri -- build --no-bundle
-~~~
-
-El resultado queda en `src-tauri/target/release/creative-workspace.exe`. Para generar un instalador NSIS ejecuta `npm.cmd run tauri -- build`. Los lockfiles de npm y Cargo están versionados.
+Usa `npm.cmd run build:app` para el instalador operativo y `npm.cmd run build:lab` para el ejecutable de laboratorio. La configuración ordinaria de Tauri y Cargo corresponde a desarrollo. Cada modalidad tiene su propio directorio SQLite y WebView2. [Comandos, identificadores y rutas](docs/instalacion.md).
 
 ## Pruebas y aceptación
 

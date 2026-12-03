@@ -1,0 +1,21 @@
+{
+  "identifier": "org.creativeworkspace.app",
+  "mainBinaryName": "CreativeWorkspace",
+  "build": {
+    "beforeBuildCommand": "npm run build && node scripts/distribution-notices.mjs"
+  },
+  "bundle": {
+    "active": true,
+    "useLocalToolsDir": true,
+    "publisher": "Creative Workspace",
+    "resources": {
+      "../LICENSE": "licenses/Creative-Workspace-MIT.txt",
+      "../public/licenses/": "licenses/",
+      "target/notices/third-party.txt": "licenses/third-party.txt"
+    },
+    "windows": {
+      "webviewInstallMode": { "type": "offlineInstaller", "silent": true },
+      "nsis": { "installerIcon": "icons/icon.ico", "compression": "zlib" }
+    }
+  }
+}
