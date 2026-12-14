@@ -21,8 +21,7 @@ export function deriveJobContext(job: Job) {
       ? { kind: "creationPending", warning: false } as const
       : {
           kind: availability,
-          warning: availability === "unknown" ||
-            (availability === "missing" && !closed && administrative === null),
+          warning: availability === "unknown" || (availability === "missing" && administrative === null),
         };
 
   const verification = !job.unverified
@@ -39,7 +38,8 @@ export function deriveJobContext(job: Job) {
     delivery: { state: job.delivery, revision: job.current_revision },
     local,
     verification,
-    retention: job.retention === "keep" || job.retention === "unspecified"
+    retention: job.retention === "keep" || job.retention === "unspecified" ||
+      (availability === "cleaned" && job.retention === "review")
       ? null
       : job.retention,
   } as const;

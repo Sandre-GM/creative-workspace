@@ -18,6 +18,7 @@ export const deliveryLabels = {
   verified: "Verificado",
 };
 export const availabilityLabels = {
+  cleaned: "Archivos locales limpiados",
   unchecked: "Por comprobar",
   available: "Disponible",
   missing: "Ruta no encontrada",

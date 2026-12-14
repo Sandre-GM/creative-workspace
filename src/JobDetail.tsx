@@ -9,7 +9,7 @@ import {
   type Job,
 } from "./JobState";
 import { deliveryCycleLabel } from "./jobContext";
-import { CleanupFolder, CleanupHistory, folderStatus, type CleanupAssessment, type StartCleanup } from "./CleanupReview";
+import { CleanupDecision, CleanupFolder, CleanupHistory, cleanupLabel, folderStatus, type CleanupAssessment, type StartCleanup } from "./CleanupReview";
 import { formatSize } from "./presentation";
 import { DeliveryLink, openDelivery, type DeliveryReference } from "./JobAccess";
 import type { StorageScan } from "./useStorageScan";
@@ -32,6 +32,7 @@ type Revision = {
   folder: string | null;
   scope: number | null;
   accessible: boolean;
+  availability?: string | null;
 };
 type Delivery = DeliveryReference & {
   date: string;
@@ -48,26 +49,24 @@ type Detail = {
   deliveries: Delivery[];
 };
 
-function JobFiles({ client, record, storageScan, renderFolder, policy, startCleanup, inventoryVersion, reviewPending }: {
+function JobFiles({ client, record, storageScan, renderFolder, policy, startCleanup, rows, error, reload, reviewPending, onDecision }: {
   client: number;
   record: Job;
   storageScan: StorageScan;
   renderFolder: (inventory: CleanupAssessment | undefined) => ReactNode;
   policy: ReactNode;
   startCleanup: StartCleanup;
-  inventoryVersion: number;
+  rows: CleanupAssessment[] | null;
+  error: string;
+  reload: () => void;
   reviewPending: boolean;
+  onDecision: () => void;
 }) {
   const launcher = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const [assessment, setAssessment] = useState<{ observation: number; rows: CleanupAssessment[] } | null>(null);
-  const [error, setError] = useState("");
-  const [update, setUpdate] = useState(0);
   const [stale, setStale] = useState(false);
   const [outdatedEvidence, setOutdatedEvidence] = useState<number | null>(null);
   const observation = storageScan.observations[client] ?? 0;
-  const observationChanged = assessment !== null && assessment.observation !== observation;
-  const rows = assessment?.observation === observation ? assessment.rows : null;
   const original = rows?.find(row => row.claims.some(claim => claim.job === record.id && claim.revision === null));
   const activeScan = storageScan.active;
   const clientScanning = activeScan?.client === client;
@@ -75,22 +74,10 @@ function JobFiles({ client, record, storageScan, renderFolder, policy, startClea
   const scanResult = storageScan.result?.client === client && storageScan.result.source === record.id
     ? storageScan.result : null;
   const needsAnalysis = rows !== null && (outdatedEvidence === observation || rows.length === 0 || rows.some(row =>
-    (row.eligible && !row.has_evidence) || row.measured === null || row.state === "Parcial" ||
-    row.reason === "Repetir el análisis después de verificar la entrega."));
+    !row.cleaned_at && ((row.eligible && !row.has_evidence) || row.measured === null || row.state === "Parcial" ||
+    row.reason === "Repetir el análisis después de verificar la entrega.")));
   const folderName = (row: CleanupAssessment) => row.claims.filter(claim => claim.job === record.id)
     .map(claim => claim.revision === null ? "Carpeta original" : `Revisión #${claim.revision}`).join(" · ");
-  useEffect(() => {
-    let active = true;
-    if (observationChanged) {
-      setStale(true);
-    }
-    setAssessment(null);
-    setError("");
-    invoke<CleanupAssessment[]>("storage_assessment", { client, job: record.id })
-      .then(rows => { if (active) setAssessment({ observation, rows }); })
-      .catch(e => { if (active) setError(String(e)); });
-    return () => { active = false; };
-  }, [client, record, update, observation, inventoryVersion]);
   return (
     <div className="grid gap-3">
       {renderFolder(original)}
@@ -99,7 +86,7 @@ function JobFiles({ client, record, storageScan, renderFolder, policy, startClea
         <div className="flex flex-wrap items-center justify-between gap-2">
           {policy}
           <Button ref={launcher} variant="outline" size="compact" aria-expanded={open} onClick={() => {
-            if (!open && error) setUpdate(previous => previous + 1);
+            if (!open && error) reload();
             setOpen(!open);
           }}>Revisar archivos</Button>
         </div>
@@ -109,10 +96,10 @@ function JobFiles({ client, record, storageScan, renderFolder, policy, startClea
         {rows?.map(row => (
           <div key={row.id} className="grid gap-1 border-t border-cw-border-divider pt-2">
             {rows.length > 1 && <p className="text-cw-caption text-cw-text-secondary">{folderName(row)}</p>}
-            <StatusIndicator tone={row.eligible ? "success" : "warning"}>
-              {row.eligible ? "Candidato para limpieza" : "Limpieza bloqueada"}
+            <StatusIndicator tone={row.eligible || row.cleaned_at ? "success" : "warning"}>
+              {row.eligible || row.cleaned_at || row.can_authorize ? cleanupLabel(row) : "Limpieza bloqueada"}
             </StatusIndicator>
-            {!row.eligible && <p className="text-cw-caption text-cw-text-secondary">{row.reason}</p>}
+            {(!row.eligible && !row.cleaned_at || row.authorization_active) && <p className="text-cw-caption text-cw-text-secondary">{row.reason}</p>}
           </div>
         ))}
         {open && (
@@ -149,14 +136,15 @@ function JobFiles({ client, record, storageScan, renderFolder, policy, startClea
                   </summary>
                   <div className="mt-1"><CleanupFolder row={{ ...row, absolute: "" }} job={record.id} /></div>
                 </details>
-                <Button variant="outline" size="compact" className="justify-self-start"
+                <CleanupDecision client={client} row={row} disabled={clientScanning || reviewPending} onDone={onDecision} />
+                {!row.cleaned_at && <Button variant="outline" size="compact" className="justify-self-start"
                   disabled={clientScanning || reviewPending} onClick={() => startCleanup({
                     job: record.id, rows: [row], returnFocus: launcher, onClose: (outdated, _abandoned, needsAnalysis) => {
                       setStale(outdated.length > 0);
                       if (needsAnalysis) setOutdatedEvidence(observation);
-                      setUpdate(previous => previous + 1);
+                      reload();
                     },
-                  })}>Revisar carpeta</Button>
+                  })}>Revisar carpeta</Button>}
                 <div className="basis-full text-cw-caption"><CleanupHistory events={row.history} /></div>
               </article>
             ))}
@@ -248,7 +236,9 @@ export function JobDetail({
     async function open() {
       setChecking(true);
       try {
-        await invoke("check_folder", { client, job });
+        await invoke("check_folder", { client, job }).catch(reason => {
+          if (mounted.current) setError(String(reason));
+        });
         if (mounted.current) await Promise.all([load(), refresh()]);
       } catch (e) {
         if (mounted.current) setError(String(e));
@@ -262,6 +252,25 @@ export function JobDetail({
       detailSequence.current++;
     };
   }, [client, job, removed]);
+  const observation = storageScan.observations[client] ?? 0;
+  const [assessment, setAssessment] = useState<{ observation: number; rows: CleanupAssessment[] } | null>(null);
+  const [assessmentError, setAssessmentError] = useState("");
+  const [assessmentVersion, setAssessmentVersion] = useState(0);
+  const rows = assessment?.observation === observation ? assessment.rows : null;
+  useEffect(() => {
+    let active = true;
+    setAssessment(null);
+    setAssessmentError("");
+    invoke<CleanupAssessment[]>("storage_assessment", { client, job: record.id })
+      .then(rows => { if (active) setAssessment({ observation, rows }); })
+      .catch(e => { if (active) setAssessmentError(String(e)); });
+    return () => { active = false; };
+  }, [client, record.id, record.folder, record.current_revision, record.close_rule,
+    record.delivery, record.unverified, record.production, record.retention, record.lifecycle,
+    assessmentVersion, observation, inventoryVersion]);
+  useEffect(() => {
+    if (observation > 0) void load().catch(reason => setError(String(reason)));
+  }, [observation]);
   async function act(task?: () => Promise<unknown>, success = "", inDialog = false) {
     if (sending.current) return false;
     sending.current = true;
@@ -359,7 +368,10 @@ export function JobDetail({
     if (sending.current) return;
     setChecking(true);
     try {
-      await act(() => command("check_folder"), "Comprobación terminada.");
+      await act(async () => {
+        await command("check_folder");
+        onPolicyChanged();
+      }, "Comprobación terminada.");
     } finally {
       setChecking(false);
     }
@@ -382,7 +394,7 @@ export function JobDetail({
     const latestInventory = inventory && (!record.checked_at || Date.parse(inventory.checked) > Date.parse(record.checked_at))
       ? inventory : undefined;
     const checkedAt = latestInventory?.checked ?? record.checked_at;
-    const available = folderAvailable && (!latestInventory || latestInventory.state === "Disponible");
+    const available = folderAvailable;
     const scanned = inventory?.measured && inventory.bytes !== null && inventory.files !== null
       ? { at: inventory.measured, bytes: inventory.bytes, files: inventory.files, skipped: inventory.skipped,
           historical: inventory.measured !== inventory.checked || inventory.state !== "Disponible" }
@@ -402,8 +414,8 @@ export function JobDetail({
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               {current && <strong className="text-cw-heading">{formatSize(current.bytes)}</strong>}
               <p role="status">
-                <StatusIndicator tone={checking ? "progress" : latestInventory ? folderStatus(latestInventory.state) : available ? "success" : record.folder ? "warning" : "neutral"}>
-                  {checking ? "Comprobando carpeta…" : latestInventory?.state ?? folderLabel(record)}
+                <StatusIndicator tone={checking ? "progress" : record.availability === "cleaned" || available ? "success" : latestInventory ? folderStatus(latestInventory.state) : record.folder ? "warning" : "neutral"}>
+                  {checking ? "Comprobando carpeta…" : folderLabel(record)}
                 </StatusIndicator>
               </p>
               {current && <span className="text-cw-caption text-cw-text-secondary">
@@ -467,6 +479,11 @@ export function JobDetail({
                     {Object.entries(productionLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                   </Select>}
                 </FormField>
+                {rows?.filter(row => row.can_authorize).map(row => (
+                  <CleanupDecision key={row.id} client={client} row={row}
+                    disabled={!!storageScan.active || reviewPending}
+                    onDone={() => { onPolicyChanged(); void act(); }} />
+                ))}
                 {folderAvailable && (
                   <Button icon={FolderOpen} variant="secondary" onClick={() => void act(() => command("open_job"))}>
                     Abrir carpeta local
@@ -520,7 +537,9 @@ export function JobDetail({
           </div>
           {tab === "Archivos" ? (
             <JobFiles client={client} record={record} storageScan={storageScan} renderFolder={renderFolder}
-              startCleanup={startCleanup} inventoryVersion={inventoryVersion} reviewPending={reviewPending} policy={
+              onDecision={() => { onPolicyChanged(); void act(); }}
+              startCleanup={startCleanup} rows={rows} error={assessmentError}
+              reload={() => setAssessmentVersion(previous => previous + 1)} reviewPending={reviewPending} policy={
               <>
                 <label className="flex min-w-0 flex-wrap items-center gap-2 text-cw-label">
                   Conservación
@@ -571,7 +590,8 @@ export function JobDetail({
                       <p><strong>{item.title}</strong> · #{item.id}{item.scope ? " · Scope #" + item.scope : ""}
                         {" · "}{new Date(item.created).toLocaleDateString("es-MX")}</p>
                       <p className="text-cw-text-secondary">{item.folder ?? "Usa la ruta original cuando está disponible."}</p>
-                      {item.folder && !item.accessible && <p>No hay copia local accesible en la ruta de esta revisión.</p>}
+                      {item.folder && !item.accessible && <p>{item.availability === "cleaned"
+                        ? "Archivos locales limpiados" : "No hay copia local accesible en la ruta de esta revisión."}</p>}
                       <div className="flex flex-wrap gap-2">
                         {!item.folder && <Button variant="outline" size="compact"
                           onClick={() => void act(() => command("link_revision_folder", { id: item.id }))}>Vincular carpeta existente</Button>}

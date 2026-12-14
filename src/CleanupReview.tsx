@@ -34,6 +34,10 @@ export type CleanupRow = {
   skipped: number;
   protected: boolean;
   retired: string | null;
+  cleaned_at?: string | null;
+  can_authorize?: boolean;
+  can_confirm_removal?: boolean;
+  authorization_active?: boolean;
   claims: CleanupClaim[];
   eligible: boolean;
   reason: string;
@@ -42,7 +46,64 @@ export type CleanupRow = {
 export type CleanupAssessment = CleanupRow & { history: CleanupEvent[] };
 type Action = "simulate" | "review" | "cancel";
 type LocalAction = "open" | "check";
-type Outcome = { id: number; status: string; detail: string; stale?: boolean };
+type Outcome = { id: number; status: string; detail: string; stale?: boolean; observed_at?: string; confirmed?: boolean };
+
+export function cleanupLabel(row: CleanupRow) {
+  if (row.cleaned_at) return "Archivos locales limpiados";
+  if (row.eligible) return "Candidato para limpieza";
+  if (row.can_authorize) return "Requiere autorización";
+  return "Candidato bloqueado";
+}
+
+export function CleanupDecision({ client, row, disabled, onDone }: {
+  client: number; row: CleanupRow; disabled?: boolean; onDone: () => void;
+}) {
+  const [selection, setSelection] = useState<{ checked: string; authorize: boolean } | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const active = useRef(false);
+  const authorizing = selection?.authorize ?? Boolean(row.can_authorize);
+  if (!selection && !authorizing && !row.can_confirm_removal) return null;
+  const action = authorizing ? "Autorizar limpieza" : "Confirmar limpieza anterior";
+  async function confirm() {
+    if (active.current || !selection) return;
+    active.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await invoke("cleanup_decision", {
+        client, folder: row.id, checked: selection.checked,
+        decision: authorizing ? "authorize" : "confirm_removal",
+      });
+      setSelection(null);
+      onDone();
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      active.current = false;
+      setBusy(false);
+    }
+  }
+  return <>
+    <Button variant="outline" size="compact" disabled={disabled} aria-haspopup="dialog" onClick={() => {
+      setError("");
+      setSelection({ checked: row.checked, authorize: authorizing });
+    }}>{action}</Button>
+    <Modal open={!!selection} size="compact" canClose={!busy}
+      title={authorizing ? "¿Autorizar limpieza de esta carpeta?" : "¿Confirmar la limpieza anterior?"}
+      onRequestClose={() => setSelection(null)} footer={<>
+        <Button variant="ghost" disabled={busy} onClick={() => setSelection(null)}>Cancelar</Button>
+        <Button variant="primary" loading={busy} disabled={busy || disabled} onClick={() => void confirm()}>{action}</Button>
+      </>}>
+      <p className="path mb-2">{row.path}</p>
+      {authorizing ? <>
+        <p>Se detectaron cambios locales posteriores o simultáneos a la verificación de la entrega. Estos cambios podrían no estar respaldados.</p>
+        <p>Puedes autorizar la limpieza si ya no necesitas conservar los archivos locales.</p>
+      </> : <p>Confirma que retiraste intencionadamente la carpeta. Creative Workspace comprobará su ausencia local y conservará la ruta histórica.</p>}
+      {error && <InlineAlert tone="danger" title={error} urgent />}
+    </Modal>
+  </>;
+}
 
 const cleanupTime = (date: string | null) =>
   date ? new Date(date).toLocaleString("es-MX") : "Sin medición";
@@ -93,7 +154,7 @@ export function CleanupFolder({ row, job }: { row: CleanupRow; job?: number }) {
     <div className="cleanupFolder">
       <p className="path">{row.absolute || row.path}</p>
       <p>
-        {row.state} · {logicalSize(row.bytes)}{row.files !== null && ` · ${row.files} archivos`}
+        {row.cleaned_at ? "Medición histórica" : row.state} · {logicalSize(row.bytes)}{row.files !== null && ` · ${row.files} archivos`}
         {row.skipped > 0 && ` · ${row.skipped} omitidos`}
       </p>
       <p>{row.measured === row.checked ? "Último análisis" : "Última comprobación"} · {cleanupTime(row.checked)}
@@ -112,7 +173,7 @@ export function CleanupFolder({ row, job }: { row: CleanupRow; job?: number }) {
           ))}
         </ul>
       )}
-      <p><strong>{row.eligible ? "Candidato para limpieza" : "Candidato bloqueado"}</strong> · {row.reason} {row.risk}</p>
+      <p><strong>{cleanupLabel(row)}</strong> · {row.reason} {row.risk}</p>
       {row.protected && <p>Protección de inventario activa.</p>}
       {row.eligible && !row.has_evidence && <p>Actualiza el análisis para comprobar.</p>}
     </div>
@@ -142,7 +203,7 @@ export type CleanupSession = {
 export type StartCleanup = (session: CleanupSession) => void;
 
 export function folderStatus(state: string): "success" | "warning" | "neutral" {
-  return state === "Disponible" ? "success" : ["Ruta no encontrada", "Inaccesible", "Parcial", "Requiere revisión"].includes(state)
+  return ["Disponible", "Limpiada"].includes(state) ? "success" : ["Ruta no encontrada", "Inaccesible", "Parcial", "Requiere revisión"].includes(state)
     ? "warning" : "neutral";
 }
 
@@ -155,7 +216,7 @@ function compareMeasurement(before: CleanupRow, outcome?: Outcome, after?: Clean
   if (!after || before.path !== after.path || !(Date.parse(after.checked) > Date.parse(before.checked))) return null;
   // A fresh absent route has no footprint at that location. Its retained bytes
   // describe the earlier measurement, not the result of this scan.
-  if (outcome?.status === "Carpeta ausente" && after.state === "Ruta no encontrada" && completeMeasurement(before)) {
+  if (outcome?.status === "Carpeta ausente" && ["Ruta no encontrada", "Limpiada"].includes(after.state) && completeMeasurement(before)) {
     return { empty: false, reduction: before.bytes };
   }
   if (outcome?.status !== "Carpeta modificada" || !completeMeasurement(after)) return null;
@@ -166,6 +227,7 @@ function compareMeasurement(before: CleanupRow, outcome?: Outcome, after?: Clean
 }
 
 function outcomeLabel(outcome?: Outcome, measurement?: ReturnType<typeof compareMeasurement>) {
+  if (outcome?.confirmed) return "Archivos locales limpiados";
   if (outcome?.status === "Carpeta ausente") return "Retirada de su ubicación registrada";
   if (measurement?.empty) return "Carpeta sin archivos";
   if (measurement?.reduction != null && measurement.reduction > 0) return "Contenido reducido";
@@ -188,6 +250,8 @@ export function CleanupReview({ client, job, rows, returnFocus, open, invalidate
   const inFlight = useRef(false);
   const [position, setPosition] = useState(0);
   const [opened, setOpened] = useState(false);
+  const [removal, setRemoval] = useState<Outcome | null>(null);
+  const [removalError, setRemovalError] = useState("");
   const [omitted, setOmitted] = useState<number[]>([]);
   const [results, setResults] = useState<Outcome[] | null>(null);
   const [observations, setObservations] = useState<Record<number, Outcome>>({});
@@ -319,7 +383,35 @@ export function CleanupReview({ client, job, rows, returnFocus, open, invalidate
       } catch (error) {
         outcome = { id: row.id, status: "Disponibilidad sin confirmar", detail: String(error) };
       }
-      if (mounted.current) await next(outcome);
+      if (mounted.current) {
+        if (outcome.observed_at) {
+          setRemovalError("");
+          setRemoval(outcome);
+        } else {
+          await next(outcome);
+        }
+      }
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setBusy(null);
+    }
+  }
+
+  async function finishRemoval(confirm: boolean) {
+    if (!removal?.observed_at || inFlight.current) return;
+    inFlight.current = true;
+    setBusy("finish");
+    setRemovalError("");
+    try {
+      if (confirm) await invoke("cleanup_decision", {
+        client, folder: removal.id, checked: removal.observed_at, decision: "confirm_removal",
+      });
+      if (mounted.current) {
+        setRemoval(null);
+        await next({ ...removal, confirmed: confirm });
+      }
+    } catch (reason) {
+      if (mounted.current) setRemovalError(String(reason));
     } finally {
       inFlight.current = false;
       if (mounted.current) setBusy(null);
@@ -372,6 +464,10 @@ export function CleanupReview({ client, job, rows, returnFocus, open, invalidate
       className="cw-ui cleanupDialog" canClose={!busy} onRequestClose={() => void cancel()} footer={leaving ? <>
         <Button variant="outline" onClick={() => setLeaving(false)}>Seguir en la revisión</Button>
         <Button variant="danger" onClick={() => close(true)}>Abandonar revisión</Button>
+      </> : removal ? <>
+        <Button variant="ghost" disabled={!!busy} onClick={() => void finishRemoval(false)}>Continuar sin confirmar</Button>
+        <Button variant="primary" loading={busy === "finish"} disabled={!!busy}
+          onClick={() => void finishRemoval(true)}>Confirmar retirada manual</Button>
       </> : complete ? <>
         {busy === "scan" && <Button variant="ghost" disabled={storageScan.active?.cancelling}
           onClick={() => storageScan.cancel(client, "cleanup")}>Cancelar actualización</Button>}
@@ -436,10 +532,12 @@ export function CleanupReview({ client, job, rows, returnFocus, open, invalidate
             {result && !canOpen && !busy && row.eligible && <p>No se pudo preparar esta carpeta.</p>}
             {observations[row.id] && <p><StatusIndicator tone="warning">Disponibilidad sin confirmar</StatusIndicator></p>}
           </article>
-          <p>{opened ? "Cuando termines en Explorer, vuelve y pulsa Finalizar limpieza."
+          <p>{removal ? "Se comprobó la ausencia de la carpeta. Confirma si la retiraste intencionadamente."
+            : opened ? "Cuando termines en Explorer, vuelve y pulsa Finalizar limpieza."
             : "En Windows puedes retirar los archivos o la carpeta completa de este encargo. Conserva las carpetas de otros encargos, jornadas y recursos protegidos."}</p>
           {busy === "open" && <p role="status">Preparando la apertura…</p>}
           {busy === "finish" && <p role="status">Guardando el resultado de la carpeta…</p>}
+          {removalError && <InlineAlert tone="danger" title={removalError} urgent />}
           {openError && <InlineAlert tone="warning" title="No se pudo abrir la carpeta. Puedes volver a intentarlo." urgent />}
           {failed && <InlineAlert tone="warning" title="No se pudo completar la solicitud. Puedes volver a intentarlo." urgent />}
           <details>

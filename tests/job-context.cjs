@@ -108,6 +108,18 @@ async function exercise() {
     fit();
 
     await click("Ver lista compacta");
+    if (card(1).parentElement.clientWidth >= 650) {
+      for (const row of card(1).parentElement.querySelectorAll(".jobcard")) {
+        const middle = node => {
+          const box = node.getBoundingClientRect();
+          return box.top + box.height / 2;
+        };
+        for (const column of row.querySelectorAll(".jobhead, .jobSituation, .jobCurrentDelivery, .jobactions")) {
+          if (!column.checkVisibility()) continue;
+          assert(Math.abs(middle(row) - middle(column)) <= 2, "Centrado vertical incorrecto");
+        }
+      }
+    }
     assert(JSON.stringify(summary(card(1))) === JSON.stringify(cardSummary), "La lista cambió la semántica de la tarjeta");
     for (const selector of [".jobSituation", ".jobCurrentDelivery", ".jobLocalContext"]) {
       const left = (id) => card(id).querySelector(selector).getBoundingClientRect().left;

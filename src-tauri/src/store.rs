@@ -3,6 +3,8 @@ use rusqlite::{params, Connection};
 use serde::Serialize;
 use std::{path::Path, time::Duration};
 
+pub const SCHEMA_VERSION: i64 = 13;
+
 #[derive(Serialize)]
 pub struct Client {
     pub id: i64,
@@ -54,7 +56,7 @@ pub fn init(path: &Path) -> Result<()> {
     let version: i64 = tx
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(err)?;
-    if version > 12 {
+    if version > SCHEMA_VERSION {
         return Err("Versión de base de datos más reciente.".into());
     }
     if version == 0 {
@@ -103,6 +105,9 @@ pub fn init(path: &Path) -> Result<()> {
     if version < 12 {
         tx.execute_batch(include_str!("../sql/v12.sql")).map_err(err)?;
     }
+    if version < 13 {
+        tx.execute_batch(include_str!("../sql/v13.sql")).map_err(err)?;
+    }
     tx.commit().map_err(err)
 }
 pub fn err(e: rusqlite::Error) -> String {
@@ -134,14 +139,18 @@ pub fn add_client(db: &Connection, name: &str, root: &str) -> Result<i64> {
 pub fn jobs(db: &Connection, client: i64) -> Result<Vec<Job>> {
     let mut q = db
         .prepare(
-            "SELECT j.id,day,name,status,detail,folder,production,retention,availability,checked_at,
+            "SELECT j.id,day,name,status,detail,folder,production,retention,
+            CASE WHEN a.availability='cleaned' OR a.checked >= coalesce(j.checked_at,'') THEN a.availability ELSE j.availability END,
+            nullif(max(coalesce(a.checked,''),coalesce(j.checked_at,'')),''),
             COALESCE((SELECT CASE WHEN v.delivery_id IS NULL THEN 'delivered' ELSE 'verified' END FROM deliveries d LEFT JOIN verifications v ON d.id=v.delivery_id WHERE d.client_id=j.client_id AND d.job_id=j.id AND d.revision_id IS j.current_revision ORDER BY d.delivered_on DESC,d.id DESC LIMIT 1),'none'),lifecycle,priority,admin_notes,
             COALESCE((SELECT group_concat(scope_id) FROM scope_memberships WHERE client_id=j.client_id AND job_id=j.id AND ended_at IS NULL),''),
             (SELECT id FROM deliveries WHERE client_id=j.client_id AND job_id=j.id AND url IS NOT NULL ORDER BY delivered_on DESC,id DESC LIMIT 1),
             EXISTS(SELECT 1 FROM deliveries d LEFT JOIN verifications v ON d.id=v.delivery_id WHERE d.client_id=j.client_id AND d.job_id=j.id AND d.revision_id IS j.current_revision AND v.delivery_id IS NULL),
             j.current_revision,j.close_rule,
             (SELECT CASE WHEN v.delivery_id IS NULL THEN 'delivered' ELSE 'verified' END FROM deliveries d LEFT JOIN verifications v ON v.delivery_id=d.id WHERE d.client_id=j.client_id AND d.job_id=j.id AND d.revision_id IS NOT j.current_revision ORDER BY d.delivered_on DESC,d.id DESC LIMIT 1)
-            , rel.source_id, rel.kind FROM job_cycles j LEFT JOIN job_relations rel ON rel.job_id=j.id AND rel.client_id=j.client_id WHERE j.client_id=? ORDER BY j.id DESC",
+            , rel.source_id, rel.kind FROM job_cycles j LEFT JOIN job_relations rel ON rel.job_id=j.id AND rel.client_id=j.client_id
+            LEFT JOIN storage_availability a ON a.client_id=j.client_id AND a.relative=j.day||char(92)||j.folder COLLATE NOCASE
+            WHERE j.client_id=? ORDER BY j.id DESC",
         )
         .map_err(err)?;
     let rows = q

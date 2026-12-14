@@ -139,9 +139,6 @@ impl Lab {
         self.pin_client(input).map_err(|e| e.to_string())
     }
 
-    pub(crate) fn client_availability(&self, input: &str, relative: &[&str]) -> &'static str {
-        fsops::availability_from(self.pin_client(input), relative)
-    }
 }
 
 impl SelectedRoot {

@@ -360,7 +360,7 @@ fn v12_migration_preserves_v11_documents_and_rejects_partial_ddl() {
     assert_eq!(upgrade::legacy(tmp.path()).unwrap(), Some(source.clone()));
     let active = upgrade::prepare(tmp.path(), Some(&source)).unwrap();
     let db = store::connect(&active).unwrap();
-    assert_eq!(scalar(&db, "PRAGMA user_version"), 12);
+    assert_eq!(scalar(&db, "PRAGMA user_version"), store::SCHEMA_VERSION);
     assert_eq!(
         db.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))
             .unwrap(),
@@ -394,6 +394,34 @@ fn v12_migration_preserves_v11_documents_and_rejects_partial_ddl() {
     let db = store::connect(&damaged).unwrap();
     assert_eq!(scalar(&db, "PRAGMA user_version"), 11);
     assert_eq!(scalar(&db,"SELECT count(*) FROM sqlite_master WHERE name IN ('assistance_attempts','storage_client_folder')"),0);
+}
+
+#[test]
+fn v13_activates_a_verified_copy_without_classifying_historical_absences() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join(upgrade::PREVIOUS);
+    v10(&source);
+    let db = store::connect(&source).unwrap();
+    db.execute_batch(include_str!("../sql/v11.sql")).unwrap();
+    db.execute_batch(include_str!("../sql/v12.sql")).unwrap();
+    db.execute_batch("INSERT INTO storage_paths(client_id,relative,checked,state,risk,bytes)
+        VALUES(1,'11-20-26'||char(92)||'Portada','2026-12-01','Ruta no encontrada','',64);").unwrap();
+    drop(db);
+    let v12 = fs::read(&source).unwrap();
+    assert_eq!(upgrade::legacy(tmp.path()).unwrap(), Some(source.clone()));
+    let active = upgrade::prepare(tmp.path(), Some(&source)).unwrap();
+    assert_ne!(active, source);
+    assert_eq!(fs::read(&source).unwrap(), v12);
+    let db = store::connect(&active).unwrap();
+    assert_eq!(scalar(&db, "PRAGMA user_version"), 13);
+    assert_eq!(scalar(&db, "SELECT count(*) FROM pragma_foreign_key_check"), 0);
+    assert_eq!(scalar(&db, "SELECT count(*) FROM pragma_integrity_check WHERE integrity_check='ok'"), 1);
+    assert_eq!(scalar(&db, "SELECT count(*) FROM manual_cleanups"), 0);
+    assert_eq!(scalar(&db, "SELECT count(*) FROM cleanup_authorizations"), 0);
+    assert_eq!(scalar(&db, "SELECT count(*) FROM deliveries JOIN verifications ON delivery_id=deliveries.id"), 1);
+    let jobs = store::jobs(&db, 1).unwrap();
+    assert_eq!(jobs.iter().find(|job| job.id == 1).unwrap().availability, "missing");
+    assert_eq!(upgrade::prepare(tmp.path(), None).unwrap(), active);
 }
 
 #[test]

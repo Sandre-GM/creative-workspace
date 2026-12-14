@@ -63,6 +63,8 @@ Los nombres de encargos admiten Unicode, incluidos acentos, caracteres no latino
 
 ## Desarrollo reproducible
 
+El [contexto vigente del proyecto](PROJECT_CONTEXT.md) resume el estado de desarrollo y enlaza al [backlog de la prueba de campo](docs/backlog.md).
+
 Instala Node 24.3 o superior, Rust estable MSVC, las herramientas de escritorio de C++ con Windows SDK y WebView2. Desde la raíz:
 
 ~~~powershell

@@ -4,7 +4,7 @@ import { ChevronRight, FolderOpen, RefreshCw, Search } from "lucide-react";
 import { SupervisedLab } from "./SupervisedLab";
 import { formatSize } from "./presentation";
 import type { StorageScan } from "./useStorageScan";
-import { candidateSize, CleanupFolder, CleanupHistory, folderStatus, logicalSize,
+import { candidateSize, CleanupDecision, CleanupFolder, CleanupHistory, cleanupLabel, folderStatus, logicalSize,
   sameCleanupSelection, type CleanupEvent, type CleanupRow, type StartCleanup } from "./CleanupReview";
 import { retentionLabels, type Job } from "./JobState";
 import { Button } from "./ui/Button";
@@ -223,16 +223,16 @@ export function Storage({
     const latestById = new Map(updated.map(row => [row.id, row]));
     const current = selected.flatMap(row => {
       const latest = latestById.get(row.id);
-      return latest ? [latest] : [];
+      return latest && !latest.cleaned_at ? [latest] : [];
     });
     select(current);
     setInvalidated([]);
     setMessage(current.length === selected.length
       ? "Selección actualizada. Revisa los dictámenes antes de continuar."
-      : "Selección actualizada. Las carpetas que ya no figuran en el inventario se quitaron.");
+      : "Selección actualizada. Se quitaron las carpetas limpiadas o fuera del inventario.");
   }
 
-  const pendingDecision = (row: CleanupRow) => row.claims.some(claim =>
+  const pendingDecision = (row: CleanupRow) => !row.cleaned_at && row.claims.some(claim =>
     claim.retention === "unspecified" && claim.lifecycle !== "removed");
   const query = search.trim().toLocaleLowerCase();
   const visible = rows
@@ -241,8 +241,10 @@ export function Storage({
         (mode === "all" ||
           (mode === "eligible" && r.eligible) ||
           (mode === "missing" && r.state === "Ruta no encontrada") ||
+          (mode === "cleaned" && !!r.cleaned_at) ||
+          (mode === "authorization" && !!r.can_authorize) ||
           (mode === "undecided" && pendingDecision(r)) ||
-          (mode === "blocked" && !r.eligible && !pendingDecision(r))) &&
+          (mode === "blocked" && !r.eligible && !r.cleaned_at && !r.can_authorize && !pendingDecision(r))) &&
         [r.path, ...r.claims.map((c) => c.name)].some((s) =>
           s.toLocaleLowerCase().includes(query),
         ),
@@ -296,12 +298,12 @@ export function Storage({
     const selectedRow = selected.find(item => item.id === row.id);
     const stale = selectedRow && outdated(selectedRow);
     const cleanup = surface === "cleanup";
-    const evaluation = row.eligible ? "Candidato para limpieza" : pendingDecision(row) ? "Pendiente de decisión" : "Candidato bloqueado";
+    const evaluation = pendingDecision(row) ? "Pendiente de decisión" : cleanupLabel(row);
     const name = row.path.split(/[\\/]/).at(-1);
     return (
       <article key={row.id} className={`inventoryRow grid min-w-0 gap-2 px-3 py-2 ${selectedRow && cleanup ? "bg-cw-surface-selected" : ""}`}>
-        <div className={`grid min-w-0 gap-2 ${cleanup ? "grid-cols-[auto_minmax(0,1fr)]" : ""}`}>
-          {cleanup && <Checkbox aria-label={`Incluir en la revisión: ${row.path}`} checked={Boolean(selectedRow)}
+        <div className={`grid min-w-0 gap-2 ${cleanup && !row.cleaned_at ? "grid-cols-[auto_minmax(0,1fr)]" : ""}`}>
+          {cleanup && !row.cleaned_at && <Checkbox aria-label={`Incluir en la revisión: ${row.path}`} checked={Boolean(selectedRow)}
             disabled={reviewPending || clientScanning || (working && !selectedRow) || (!selectedRow && (inventoryOutdated || atSelectionLimit))}
             onChange={event => event.target.checked ? includeFolders([row]) : removeFolder(row.id)}>{null}</Checkbox>}
           <details className="group min-w-0">
@@ -316,17 +318,21 @@ export function Storage({
                   </span>
                 </span>
               </span>
-              <b className="text-cw-label">{logicalSize(row.bytes)}</b>
-              <StatusIndicator tone={cleanup ? row.eligible ? "success" : "warning" : folderStatus(row.state)}>
-                {cleanup ? evaluation : row.state}
+              <b className="text-cw-label">{logicalSize(row.bytes)}{row.cleaned_at && " históricos"}</b>
+              <StatusIndicator tone={cleanup && !row.cleaned_at ? row.eligible ? "success" : "warning" : folderStatus(row.state)}>
+                {cleanup || row.cleaned_at ? evaluation : row.state}
               </StatusIndicator>
             </summary>
             <div className="mt-2 grid gap-2 border-t border-cw-border-divider pt-2">
               <CleanupFolder row={row} />
-              {row.retired && <p>Retirada registrada el {new Date(row.retired).toLocaleString("es-MX")}</p>}
+              {(row.cleaned_at ?? row.retired) && <p>Retirada registrada el {new Date(row.cleaned_at ?? row.retired!).toLocaleString("es-MX")}</p>}
               {row.state === "Ruta no encontrada" && <p>Ausencia detectada. Se conserva la ruta histórica.</p>}
               <div className="flex flex-wrap items-center gap-2">
-                {cleanup ? (
+                <CleanupDecision client={client} row={row} disabled={busy || inventoryOutdated || reviewPending} onDone={() => {
+                  if (row.can_confirm_removal) removeFolder(row.id);
+                  onPolicyChanged();
+                }} />
+                {cleanup ? !row.cleaned_at && (
                   <Button variant="outline" size="compact" disabled={busy || inventoryOutdated || reviewPending}
                     onClick={() => launchReview([row])}>Revisar carpeta</Button>
                 ) : <>
@@ -344,7 +350,7 @@ export function Storage({
                   <div className="flex flex-wrap items-center gap-x-3">
                     <button type="button" className="cursor-pointer rounded-cw-xs text-cw-label text-cw-brand-text hover:underline"
                       onClick={() => openJob(claim.job)}>{claim.name} · {claim.revision === null ? "Original" : `Revisión #${claim.revision}`}</button>
-                    {!cleanup && claim.link && (
+                    {(!cleanup || row.cleaned_at) && claim.link && (
                       <Button variant="ghost" size="compact" onClick={() => invoke("open_delivery", {
                         client, job: claim.job, id: claim.link,
                       }).catch(failure)}>Abrir entrega histórica</Button>
@@ -358,7 +364,7 @@ export function Storage({
                         {Object.entries(retentionLabels)
                           .filter(([value]) => ["keep", "protect", "review", claim.retention].includes(value))
                           .map(([value, label]) => (
-                            <option key={value} value={value} disabled={value === "conflict" || value === "unspecified"}>{label}</option>
+                            <option key={value} value={value} disabled={value === "conflict" || value === "unspecified"}>{value === "review" && row.cleaned_at ? "Política de revisión" : label}</option>
                           ))}
                       </Select>
                     </label>
@@ -368,7 +374,7 @@ export function Storage({
             </div>
           </details>
         </div>
-        {cleanup && !row.eligible && <p className="ps-8 text-cw-caption text-cw-text-secondary">{row.reason}</p>}
+        {cleanup && !row.eligible && !row.cleaned_at && <p className="ps-8 text-cw-caption text-cw-text-secondary">{row.reason}</p>}
         {cleanup && stale && <p role="status" className="ps-8 text-cw-caption text-cw-status-warning">
           Selección desactualizada. {row.reason}
         </p>}
@@ -436,8 +442,10 @@ export function Storage({
               setLimit(40);
             }}>
               <option value="all">{surface === "inventory" ? "Todo el inventario" : "Todas las evaluaciones"}</option>
+              <option value="cleaned">Limpiadas</option>
               {surface === "inventory" ? <option value="missing">Rutas no encontradas</option> : <>
                 <option value="eligible">Candidatos evaluados</option>
+                <option value="authorization">Requieren autorización</option>
                 <option value="undecided">Pendientes de decisión</option>
                 <option value="blocked">Bloqueados</option>
               </>}

@@ -74,6 +74,8 @@ pub struct Claim {
     unverified: bool,
     #[serde(skip)]
     verified: Option<i64>,
+    #[serde(skip)]
+    verification_delivery: Option<i64>,
     lifecycle: String,
 }
 fn claims(db: &Connection, client: i64) -> Result<Vec<Claim>> {
@@ -83,7 +85,7 @@ fn claims(db: &Connection, client: i64) -> Result<Vec<Claim>> {
             "SELECT id,relative_folder FROM revisions WHERE client_id=? AND job_id=? ORDER BY id",
         )
         .map_err(err)?;
-    let mut verify=db.prepare("SELECT v.verified_at FROM deliveries d LEFT JOIN verifications v ON v.delivery_id=d.id WHERE d.client_id=? AND d.job_id=? AND d.revision_id IS ? ORDER BY delivered_on DESC,d.id DESC LIMIT 1").map_err(err)?;
+    let mut verify=db.prepare("SELECT v.verified_at,v.delivery_id FROM deliveries d LEFT JOIN verifications v ON v.delivery_id=d.id WHERE d.client_id=? AND d.job_id=? AND d.revision_id IS ? ORDER BY delivered_on DESC,d.id DESC LIMIT 1").map_err(err)?;
     let mut claims = Vec::new();
     for j in jobs {
         let original = j
@@ -95,15 +97,16 @@ fn claims(db: &Connection, client: i64) -> Result<Vec<Claim>> {
                 Ok::<_, String>(format!("{}\\{}", j.day, f))
             })
             .transpose()?;
-        let verified = verify
+        let (verified_at, verification_delivery) = verify
             .query_map(params![client, j.id, j.current_revision], |r| {
-                r.get::<_, Option<String>>(0)
+                Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?))
             })
             .map_err(err)?
             .next()
             .transpose()
             .map_err(err)?
-            .flatten()
+            .unwrap_or_default();
+        let verified = verified_at
             .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
             .map(|t| t.timestamp_millis());
         let base = Claim {
@@ -120,6 +123,7 @@ fn claims(db: &Connection, client: i64) -> Result<Vec<Claim>> {
             rule: j.close_rule,
             unverified: j.unverified,
             verified,
+            verification_delivery,
             lifecycle: j.lifecycle,
         };
         if let Some(path) = &original {
@@ -162,19 +166,27 @@ pub struct Row {
     skipped: i64,
     protected: bool,
     retired: Option<String>,
+    cleaned_at: Option<String>,
+    can_authorize: bool,
+    can_confirm_removal: bool,
+    authorization_active: bool,
     claims: Vec<Claim>,
     eligible: bool,
     has_evidence: bool,
     reason: String,
     #[serde(skip)]
     newest: Option<i64>,
+    #[serde(skip)]
+    digest: Option<String>,
 }
 fn beneath(a: &str, b: &str) -> bool {
     a.strip_prefix(b).is_some_and(|tail| tail.starts_with('\\'))
 }
 fn list(db: &Connection, client: i64) -> Result<Vec<Row>> {
     let claims = claims(db, client)?;
-    let mut stmt=db.prepare("SELECT id,relative,checked,state,risk,bytes,files,measured,skipped,permanent,newest,retired_at,digest IS NOT NULL FROM storage_paths WHERE client_id=? ORDER BY relative").map_err(err)?;
+    let mut stmt=db.prepare("SELECT p.id,p.relative,p.checked,p.state,p.risk,p.bytes,p.files,p.measured,p.skipped,p.permanent,p.newest,p.retired_at,p.digest,
+        CASE WHEN a.availability='cleaned' THEN a.confirmed_at END
+        FROM storage_paths p JOIN storage_availability a ON a.id=p.id WHERE p.client_id=? ORDER BY p.relative").map_err(err)?;
     let mut rows: Vec<_> = stmt
         .query_map([client], |r| {
             Ok(Row {
@@ -193,9 +205,14 @@ fn list(db: &Connection, client: i64) -> Result<Vec<Row>> {
                 protected: r.get(9)?,
                 newest: r.get(10)?,
                 retired: r.get(11)?,
+                cleaned_at: r.get(13)?,
+                can_authorize: false,
+                can_confirm_removal: false,
+                authorization_active: false,
                 claims: vec![],
                 eligible: false,
-                has_evidence: r.get(12)?,
+                digest: r.get(12)?,
+                has_evidence: false,
                 reason: String::new(),
             })
         })
@@ -212,7 +229,12 @@ fn list(db: &Connection, client: i64) -> Result<Vec<Row>> {
         .map(|r| r.path.to_lowercase())
         .collect();
     let owned: Vec<_> = claims.iter().map(|c| c.path.to_lowercase()).collect();
+    let mut authorizations = db.prepare(
+        "SELECT EXISTS(SELECT 1 FROM cleanup_authorizations WHERE client_id=? AND folder_id=?
+         AND job_id=? AND revision_id IS ? AND delivery_id=? AND verified_at=? AND digest=? AND invalidated_at IS NULL)"
+    ).map_err(err)?;
     for row in &mut rows {
+        row.has_evidence = row.digest.is_some();
         let p = row.path.to_lowercase();
         row.claims = claims
             .iter()
@@ -243,16 +265,34 @@ fn list(db: &Connection, client: i64) -> Result<Vec<Row>> {
                 .chain(owned.iter())
                 .any(|q| beneath(q, &p) || beneath(&p, q));
         let inherited = protected.iter().any(|q| beneath(&p, q));
-        let reason = if inherited {
+        let structural = if inherited {
             "Protección heredada de la carpeta contenedora."
         } else {
-            eligibility::evaluate(row, shared)
+            eligibility::structural_block(row, shared)
         };
+        row.can_confirm_removal = eligibility::can_confirm_removal(row, structural);
+        if row.cleaned_at.is_some() {
+            row.state = "Limpiada".into();
+            row.risk.clear();
+            row.reason = "Retirada manual confirmada. Se conserva la ruta histórica.".into();
+            continue;
+        }
+        let reason = eligibility::evaluate(row, structural);
+        if reason == eligibility::LOCAL_CHANGES && row.has_evidence {
+            let claim = &row.claims[0];
+            row.authorization_active = authorizations.query_row(
+                params![client,row.id,claim.job,claim.revision,claim.verification_delivery,claim.verified,row.digest],
+                |r| r.get(0),
+            ).map_err(err)?;
+            row.can_authorize = !row.authorization_active;
+        }
         if row.retired.is_some() && row.state == "Ruta no encontrada" {
             row.state = "Enviada a Papelera".into();
         }
-        row.eligible = reason.is_empty();
-        row.reason = if row.eligible {
+        row.eligible = reason.is_empty() || row.authorization_active;
+        row.reason = if row.authorization_active {
+            "Cambios locales con autorización manual vigente.".into()
+        } else if row.eligible {
             "Ciclo entregado y verificado, política de revisión y medición completa.".into()
         } else {
             reason.into()
@@ -329,6 +369,75 @@ fn inventory_pins(
     }
     Ok(held)
 }
+
+/// Returns the pinned accessible prefix and whether the target exists.
+/// Only a missing component below the validated root proves absence.
+fn probe_inventory_path(
+    lab: &Lab,
+    root: &str,
+    path: &str,
+    roots: &storage_scan::SyncRoots,
+) -> Result<(Vec<Dir>, bool)> {
+    let relative = relative(path)?;
+    let mut pins = lab.client_pins(root)?;
+    for part in std::iter::once(None).chain(relative.split('\\').map(Some)) {
+        if let Some(part) = part {
+            let path = pins.last().unwrap().path.join(part);
+            match Dir::open(&path, 1) {
+                Ok(dir) => pins.push(dir),
+                Err(err) if matches!(err.raw_os_error(), Some(2 | 3)) => {
+                    let target = lab.client_path(root)?.join(&relative);
+                    if storage_scan::cloud_path(&target) || roots.contains(&target) {
+                        return Err("Ubicación sincronizada.".into());
+                    }
+                    return Ok((pins, false));
+                }
+                Err(err) => return Err(err.to_string()),
+            }
+        }
+        let path = &pins.last().unwrap().path;
+        storage_scan::safe_ancestors(path, roots)?;
+        storage_scan::check_markers(path)?;
+    }
+    Ok((pins, true))
+}
+
+pub(super) fn check_original(
+    lab: &Lab, client: i64, job: i64,
+) -> Result<()> {
+    let _guard = lab.scan.try_lock().map_err(|_| "Hay otra operación en curso.")?;
+    let mut db = store::connect(&lab.db)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(err)?;
+    crate::delivery::require_job(&tx, client, job)?;
+    let (root, day, folder, _) = store::location(&tx, job)?;
+    let checked = chrono::Utc::now().to_rfc3339();
+    let availability = if let Some(folder) = folder {
+        let relative = relative(&format!("{day}\\{folder}"))?;
+        let probe = storage_scan::SyncRoots::read()
+            .and_then(|roots| probe_inventory_path(lab, &root, &relative, &roots));
+        let (availability, state) = match &probe {
+            Ok((_, true)) => ("available", "Requiere revisión"),
+            Ok((_, false)) => ("missing", "Ruta no encontrada"),
+            Err(_) => ("unknown", "Inaccesible"),
+        };
+        tx.execute(
+            "UPDATE storage_paths SET checked=?,state=?,risk=?,digest=NULL
+             WHERE client_id=? AND relative=? COLLATE NOCASE
+               AND ((?='available' AND state NOT IN ('Disponible','Parcial','Requiere revisión'))
+                    OR (?<>'available' AND state<>?))",
+            params![checked, state, probe.as_ref().err().map_or("", String::as_str),
+                client, relative, availability, availability, state],
+        ).map_err(err)?;
+        availability
+    } else {
+        "unlinked"
+    };
+    tx.execute(
+        "UPDATE jobs SET availability=?,checked_at=? WHERE client_id=? AND id=?",
+        params![availability, checked, client, job],
+    ).map_err(err)?;
+    tx.commit().map_err(err)
+}
 fn scan(lab: &Lab, client: i64, cancel: &AtomicBool) -> Result<()> {
     match storage_scan::SyncRoots::read() {
         Ok(roots) => scan_with_roots(lab, client, cancel, &roots, None),
@@ -392,6 +501,7 @@ fn scan_with_roots(
             evidence_paths.contains(&p.to_lowercase()) && uncertain.is_none(),
         );
         checkpoint(cancel)?;
+        let mut found_without_measurement = false;
         let (state, risk, m) = match result {
             Ok(mut m) if discovery_issue.is_some() => {
                 m.skipped += 1;
@@ -412,15 +522,18 @@ fn scan_with_roots(
             Ok(m) if m.skipped == 0 => ("Disponible", String::new(), Some(m)),
             Ok(m) => ("Parcial", m.risk.clone(), Some(m)),
             Err(e) => {
-                let state = if lab.client_availability(&root, &p.split('\\').collect::<Vec<_>>()) == "missing" {
-                    "Ruta no encontrada"
-                } else {
-                    "Inaccesible"
+                let state = match probe_inventory_path(lab, &root, &p, roots) {
+                    Ok((_, false)) if uncertain.is_none() => "Ruta no encontrada",
+                    Ok((_, true)) => {
+                        found_without_measurement = true;
+                        "Inaccesible"
+                    }
+                    _ => "Inaccesible",
                 };
                 (state, e, None)
             }
         };
-        updates.push((p, checked, state, risk, m));
+        updates.push((p, checked, state, risk, m, found_without_measurement));
     }
     let tx = db.transaction().map_err(err)?;
     let warning = discovery_issue
@@ -443,11 +556,16 @@ fn scan_with_roots(
         ],
     )
     .map_err(err)?;
-    for (p, time, state, risk, m) in updates {
+    for (p, time, state, risk, m, found_without_measurement) in updates {
         checkpoint(cancel)?;
         tx.execute("INSERT INTO storage_paths(client_id,relative,checked,state,risk,bytes,files,measured,newest,skipped,digest) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
  ON CONFLICT(client_id,relative) DO UPDATE SET digest=excluded.digest,checked=excluded.checked,state=excluded.state,risk=excluded.risk,bytes=COALESCE(excluded.bytes,bytes),files=COALESCE(excluded.files,files),measured=COALESCE(excluded.measured,measured),newest=COALESCE(excluded.newest,newest),skipped=CASE WHEN excluded.measured IS NULL THEN storage_paths.skipped ELSE excluded.skipped END",
  params![client,p,time,state,risk,m.as_ref().map(|m|m.bytes),m.as_ref().map(|m|m.files),m.as_ref().map(|_|&time),m.as_ref().map(|m|m.newest),m.as_ref().map_or(0,|m|m.skipped),m.as_ref().and_then(|m|m.digest.as_deref())]).map_err(err)?;
+        if found_without_measurement {
+            tx.execute("UPDATE manual_cleanups SET reappeared_at=? WHERE client_id=? AND reappeared_at IS NULL
+                AND folder_id=(SELECT id FROM storage_paths WHERE client_id=? AND relative=? COLLATE NOCASE)",
+                params![time,client,client,p]).map_err(err)?;
+        }
     }
     checkpoint(cancel)?;
     tx.commit().map_err(err)

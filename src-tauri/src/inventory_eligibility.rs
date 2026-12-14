@@ -1,6 +1,8 @@
 use super::Row;
 
-pub(super) fn evaluate(row: &Row, shared: bool) -> &'static str {
+pub(super) const LOCAL_CHANGES: &str = "Cambios locales posteriores o simultáneos a la verificación.";
+
+pub(super) fn structural_block(row: &Row, shared: bool) -> &'static str {
     if row.retired.is_some() {
         return "Retirada intencional registrada.";
     }
@@ -9,21 +11,6 @@ pub(super) fn evaluate(row: &Row, shared: bool) -> &'static str {
     }
     if row.kind == "Fecha" {
         return "Contenedor de fecha. Evalúa sus encargos por separado.";
-    }
-    if row.state == "Ruta no encontrada" {
-        return "La ruta registrada no se encontró en el último análisis.";
-    }
-    if row.state == "Inaccesible" {
-        return "No se pudo acceder a la carpeta en el último análisis.";
-    }
-    if row.state == "Parcial" {
-        return "La medición quedó incompleta. Consulta los elementos omitidos y repite el análisis.";
-    }
-    if row.state != "Disponible" {
-        return "Disponibilidad o medición sin confirmar.";
-    }
-    if !row.risk.is_empty() || row.skipped > 0 {
-        return "Análisis incompleto o inestable.";
     }
     if row.claims.is_empty() {
         return "Carpeta sin encargo vinculado.";
@@ -40,6 +27,24 @@ pub(super) fn evaluate(row: &Row, shared: bool) -> &'static str {
     if c.lifecycle == "removed" {
         return "Registro en papelera. Requiere revisión.";
     }
+    ""
+}
+
+pub(super) fn evaluate(row: &Row, structural: &'static str) -> &'static str {
+    match row.state.as_str() {
+        "Ruta no encontrada" => return "La ruta registrada no se encontró en el último análisis.",
+        "Inaccesible" => return "No se pudo acceder a la carpeta en el último análisis.",
+        "Parcial" => return "La medición quedó incompleta. Consulta los elementos omitidos y repite el análisis.",
+        "Disponible" => (),
+        _ => return "Disponibilidad o medición sin confirmar.",
+    }
+    if !row.risk.is_empty() || row.skipped > 0 {
+        return "Análisis incompleto o inestable.";
+    }
+    if !structural.is_empty() {
+        return structural;
+    }
+    let c = row.claims.iter().find(|c| c.revision == c.current).unwrap();
     if c.retention != "review" {
         return "La política de conservación bloquea la candidatura.";
     }
@@ -63,8 +68,24 @@ pub(super) fn evaluate(row: &Row, shared: bool) -> &'static str {
     {
         return "Repetir el análisis después de verificar la entrega.";
     }
-    if row.newest.is_none_or(|t| t >= verified) {
-        return "Cambios locales posteriores o simultáneos a la verificación.";
+    match row.newest {
+        None => "Evidencia insuficiente sobre la fecha de modificación. Repite el análisis.",
+        Some(t) if t >= verified => LOCAL_CHANGES,
+        _ => "",
     }
-    ""
+}
+
+pub(super) fn can_confirm_removal(row: &Row, structural: &str) -> bool {
+    if row.state != "Ruta no encontrada" || !structural.is_empty() || row.cleaned_at.is_some() || row.claims.len() != 1 {
+        return false;
+    }
+    let c = &row.claims[0];
+    matches!(c.retention.as_str(), "review" | "unspecified")
+        && match c.rule.as_str() {
+            "verified" => c.delivery == "verified" && !c.unverified
+                && c.verified.is_some_and(|t| t <= chrono::Utc::now().timestamp_millis()),
+            "delivered" => c.delivery != "none",
+            "production" => true,
+            _ => false,
+        }
 }

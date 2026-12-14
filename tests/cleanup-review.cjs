@@ -37,6 +37,15 @@ function fixture() {
   const control = {
     calls, holdAssessment: false, holdScan: false, releaseAssessment: null, releaseScan: null,
     folderAbsent: false,
+    nativeObservation: false,
+    enableAuthorization() {
+      Object.assign(rows.find(row => row.id === 14), {
+        eligible: false, can_authorize: true, has_evidence: true, reason: "Cambios locales acreditados.",
+      });
+    },
+    requireAuthorizationForArchivedJob() {
+      Object.assign(rows[0], { eligible: false, can_authorize: true, reason: "Cambios locales acreditados." });
+    },
     addCandidates() {
       for (let i = 1; i <= 105; i++) {
         const name = "Lote visible " + String(i).padStart(3, "0");
@@ -109,9 +118,24 @@ function fixture() {
             row.state = "Ruta no encontrada";
             row.eligible = false;
             row.has_evidence = false;
-            return { id: row.id, stale: true, status: "Carpeta ausente", detail: "Se conserva su vínculo histórico." };
+            row.can_confirm_removal = true;
+            return { id: row.id, stale: true, status: "Carpeta ausente", detail: "Se conserva su vínculo histórico.",
+              observed_at: control.nativeObservation ? row.checked : undefined };
           }
           return { id: row.id, status: action === "open" ? "Apertura solicitada" : "Carpeta disponible", detail: "" };
+        }
+        case "cleanup_decision": {
+          const row = rows.find(row => row.id === args.folder);
+          if (args.client !== 1 || row?.checked !== args.checked) throw Error("Decisión ficticia desactualizada");
+          if (args.decision === "authorize" && row.can_authorize) {
+            Object.assign(row, { eligible: true, can_authorize: false, authorization_active: true });
+          } else if (args.decision === "confirm_removal" && row.can_confirm_removal) {
+            Object.assign(row, { cleaned_at: row.checked, state: "Limpiada", can_confirm_removal: false, eligible: false });
+            jobs.find(job => job.id === row.claims[0].job).availability = "cleaned";
+          } else {
+            throw Error("Decisión ficticia incompatible");
+          }
+          return;
         }
         case "cleanup_review": {
           const outcomes = [];
@@ -203,10 +227,17 @@ async function exercise() {
 
   try {
     await click("Archivados");
+    state.requireAuthorizationForArchivedJob();
     await click("Cartel archivado");
+    const header = document.querySelector("main.jobDetail");
+    await click("Autorizar limpieza", header);
+    const confirmation = await wait(() => find("dialog[open]", "¿Autorizar limpieza de esta carpeta?"), "diálogo compartido");
+    await click("Autorizar limpieza", confirmation);
+    await wait(() => !find("dialog[open]", "¿Autorizar limpieza") && !find("button", "Autorizar limpieza", header), "autorización resuelta");
+    const priorDecisions = state.calls.filter(call => call.cmd === "cleanup_decision").length;
     await click("Archivos", document.querySelector("main.jobDetail"));
     await wait(() => find(".jobDetail", "Candidato para limpieza"), "dictamen visible sin desplegar la revisión");
-    assert(state.calls.filter(call => call.cmd === "storage_assessment").length === 1 &&
+    assert(state.calls.filter(call => call.cmd === "storage_assessment").length === 2 &&
       !operations().length && !local().length && !dialog(), "Consultar el dictamen inició una revisión");
     await click("Revisar archivos");
     await click("Diagnóstico de carpeta", document, "summary");
@@ -379,9 +410,44 @@ async function exercise() {
     await wait(() => !preview() && find(".inventoryRow", "Ausencia detectada"), "retiro confirmado fuera de la selección");
     assert(local().filter(call => call.action === "open").length === 4, "Se realizaron aperturas no solicitadas");
 
+    state.enableAuthorization();
+    state.nativeObservation = true;
+    filter("authorization");
+    search("Etiqueta sin huella");
+    await click("Actualizar evaluación");
+    const authorization = (await folderControl("Etiqueta sin huella")).summary;
+    if (!authorization.parentElement.open) authorization.click();
+    await click("Autorizar limpieza", authorization.parentElement);
+    const decisionDialog = () => document.querySelector("dialog[open]");
+    await click("Cancelar", decisionDialog());
+    assert(state.calls.filter(call => call.cmd === "cleanup_decision").length === priorDecisions, "Cancelar registró una autorización");
+    await click("Autorizar limpieza", authorization.parentElement);
+    await click("Autorizar limpieza", decisionDialog());
+    filter("eligible");
+    const authorized = (await folderControl("Etiqueta sin huella")).summary;
+    if (!authorized.parentElement.open) authorized.click();
+    await click("Revisar carpeta", authorized.parentElement);
+    await click("Abrir en Explorador", dialog());
+    await click("Finalizar limpieza", dialog());
+    await click("Confirmar retirada manual", dialog());
+    await wait(() => find(".cleanupDialog", "Archivos locales limpiados"), "confirmación tras comprobación nativa simulada");
+    await click("Finalizar", dialog());
+    filter("blocked");
+    assert(!find(".inventoryRow summary", "Etiqueta sin huella"), "Una carpeta limpiada siguió bloqueada");
+    filter("cleaned");
+    await wait(() => find(".inventoryRow summary", "Archivos locales limpiados"), "filtro de carpetas limpiadas");
+    filter("all");
+    search("Cartel archivado");
+    const historical = (await folderControl("Cartel archivado")).summary;
+    if (!historical.parentElement.open) historical.click();
+    await click("Confirmar limpieza anterior", historical.parentElement);
+    await click("Confirmar limpieza anterior", decisionDialog());
+    await wait(() => find(".inventoryRow summary", "Archivos locales limpiados"), "regularización visible");
+
     await click("Encargos");
-    await click("Cartel archivado");
     state.holdAssessment = true;
+    await click("Cartel archivado");
+    await wait(() => !find(".jobDetail button", "Abrir carpeta local"), "acción de apertura suprimida");
     await click("Archivos", document.querySelector("main.jobDetail"));
     await click("Revisar archivos");
     await wait(() => state.releaseAssessment, "consulta pendiente del primer cliente");

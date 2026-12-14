@@ -76,7 +76,7 @@ test("la disponibilidad, conservación y verificación se derivan de forma indep
   assert.equal(context.retention, "conflict");
   assert.deepEqual(context.local, { kind: "unknown", warning: true });
   assert.deepEqual(deriveJobContext({ ...sample, availability: "missing" }).local, { kind: "missing", warning: true });
-  assert.deepEqual(deriveJobContext({ ...job, close_rule: "production", availability: "missing" }).local, { kind: "missing", warning: false });
+  assert.deepEqual(deriveJobContext({ ...job, close_rule: "production", availability: "missing" }).local, { kind: "missing", warning: true });
   assert.deepEqual(deriveJobContext({ ...job, availability: "available" }).local, { kind: "available", warning: false });
   assert.deepEqual(deriveJobContext({ ...job, availability: "unchecked" }).local, { kind: "unchecked", warning: false });
   assert.equal(deriveJobContext({ ...job, retention: "protect" }).retention, "protect");
@@ -84,6 +84,13 @@ test("la disponibilidad, conservación y verificación se derivan de forma indep
   for (const retention of ["unspecified", "keep"]) {
     assert.equal(deriveJobContext({ ...job, retention }).retention, null);
   }
+});
+
+test("la limpieza confirmada conserva el cierre y suprime la indicación de limpieza futura", () => {
+  const context = deriveJobContext({ ...job, close_rule: "production", retention: "review", availability: "cleaned" });
+  assert.equal(context.situation, "closed");
+  assert.deepEqual(context.local, { kind: "cleaned", warning: false });
+  assert.equal(context.retention, null);
 });
 
 test("una carpeta sin asignar conserva el diagnóstico de creación", () => {

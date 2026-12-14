@@ -198,7 +198,8 @@ pub fn availability(arena: &Path, parts: &[&str]) -> &'static str {
     availability_from(Dir::open(arena, 1).map(|dir| vec![dir]), parts)
 }
 
-pub(crate) fn availability_from(initial: io::Result<Vec<Dir>>, parts: &[&str]) -> &'static str {
+#[cfg(test)]
+fn availability_from(initial: io::Result<Vec<Dir>>, parts: &[&str]) -> &'static str {
     let probe = || -> io::Result<()> {
         let mut pins = initial?;
         for part in parts {

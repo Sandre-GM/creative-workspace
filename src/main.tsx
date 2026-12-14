@@ -189,7 +189,7 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan, lab
     refresh()
       .catch((e) => setError(String(e)))
       .finally(() => setLoading(false));
-  }, [client.id]);
+  }, [client.id, observation]);
   async function refreshAfterChange() {
     try {
       await refresh();

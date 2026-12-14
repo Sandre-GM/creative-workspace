@@ -185,7 +185,7 @@ async fn scan_job(app: tauri::AppHandle, client: i64, job: i64) -> Result<Size> 
 #[tauri::command]
 async fn open_job(lab: State<'_, Lab>, client: i64, job: i64) -> Result<()> {
     delivery::require_job(&store::connect(&lab.db)?, client, job)?;
-    let paths = lab.folders(job)?;
+    let paths = lab.folders(job).map_err(|e| format!("Comprueba la disponibilidad de la carpeta registrada. {e}"))?;
     let windows = std::env::var_os("SystemRoot").ok_or("Falta SystemRoot")?;
     Command::new(PathBuf::from(windows).join("explorer.exe"))
         .arg(&paths.last().ok_or("Falta la carpeta vinculada.")?.path)
@@ -219,11 +219,16 @@ async fn initialize(app: tauri::AppHandle, action: String) -> Result<String> {
         }
         let guard = Dir::pin_app_data(&base)?;
         let existing = upgrade::database_exists(&base.join(upgrade::ACTIVE))?;
-        let mut source = None;
-        if !existing {
-            if environment == Environment::Laboratory {
-                source = upgrade::legacy(&base)?;
-            }
+        let previous = base.join(upgrade::PREVIOUS);
+        let migrate_previous = !existing && upgrade::database_exists(&previous)?;
+        let mut source = if migrate_previous {
+            Some(previous)
+        } else if !existing && environment == Environment::Laboratory {
+            upgrade::legacy(&base)?
+        } else {
+            None
+        };
+        if !existing && !migrate_previous {
             let choice = if source.is_some() { "legacy" } else { "new" };
             match action.as_str() {
                 "probe" => return Ok(choice.into()),
@@ -281,19 +286,7 @@ async fn check_folder(lab: State<'_, Lab>, client: i64, job: i64) -> Result<()> 
     inspect_folder(&lab, client, job)
 }
 fn inspect_folder(lab: &Lab, client: i64, job: i64) -> Result<()> {
-    let db = store::connect(&lab.db)?;
-    delivery::require_job(&db, client, job)?;
-    let (root, day, folder, _) = store::location(&db, job)?;
-    let state = folder
-        .as_ref()
-        .map(|f| lab.client_availability(&root, &[&day, f]))
-        .unwrap_or("unlinked");
-    db.execute(
-        "UPDATE jobs SET availability=?,checked_at=? WHERE client_id=? AND id=?",
-        rusqlite::params![state, chrono::Utc::now().to_rfc3339(), client, job],
-    )
-    .map_err(store::err)?;
-    Ok(())
+    inventory::check_original(lab, client, job)
 }
 
 struct OperationalDataGuard { _pin: Dir }
@@ -374,6 +367,7 @@ fn main() {
             inventory::cleanup::storage_summary,
             inventory::cleanup::cleanup_review,
             inventory::cleanup::cleanup_local_folder,
+            inventory::cleanup::cleanup_decision,
             #[cfg(feature = "laboratory")] inventory::cleanup::open_recycle_bin,
             #[cfg(feature = "laboratory")] inventory::recycle_lab::launch_lab,
             #[cfg(feature = "laboratory")] inventory::recycle_lab::supervised::supervised_lab,

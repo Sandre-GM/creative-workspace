@@ -82,14 +82,13 @@ pub(super) fn audit_folder(
     if !row.eligible {
         return Err(row.reason.clone());
     }
-    let digest: Option<String> = db
-        .query_row(
-            "SELECT digest FROM storage_paths WHERE client_id=? AND id=?",
-            params![client, row.id],
-            |r| r.get(0),
-        )
-        .map_err(err)?;
-    let digest = digest.ok_or("Falta una huella de contenido. Repite el análisis.")?;
+    audit_evidence(lab, db, client, row, roots)
+}
+
+fn audit_evidence(
+    lab: &Lab, db: &Connection, client: i64, row: &Row, roots: &storage_scan::SyncRoots,
+) -> Result<()> {
+    let digest = row.digest.as_deref().ok_or("Falta una huella de contenido. Repite el análisis.")?;
     let measurement = observe(
         lab,
         &root(db, client)?,
@@ -101,7 +100,11 @@ pub(super) fn audit_folder(
     if measurement.skipped != 0 || !measurement.risk.is_empty() {
         return Err(format!("Lectura incompleta. {}", measurement.risk));
     }
-    if measurement.digest.as_ref() != Some(&digest) {
+    if measurement.digest.as_deref() != Some(digest) {
+        db.execute(
+            "UPDATE cleanup_authorizations SET invalidated_at=? WHERE client_id=? AND folder_id=? AND invalidated_at IS NULL",
+            params![chrono::Utc::now().to_rfc3339(), client, row.id],
+        ).map_err(err)?;
         return Err("El contenido o su identidad cambió. Repite el análisis.".into());
     }
     Ok(())
@@ -188,6 +191,8 @@ pub struct Outcome {
     detail: String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     stale: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    observed_at: Option<String>,
 }
 
 #[derive(Clone, Copy, serde::Deserialize)]
@@ -233,32 +238,13 @@ fn local_folder(
     }
     let client_root = root(&tx, client)?;
     let relative = relative(&row.path)?;
-    let digest: Option<String> = tx
-        .query_row(
-            "SELECT digest FROM storage_paths WHERE client_id=? AND id=?",
-            params![client, row.id],
-            |r| r.get(0),
-        )
-        .map_err(err)?;
+    let digest = &row.digest;
 
     let inspected = sync_roots().and_then(|roots| {
-        let pins = match inventory_pins(lab, &client_root, &relative, &roots) {
-            Ok(pins) => pins,
-            Err(error) => {
-                // A missing client root is an unavailable location. Confirm the
-                // client root before classifying a missing path within it.
-                let held = lab.client_pins(&client_root)?;
-                let base = held.last().ok_or("Falta la carpeta del cliente.")?;
-                storage_scan::safe_ancestors(&base.path, &roots)?;
-                storage_scan::check_markers(&base.path)?;
-                let parts: Vec<_> = relative.split('\\').collect();
-                return if lab.client_availability(&client_root, &parts) == "missing" {
-                    Ok(None)
-                } else {
-                    Err(error)
-                };
-            }
-        };
+        let (pins, present) = probe_inventory_path(lab, &client_root, &relative, &roots)?;
+        if !present {
+            return Ok(None);
+        }
         let dir = pins.last().unwrap();
         let cancel = AtomicBool::new(false);
         let m = if digest.is_some() {
@@ -272,7 +258,7 @@ fn local_folder(
         Ok(Some((pins, m)))
     });
     let (state, status, detail) = match inspected {
-        Ok(Some((_, m))) if digest.is_some() && m.digest != digest
+        Ok(Some((_, m))) if digest.is_some() && m.digest != *digest
             || row.newest.is_some_and(|newest| m.newest != newest)
             || row.bytes.is_some_and(|bytes| m.bytes != bytes)
             || row.files.is_some_and(|files| m.files != files) => (
@@ -288,7 +274,7 @@ fn local_folder(
                 }
                 LocalAction::Check => ("Carpeta disponible", "Se pudo consultar la carpeta registrada."),
             };
-            return Ok(Outcome { id: row.id, status: status.into(), detail: detail.into(), stale: false });
+            return Ok(Outcome { id: row.id, status: status.into(), detail: detail.into(), stale: false, observed_at: None });
         }
         Ok(None) => (
             "Ruta no encontrada",
@@ -297,10 +283,11 @@ fn local_folder(
         ),
         Err(error) => ("Inaccesible", "Estado desconocido o inaccesible", error),
     };
+    let checked = chrono::Utc::now().to_rfc3339();
     tx.execute(
         "UPDATE storage_paths SET checked=?,state=?,risk=?,digest=NULL WHERE client_id=? AND id=?",
         params![
-            chrono::Utc::now().to_rfc3339(),
+            checked,
             state,
             detail,
             client,
@@ -314,7 +301,82 @@ fn local_folder(
         status: status.into(),
         detail,
         stale: true,
+        observed_at: (status == "Carpeta ausente" && matches!(action, LocalAction::Check)).then_some(checked),
     })
+}
+
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    Authorize,
+    ConfirmRemoval,
+}
+
+fn decide(
+    lab: &Lab, client: i64, folder: i64, checked: &str, decision: Decision,
+    sync_roots: impl FnOnce() -> Result<storage_scan::SyncRoots>,
+) -> Result<()> {
+    let _guard = lab.scan.try_lock().map_err(|_| "Hay otra operación en curso.")?;
+    let mut db = store::connect(&lab.db)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(err)?;
+    let row = list(&tx, client)?.into_iter().find(|row| row.id == folder)
+        .ok_or("Carpeta ajena o desconocida.")?;
+    if row.checked != checked {
+        return Err("La observación cambió. Actualiza la evaluación y vuelve a confirmar.".into());
+    }
+    let now = chrono::Utc::now().to_rfc3339();
+    let mut absence_pins = None;
+    match decision {
+        Decision::Authorize if row.can_authorize => {
+            audit_evidence(lab, &tx, client, &row, &sync_roots()?)?;
+            let c = &row.claims[0];
+            tx.execute("UPDATE cleanup_authorizations SET invalidated_at=? WHERE client_id=? AND folder_id=? AND invalidated_at IS NULL",
+                params![now,client,folder]).map_err(err)?;
+            tx.execute("INSERT INTO cleanup_authorizations(client_id,folder_id,job_id,revision_id,delivery_id,digest,verified_at,authorized_at)
+                 VALUES(?,?,?,?,?,?,?,?)",
+                params![client,folder,c.job,c.revision,c.verification_delivery,row.digest,c.verified,now]).map_err(err)?;
+            record_decision(&tx, client, &row, &now, "Limpieza autorizada",
+                "Autorización manual específica para los cambios locales observados.")?;
+        }
+        Decision::ConfirmRemoval if row.can_confirm_removal => {
+            let (pins, present) =
+                probe_inventory_path(lab, &root(&tx, client)?, &row.path, &sync_roots()?)?;
+            if present {
+                return Err("La carpeta está disponible. Actualiza el análisis.".into());
+            }
+            absence_pins = Some(pins);
+            let c = &row.claims[0];
+            tx.execute("INSERT INTO manual_cleanups(client_id,folder_id,job_id,revision_id,confirmed_at)
+                 VALUES(?,?,?,?,?)", params![client,folder,c.job,c.revision,now]).map_err(err)?;
+            tx.execute("UPDATE storage_paths SET checked=?,risk='',digest=NULL WHERE client_id=? AND id=?",
+                params![now,client,folder]).map_err(err)?;
+            record_decision(&tx, client, &row, &now, "Limpieza manual confirmada",
+                "El usuario confirmó la retirada y se comprobó la ausencia local.")?;
+        }
+        Decision::Authorize if row.authorization_active => return Ok(()),
+        Decision::ConfirmRemoval if row.cleaned_at.is_some() => return Ok(()),
+        _ => return Err("La evaluación actual impide confirmar esta decisión.".into()),
+    }
+    tx.commit().map_err(err)?;
+    drop(absence_pins);
+    Ok(())
+}
+
+fn record_decision(
+    db: &Connection, client: i64, row: &Row, now: &str, result: &str, detail: &str,
+) -> Result<()> {
+    db.execute("INSERT INTO cleanup_history(client_id,folder_id,path,job_id,started,result,detail)
+        VALUES(?,?,?,?,?,?,?)",params![client,row.id,row.path,row.claims[0].job,now,result,detail]).map_err(err)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn cleanup_decision(
+    app: tauri::AppHandle, client: i64, folder: i64, checked: String, decision: Decision,
+) -> Result<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        decide(&app.state::<Lab>(), client, folder, &checked, decision, storage_scan::SyncRoots::read)
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -425,6 +487,7 @@ fn review(
                     status: "Selección desactualizada".into(),
                     detail: "Actualiza la evaluación y confirma de nuevo la selección.".into(),
                     stale: true,
+                    observed_at: None,
                 });
                 continue;
             }
@@ -485,6 +548,7 @@ fn review(
             status,
             detail,
             stale: false,
+            observed_at: None,
         });
     }
     Ok(messages)
@@ -518,6 +582,140 @@ pub fn open_recycle_bin() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn decision_fixture(lab: &Lab, client: i64, name: &str) -> (i64, PathBuf) {
+        let db = store::connect(&lab.db).unwrap();
+        let job = store::insert_job(&db, client, "11-20-26", name, true).unwrap();
+        lab.provision(job).unwrap();
+        let path = lab.folders(job).unwrap().last().unwrap().path.clone();
+        fs::write(path.join("pieza.bin"), b"material ficticio").unwrap();
+        super::super::tests::verified(&db, client, job);
+        (job, path)
+    }
+
+    fn decision_scan(lab: &Lab, client: i64) {
+        scan_with_roots(lab, client, &AtomicBool::new(false), &storage_scan::SyncRoots::default(), None).unwrap();
+    }
+
+    fn decision_row(lab: &Lab, client: i64, job: i64) -> Row {
+        list(&store::connect(&lab.db).unwrap(), client).unwrap().into_iter()
+            .find(|row| row.claims.iter().any(|claim| claim.job == job && claim.revision.is_none())).unwrap()
+    }
+
+    fn apply_decision(lab: &Lab, client: i64, row: &Row, decision: Decision) -> Result<()> {
+        decide(lab, client, row.id, &row.checked, decision, || Ok(storage_scan::SyncRoots::default()))
+    }
+
+    #[test]
+    fn authorization_survives_reopen_and_identical_scan_but_not_later_changes() {
+        let (_tmp, lab, client) = crate::tests::fixture();
+        let (job, path) = decision_fixture(&lab, client, "Cartel");
+        let db = store::connect(&lab.db).unwrap();
+        let verification = || db.query_row("SELECT verified_at FROM verifications", [], |r| r.get::<_, String>(0)).unwrap();
+        let original_verification = verification();
+        decision_scan(&lab, client);
+        let original = decision_row(&lab, client, job);
+        assert!(original.eligible && !original.can_authorize);
+        fs::write(path.join("pieza.bin"), b"material actualizado").unwrap();
+        decision_scan(&lab, client);
+        let changed = decision_row(&lab, client, job);
+        assert!(!changed.eligible && changed.can_authorize);
+        assert!(apply_decision(&lab, client, &original, Decision::Authorize).is_err());
+        assert!(apply_decision(&lab, client + 1, &changed, Decision::Authorize).is_err());
+        assert_eq!(db.query_row("SELECT count(*) FROM cleanup_authorizations", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        apply_decision(&lab, client, &changed, Decision::Authorize).unwrap();
+        let reopened = decision_row(&lab, client, job);
+        assert!(reopened.eligible && reopened.authorization_active);
+        decision_scan(&lab, client);
+        assert!(decision_row(&lab, client, job).authorization_active);
+        fs::write(path.join("pieza.bin"), b"actualizacion posterior").unwrap();
+        decision_scan(&lab, client);
+        let changed_again = decision_row(&lab, client, job);
+        assert!(!changed_again.eligible && changed_again.can_authorize);
+        assert_eq!(verification(), original_verification);
+        assert_eq!(db.query_row("SELECT count(*) FROM deliveries", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+    }
+
+    #[test]
+    fn authorization_checks_identity_security_and_current_cycle() {
+        let (_tmp, lab, client) = crate::tests::fixture();
+        let (job, path) = decision_fixture(&lab, client, "Cartel");
+        let db = store::connect(&lab.db).unwrap();
+        fs::write(path.join("pieza.bin"), b"alterado").unwrap();
+        decision_scan(&lab, client);
+        let row = decision_row(&lab, client, job);
+        db.execute("UPDATE storage_paths SET newest=NULL WHERE id=?", [row.id]).unwrap();
+        let insufficient = decision_row(&lab, client, job);
+        assert!(!insufficient.can_authorize && insufficient.reason.contains("Evidencia insuficiente"));
+        decision_scan(&lab, client);
+        let row = decision_row(&lab, client, job);
+        db.execute("UPDATE storage_paths SET permanent=1 WHERE id=?", [row.id]).unwrap();
+        assert!(apply_decision(&lab, client, &row, Decision::Authorize).is_err());
+        db.execute("UPDATE storage_paths SET permanent=0 WHERE id=?", [row.id]).unwrap();
+        let pending = store::insert_job(&db, client, "11-20-26", "Pendiente", false).unwrap();
+        db.execute("INSERT INTO revisions(client_id,job_id,title,created,relative_folder) VALUES (?,?,'Dependencia ficticia','2026-01-02',?)",
+            params![client,pending,row.path]).unwrap();
+        assert!(apply_decision(&lab, client, &row, Decision::Authorize).is_err());
+        db.execute("DELETE FROM revisions WHERE job_id=?", [pending]).unwrap();
+        apply_decision(&lab, client, &row, Decision::Authorize).unwrap();
+        fs::rename(&path, path.with_file_name("otra identidad")).unwrap();
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("pieza.bin"), b"alterado").unwrap();
+        decision_scan(&lab, client);
+        let replacement = decision_row(&lab, client, job);
+        assert!(!replacement.authorization_active && replacement.can_authorize);
+        apply_decision(&lab, client, &replacement, Decision::Authorize).unwrap();
+        db.execute("INSERT INTO revisions(client_id,job_id,title,created) VALUES (?,?,'Revisión','2026-01-02')", params![client,job]).unwrap();
+        assert!(!decision_row(&lab, client, job).eligible);
+    }
+
+    #[test]
+    fn manual_removal_requires_native_absence_and_reappearance_preserves_history() {
+        let (_tmp, lab, client) = crate::tests::fixture();
+        let (job, path) = decision_fixture(&lab, client, "Cartel");
+        let db = store::connect(&lab.db).unwrap();
+        decision_scan(&lab, client);
+        let row = decision_row(&lab, client, job);
+        let roots = || Ok(storage_scan::SyncRoots::default());
+        local_folder(&lab, client, contextual(&row, job), LocalAction::Open, roots, |_| Ok(())).unwrap();
+        let saved = path.with_file_name("apartada");
+        fs::rename(&path, &saved).unwrap();
+        let observed = local_folder(&lab, client, contextual(&row, job), LocalAction::Check, roots, |_| unreachable!()).unwrap();
+        let absent = decision_row(&lab, client, job);
+        assert_eq!(observed.observed_at.as_deref(), Some(absent.checked.as_str()));
+        assert_eq!(absent.state, "Ruta no encontrada");
+        assert!(absent.cleaned_at.is_none() && absent.can_confirm_removal);
+        let client_root = lab.arena.join("Demo");
+        let inaccessible = lab.arena.join("Desconectado");
+        fs::rename(&client_root, &inaccessible).unwrap();
+        assert!(apply_decision(&lab, client, &absent, Decision::ConfirmRemoval).is_err());
+        fs::rename(&inaccessible, &client_root).unwrap();
+        crate::storage_validation::fixture_junction(&path, &saved).unwrap();
+        assert!(apply_decision(&lab, client, &absent, Decision::ConfirmRemoval).is_err());
+        fs::remove_dir(&path).unwrap(); // Remove only the synthetic junction.
+        apply_decision(&lab, client, &absent, Decision::ConfirmRemoval).unwrap();
+        decision_scan(&lab, client);
+        let cleaned = decision_row(&lab, client, job);
+        assert_eq!(cleaned.state, "Limpiada");
+        assert_eq!(cleaned.bytes, row.bytes);
+        assert!(!cleaned.eligible);
+        let jobs = store::jobs(&db, client).unwrap();
+        assert_eq!(jobs[0].availability, "cleaned");
+        assert_eq!(jobs[0].production, "finished");
+        assert_eq!(jobs[0].delivery, "verified");
+        assert!(!crate::delivery::detail(&lab, client, job).unwrap().accessible);
+        assert_eq!(folder_history(&db, client, job, row.id).unwrap()[0].result, "Limpieza manual confirmada");
+        fs::rename(&saved, &path).unwrap();
+        decision_scan(&lab, client);
+        assert!(decision_row(&lab, client, job).cleaned_at.is_none());
+        assert_eq!(store::jobs(&db, client).unwrap()[0].availability, "available");
+        fs::rename(&path, &saved).unwrap();
+        decision_scan(&lab, client);
+        let absent_again = decision_row(&lab, client, job);
+        assert!(absent_again.can_confirm_removal && absent_again.cleaned_at.is_none());
+        apply_decision(&lab, client, &absent_again, Decision::ConfirmRemoval).unwrap();
+        assert_eq!(db.query_row("SELECT count(*) FROM manual_cleanups", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+    }
 
     fn contextual(row: &Row, job: i64) -> Selection {
         Selection {
@@ -729,7 +927,7 @@ mod tests {
         assert_eq!(
             db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            12
+            store::SCHEMA_VERSION
         );
     }
 

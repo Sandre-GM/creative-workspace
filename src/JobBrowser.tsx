@@ -319,11 +319,17 @@ export function JobBrowser({
                     #{j.id} · {j.day}
                     {j.priority && <> · <strong>P{j.priority}</strong></>}
                   </p>
+                  {compact && <>
+                    <JobLocalContext local={context.local} />
+                    <JobContextNotices context={context} />
+                  </>}
                 </div>
                 <JobCurrentDelivery delivery={context.delivery} />
                 <JobSituation context={context} illustrated />
-                <JobLocalContext local={context.local} />
-                <JobContextNotices context={context} />
+                {!compact && <>
+                  <JobLocalContext local={context.local} />
+                  <JobContextNotices context={context} />
+                </>}
               </div>
               <div className="jobactions flex flex-wrap items-center gap-2">
                 {j.lifecycle !== "current" && (

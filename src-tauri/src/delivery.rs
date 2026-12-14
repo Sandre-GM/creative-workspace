@@ -42,6 +42,7 @@ pub struct Revision {
     pub folder: Option<String>,
     pub scope: Option<i64>,
     pub accessible: bool,
+    pub availability: Option<String>,
 }
 #[derive(Serialize)]
 pub struct Detail {
@@ -187,21 +188,34 @@ pub fn detail(lab: &Lab, client: i64, job: i64) -> Result<Detail> {
     let tx = db.transaction().map_err(err)?;
     let policy=tx.query_row("SELECT finished,keep_local,protected,review_cleanup FROM jobs WHERE client_id=? AND id=?",params![client,job],|r|Ok(Policy{finished:r.get(0)?,keep_local:r.get(1)?,protected:r.get(2)?,review_cleanup:r.get(3)?})).map_err(err)?;
     let (root, day, folder, _) = crate::store::location(&tx, job)?;
-    let original = folder.map(|f| format!("{root}/{day}/{f}"));
-    let accessible = original.is_some() && lab.folders(job).is_ok();
-    let mut q=tx.prepare("SELECT id,title,created,relative_folder,scope_id FROM revisions WHERE client_id=? AND job_id=? ORDER BY id DESC").map_err(err)?;
+    let original = folder.as_ref().map(|f| format!("{root}/{day}/{f}"));
+    let available: Option<String> = tx.query_row(
+        "SELECT availability FROM storage_availability WHERE client_id=? AND relative=? COLLATE NOCASE",
+        params![client, folder.as_ref().map(|f| format!("{day}\\{f}"))], |r| r.get(0),
+    ).optional().map_err(err)?;
+    let accessible = available.as_deref().map_or_else(
+        || original.is_some() && lab.folders(job).is_ok(),
+        |state| state == "available",
+    );
+    let mut q=tx.prepare("SELECT r.id,r.title,r.created,r.relative_folder,r.scope_id,a.availability
+        FROM revisions r LEFT JOIN storage_availability a ON a.client_id=r.client_id
+        AND a.relative=replace(r.relative_folder,'/',char(92)) COLLATE NOCASE
+        WHERE r.client_id=? AND r.job_id=? ORDER BY r.id DESC").map_err(err)?;
     let revisions = q
         .query_map(params![client, job], |r| {
             let folder: Option<String> = r.get(3)?;
-            let available = folder.as_ref().map_or(accessible, |f| {
-                crate::recovery::pins(lab, &root, std::path::Path::new(f)).is_ok()
-            });
+            let observed: Option<String> = r.get(5)?;
+            let available = observed.as_deref().map_or_else(
+                || folder.as_ref().map_or(accessible, |f| crate::recovery::pins(lab, &root, std::path::Path::new(f)).is_ok()),
+                |state| state == "available",
+            );
             Ok(Revision {
                 id: r.get(0)?,
                 title: r.get(1)?,
                 created: r.get(2)?,
                 folder,
                 accessible: available,
+                availability: observed,
                 scope: r.get(4)?,
             })
         })

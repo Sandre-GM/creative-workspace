@@ -101,6 +101,14 @@ La investigación de selección nativa acreditó la resolución exacta de un ele
 
 G3-B2/B3 conserva el diario simulado con persistencia durable y reconciliación tras interrupciones. Si se retoma la asistencia nativa, una futura migración deberá distinguir sus registros de los simulados. El reciclaje directo, las operaciones múltiples, los permisos específicos y la restauración acreditable quedan como líneas de investigación. [Diario de asistencia](poc-0.5-g3-b2-b3.md)
 
-## Backlog post-MVP
+## SQLite v13 y limpieza manual
 
-- **Notificaciones flotantes transversales.** Las confirmaciones breves desaparecen automáticamente y admiten cierre manual. El sistema anuncia los mensajes a tecnologías de asistencia sin desplazar el foco y permite cerrar con teclado mediante un control con nombre accesible. Las incidencias relevantes permanecen disponibles hasta que se resuelvan o se cierren expresamente.
+En el código del Hito B, `cleanup_authorizations` registra la autorización específica por cliente, carpeta, encargo, ciclo y entrega verificada. El evaluador solo admite la autorización para cambios locales acreditados con huella de contenido e identidad. El backend coteja de nuevo la evidencia al confirmar y al preparar la apertura de limpieza. Una observación incompatible invalida la autorización y los cambios de ciclo o verificación impiden reutilizarla.
+
+`manual_cleanups` registra la confirmación del usuario y la ausencia bajo una raíz válida. Conserva el evento histórico al detectar que la carpeta reapareció. La vista `storage_availability` deriva el estado físico y permite proyectarlo junto al estado administrativo. El historial de revisión registra ambas decisiones. La métrica de espacio físicamente liberado sigue sin medición.
+
+La activación migra una copia validada del SQLite v12 del mismo perfil a `workspace-v13.sqlite3` y conserva el origen. La sección de Limpieza 1.0 anterior describe el MVP publicado. [Migración, límites y pruebas del Hito B](hito-b-limpieza.md) · [Instalación y recuperación](instalacion.md#sqlite-v13-en-el-código-del-hito-b)
+
+## Evolución post-MVP
+
+El [backlog activo](backlog.md) reúne las incidencias de campo y los requisitos transversales de notificaciones. El [diagnóstico del Hito A](hito-a-diagnostico.md) identifica las piezas que intervienen en la evolución de Limpieza 1.0.
