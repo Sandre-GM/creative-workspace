@@ -258,6 +258,7 @@ pub async fn record_delivery(
     job: i64,
     input: NewDelivery,
 ) -> Result<i64> {
+    let _lease = lab.scan.write(client)?;
     record(&connect(&lab.db)?, client, job, &input)
 }
 #[tauri::command]
@@ -268,6 +269,7 @@ pub async fn verify_delivery(
     id: i64,
     note: String,
 ) -> Result<()> {
+    let _lease = lab.scan.write(client)?;
     verify(&connect(&lab.db)?, client, job, id, &note)
 }
 pub fn registered_url(db: &Connection, client: i64, job: i64, id: i64) -> Result<String> {

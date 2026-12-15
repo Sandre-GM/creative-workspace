@@ -11,7 +11,7 @@ fn lab(base: &Path) -> Lab {
         db: base.join("sample.sqlite3"),
         environment: crate::workspace_roots::Environment::Laboratory,
         arena: base.join("CW-Laboratorio"),
-        scan: Mutex::new(()),
+        scan: Default::default(),
     }
 }
 fn fixture() -> (TempDir, Lab) {

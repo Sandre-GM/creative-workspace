@@ -109,3 +109,7 @@ Para nuevos flujos de captura usa trabajos independientes. Las correcciones dura
 ### Seguridad del laboratorio 0.4.5
 
 Mantén el único origen físico ligado a la sesión generada por Rust. Comprueba las identidades, la copia recuperable, el testigo y el historial al reabrir. Conserva la distinción entre capacidades bloqueadas, pruebas simuladas y resultados nativos. Ejecuta también el recorrido de interfaz con `node tests/ui-smoke.cjs --supervised`. [Protocolo y límites](docs/poc-0.4.5.md).
+
+## Rendimiento
+
+El rendimiento tiene la misma prioridad que la seguridad, la estabilidad y la usabilidad. Antes de modificar almacenamiento, persistencia, arranque o procesamiento masivo, identifica el trabajo costoso y mide con datos sintéticos cuando esté justificado. Evita recorridos repetidos y trabajo bloqueante en la interfaz. Conserva las garantías sobre datos y archivos. Para cambios visuales menores bastan las regresiones pertinentes.

@@ -107,8 +107,16 @@ En el código del Hito B, `cleanup_authorizations` registra la autorización esp
 
 `manual_cleanups` registra la confirmación del usuario y la ausencia bajo una raíz válida. Conserva el evento histórico al detectar que la carpeta reapareció. La vista `storage_availability` deriva el estado físico y permite proyectarlo junto al estado administrativo. El historial de revisión registra ambas decisiones. La métrica de espacio físicamente liberado sigue sin medición.
 
+Desde C.2.2, la preparación comprueba únicamente la carpeta que el usuario solicita abrir. La lectura de evidencia ocurre fuera de una transacción de escritura. Al confirmar una autorización o solicitar la apertura, Rust coteja el contexto de SQLite dentro de una transacción breve y conserva los handles de la ruta. Explorer recibe la ruta ya validada en esa solicitud. Si la carpeta sigue presente al finalizar, se comprueba su contenido para detectar modificaciones desde el análisis. Si está ausente, la comprobación de ruta y la confirmación posterior solo consultan el directorio y sus ancestros. [Mediciones y límites de C.2.2](hito-c-2-2-limpieza.md)
+
 La activación migra una copia validada del SQLite v12 del mismo perfil a `workspace-v13.sqlite3` y conserva el origen. La sección de Limpieza 1.0 anterior describe el MVP publicado. [Migración, límites y pruebas del Hito B](hito-b-limpieza.md) · [Instalación y recuperación](instalacion.md#sqlite-v13-en-el-código-del-hito-b)
+
+## Progreso y consistencia del inventario
+
+El análisis devuelve una instantánea confirmada y comunica el avance por un canal Tauri asociado a cliente y operación. Durante la medición de carpetas cuenta unidades del conjunto descubierto. Las demás etapas son indeterminadas. Rust mantiene una sola ejecución de inventario por proceso y arbitra las mutaciones relevantes por cliente. La escritura y la proyección de resultados se completan en una transacción con un último punto de cancelación antes de confirmar. [Hito C.2](hito-c-2.md)
 
 ## Evolución post-MVP
 
 El [backlog activo](backlog.md) reúne las incidencias de campo y los requisitos transversales de notificaciones. El [diagnóstico del Hito A](hito-a-diagnostico.md) identifica las piezas que intervienen en la evolución de Limpieza 1.0.
+
+El inventario distingue los nombres administrativos nuevos de las entradas existentes observadas bajo directorios fijados por handle. Si la medición de raíz fue parcial, antes de generar SHA-256 comprueba por metadatos si el candidato también lo es. Una medición completa que necesita evidencia mantiene las dos lecturas independientes. Los contadores de actividad corresponden a la unidad actual y la muestra de omisiones relativa al cliente vive en la sesión. La inicialización reutiliza los clientes que leyó al validar la base para preparar el laboratorio. [Decisiones de C.2.1](hito-c-2-1-rendimiento.md)

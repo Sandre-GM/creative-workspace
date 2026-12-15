@@ -126,6 +126,23 @@
   }
 }
 
+@keyframes cw-toast-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.cw-scan-indeterminate { width: 30%; }
+
+@keyframes cw-scan-slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(340%); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cw-toast { animation: cw-toast-enter 150ms ease-out; }
+  .cw-scan-indeterminate { animation: cw-scan-slide 1.6s ease-in-out infinite; }
+}
+
 @layer components {
   .cw-menu {
     position: fixed;

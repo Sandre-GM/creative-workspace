@@ -20,6 +20,15 @@ pub fn name(value: &str) -> Result<&str> {
     component(value)
 }
 pub(crate) fn component(value: &str) -> Result<&str> {
+    if value.trim() != value || value.ends_with('.') {
+        return Err("Quita espacios exteriores o el punto final del nombre.".into());
+    }
+    if let Some(ch) = value.chars().find(|c| c.is_control() || *c == '~') {
+        return Err(format!("Quita el carácter {ch:?} del nombre de carpeta."));
+    }
+    windows_component(value)
+}
+pub(super) fn windows_component(value: &str) -> Result<&str> {
     let stem = value
         .split('.')
         .next()
@@ -42,15 +51,12 @@ pub(crate) fn component(value: &str) -> Result<&str> {
     if value.encode_utf16().count() > 255 {
         return Err("Acorta el nombre de la carpeta.".into());
     }
-    if value.trim() != value || value.ends_with('.') {
-        return Err("Quita espacios exteriores o el punto final del nombre.".into());
-    }
     if device {
         return Err("Windows reserva ese nombre para un dispositivo. Elige otro.".into());
     }
     if let Some(ch) = value
         .chars()
-        .find(|c| c.is_control() || r#"<>:"/\|?*~"#.contains(*c))
+        .find(|c| *c < ' ' || r#"<>:"/\|?*"#.contains(*c))
     {
         return Err(format!("Quita el carácter {ch:?} del nombre de carpeta."));
     }

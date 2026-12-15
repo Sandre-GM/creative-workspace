@@ -68,5 +68,6 @@ pub async fn edit_job(
 }
 #[tauri::command]
 pub async fn retire_job(lab: State<'_, Lab>, client: i64, job: i64, target: String) -> Result<()> {
+    let _lease = lab.scan.write(client)?;
     change(&mut store::connect(&lab.db)?, client, job, &target)
 }

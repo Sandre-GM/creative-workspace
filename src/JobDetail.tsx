@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ClipboardCheck, ExternalLink, Folder, FolderOpen, Package, Plus } from "lucide-react";
+import { ClipboardCheck, ExternalLink, Folder, Package, Plus } from "lucide-react";
 
 import {
   productionLabels,
@@ -11,13 +11,14 @@ import {
 import { deliveryCycleLabel } from "./jobContext";
 import { CleanupDecision, CleanupFolder, CleanupHistory, cleanupLabel, folderStatus, type CleanupAssessment, type StartCleanup } from "./CleanupReview";
 import { formatSize } from "./presentation";
-import { DeliveryLink, openDelivery, type DeliveryReference } from "./JobAccess";
-import type { StorageScan } from "./useStorageScan";
+import { DeliveryLink, FolderActions, useOpenDelivery, type DeliveryReference } from "./JobAccess";
+import { scanStage, type StorageScan } from "./useStorageScan";
 import { Button } from "./ui/Button";
-import { FeedbackMessage, InlineAlert, LoadingIndicator, StatusIndicator } from "./ui/Feedback";
+import { InlineAlert, LoadingIndicator, StatusIndicator } from "./ui/Feedback";
 import { FormField, Select, TextArea, TextInput } from "./ui/FormField";
 import { Icon } from "./ui/Icon";
 import { Modal } from "./ui/Modal";
+import { useToast } from "./ui/Toast";
 
 type Policy = {
   finished: boolean;
@@ -105,7 +106,7 @@ function JobFiles({ client, record, storageScan, renderFolder, policy, startClea
         {open && (
           <>
             {stale && <p role="status">Revisa la evaluación actualizada antes de comprobar una carpeta.</p>}
-            {(needsAnalysis || scanningHere || scanResult) && (
+            {(needsAnalysis || scanningHere || (scanResult && scanResult.status !== "completed")) && (
               <>
                 {needsAnalysis && <p>El análisis abarca todo el inventario del cliente.</p>}
                 <div className="flex flex-wrap gap-2">
@@ -120,9 +121,9 @@ function JobFiles({ client, record, storageScan, renderFolder, policy, startClea
                 </div>
                 <p role="status">
                   {scanningHere
-                    ? activeScan.cancelling ? "Cancelando el análisis…" : "Analizando las carpetas del cliente…"
+                    ? activeScan.cancelling ? scanStage(activeScan) : `Analizando · ${scanStage(activeScan)}`
                     : activeScan ? "Hay otro análisis en curso."
-                      : scanResult?.status !== "error" ? scanResult?.message : null}
+                      : scanResult?.status === "cancelled" || scanResult?.status === "warning" ? scanResult.message : null}
                 </p>
                 {scanningHere && activeScan.cancelError && <p role="alert">{activeScan.cancelError}</p>}
                 {scanResult?.status === "error" && <p role="alert">{scanResult.message}</p>}
@@ -192,9 +193,11 @@ export function JobDetail({
   const job = record.id;
   const removed = record.lifecycle === "removed";
   const [tab, setTab] = useState<"Entregas" | "Archivos">("Entregas");
+  const clientScanning = storageScan.active?.client === client;
   const [registering, setRegistering] = useState(false);
   const [showRevisions, setShowRevisions] = useState(false);
-  const [message, setMessage] = useState("");
+  const notify = useToast();
+  const openDelivery = useOpenDelivery();
   const [checking, setChecking] = useState(false);
   const [measurement, setMeasurement] = useState<{ bytes: number; files: number; skipped: number; at: string } | null>(null);
 
@@ -236,9 +239,11 @@ export function JobDetail({
     async function open() {
       setChecking(true);
       try {
-        await invoke("check_folder", { client, job }).catch(reason => {
-          if (mounted.current) setError(String(reason));
-        });
+        if (!clientScanning) {
+          await invoke("check_folder", { client, job }).catch(reason => {
+            if (mounted.current) setError(String(reason));
+          });
+        }
         if (mounted.current) await Promise.all([load(), refresh()]);
       } catch (e) {
         if (mounted.current) setError(String(e));
@@ -277,13 +282,12 @@ export function JobDetail({
     setBusy(true);
     setError("");
     if (inDialog) setDialogError("");
-    setMessage("");
     let completed = false;
     try {
       await task?.();
       completed = true;
       await Promise.all([load(), refresh()]);
-      if (success) setMessage(success);
+      if (success) notify("success", success);
     } catch (e) {
       (inDialog && !completed ? setDialogError : setError)(String(e));
     } finally {
@@ -301,7 +305,25 @@ export function JobDetail({
   const deliveryToVerify = data?.deliveries.find(delivery => delivery.id === confirm);
   const pendingHistory = historicalDeliveries.filter(delivery => !delivery.verified_at).length;
   const dialogDescription = record.name + " · #" + job;
-  const folderAvailable = Boolean(record.folder && record.availability === "available");
+  const [unavailableOriginal, setUnavailableOriginal] = useState<{ job: number; checked: string | null } | null>(null);
+  const [unavailableRevisions, setUnavailableRevisions] = useState<Record<number, string>>({});
+  const originalNeedsCheck = record.availability === "available" &&
+    unavailableOriginal?.job === job && unavailableOriginal.checked === record.checked_at;
+  const folderAvailable = Boolean(record.folder && record.availability === "available" && !originalNeedsCheck);
+  function originalUnavailable() {
+    setUnavailableOriginal({ job, checked: record.checked_at });
+  }
+  function revisionSnapshot(item: Revision) {
+    return `${item.folder}:${observation}:${inventoryVersion}`;
+  }
+  function revisionNeedsCheck(item: Revision) {
+    return (!item.folder && originalNeedsCheck) || unavailableRevisions[item.id] === revisionSnapshot(item);
+  }
+  function revisionUnavailable(item: Revision) {
+    if (!item.folder) originalUnavailable();
+    setUnavailableRevisions(previous => ({ ...previous, [item.id]: revisionSnapshot(item) }));
+  }
+  const currentRevision = data?.revisions[0];
 
   function renderDelivery(delivery: Delivery) {
     const requiredForClose = delivery.revision === record.current_revision && record.close_rule === "verified";
@@ -331,11 +353,11 @@ export function JobDetail({
         {(delivery.url || !delivery.verified_at) && <div className="flex flex-wrap items-start justify-between gap-2">
           {delivery.url && (
             <div className="min-w-0 flex-[1_1_250px]">
-              <DeliveryLink styled url={delivery.url} open={() => void act(() => openDelivery(client, job, delivery.id))} />
+              <DeliveryLink styled url={delivery.url} open={() => void openDelivery(client, job, delivery.id)} />
             </div>
           )}
           {!delivery.verified_at && (
-            <Button icon={ClipboardCheck} variant={requiredForClose ? "primary" : "outline"} size="compact" className="ms-auto"
+            <Button icon={ClipboardCheck} variant={requiredForClose ? "primary" : "outline"} size="compact" className="ms-auto" disabled={clientScanning}
               onClick={event => {
                 verifyReturn.current = event.currentTarget;
                 verifyHeading.current = event.currentTarget.closest("article")?.querySelector("h3") ?? null;
@@ -414,8 +436,10 @@ export function JobDetail({
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               {current && <strong className="text-cw-heading">{formatSize(current.bytes)}</strong>}
               <p role="status">
-                <StatusIndicator tone={checking ? "progress" : record.availability === "cleaned" || available ? "success" : latestInventory ? folderStatus(latestInventory.state) : record.folder ? "warning" : "neutral"}>
-                  {checking ? "Comprobando carpeta…" : folderLabel(record)}
+                <StatusIndicator tone={checking ? "progress" : originalNeedsCheck ? "warning"
+                  : record.availability === "cleaned" || available ? "success"
+                    : latestInventory ? folderStatus(latestInventory.state) : record.folder ? "warning" : "neutral"}>
+                  {checking ? "Comprobando carpeta…" : originalNeedsCheck ? "Disponibilidad por comprobar" : folderLabel(record)}
                 </StatusIndicator>
               </p>
               {current && <span className="text-cw-caption text-cw-text-secondary">
@@ -430,9 +454,7 @@ export function JobDetail({
             </p>
           </div>
           {available && (
-            <Button icon={FolderOpen} variant="secondary" size="compact" onClick={() => void act(() => command("open_job"))}>
-              Abrir carpeta
-            </Button>
+            <FolderActions client={client} target={{ kind: "job", job }} observation={checkedAt} onUnavailable={originalUnavailable} />
           )}
         </div>
         {previous && (
@@ -446,11 +468,11 @@ export function JobDetail({
           <summary className="cursor-pointer text-cw-brand-text">Acciones de carpeta</summary>
           <p className="mt-1 text-cw-caption text-cw-text-secondary">{data?.original ?? "Sin ruta registrada"}</p>
           <div className="mt-2 flex flex-wrap gap-2">
-            <Button variant="outline" size="compact" disabled={checking} onClick={() => void check()}>
+            <Button variant="outline" size="compact" disabled={checking || clientScanning} onClick={() => void check()}>
               {record.availability === "unknown" ? "Reintentar comprobación" : "Comprobar carpeta"}
             </Button>
             {available && (
-              <Button variant="outline" size="compact" onClick={() => void act(async () => {
+              <Button variant="outline" size="compact" disabled={clientScanning} onClick={() => void act(async () => {
                 const size = await invoke<{ bytes: number; files: number; skipped: number }>("scan_job", { client, job });
                 setMeasurement({ ...size, at: new Date().toISOString() });
               })}>Medir tamaño</Button>
@@ -469,36 +491,35 @@ export function JobDetail({
           <div><Button variant="outline" size="compact" disabled={busy} onClick={() => void act()}>Recargar ficha</Button></div>
         </div>
       )}
-      {message && <FeedbackMessage tone="success">{message}</FeedbackMessage>}
       {((data && !removed) || scopesPanel) && (
           <div className={`grid items-start gap-3 ${data && !removed && scopesPanel ? "min-[1050px]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]" : ""}`}>
             {data && !removed && <fieldset disabled={busy} className="jobDetailPanel grid min-w-0 gap-3">
               <div className="flex flex-wrap items-end gap-2">
                 <FormField label="Estado de producción">
-                  {binding => <Select {...binding} value={record.production} onChange={event => update("production", event.target.value)}>
+                  {binding => <Select {...binding} disabled={clientScanning} value={record.production} onChange={event => update("production", event.target.value)}>
                     {Object.entries(productionLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                   </Select>}
                 </FormField>
                 {rows?.filter(row => row.can_authorize).map(row => (
                   <CleanupDecision key={row.id} client={client} row={row}
-                    disabled={!!storageScan.active || reviewPending}
+                    disabled={clientScanning || reviewPending}
                     onDone={() => { onPolicyChanged(); void act(); }} />
                 ))}
                 {folderAvailable && (
-                  <Button icon={FolderOpen} variant="secondary" onClick={() => void act(() => command("open_job"))}>
-                    Abrir carpeta local
-                  </Button>
+                  <FolderActions client={client} target={{ kind: "job", job }} observation={record.checked_at}
+                    size="standard" label="Abrir carpeta local" onUnavailable={originalUnavailable} />
                 )}
-                {data.revisions[0]?.folder && data.revisions[0].accessible && (
-                  <Button variant="outline" onClick={() => void act(() => command("open_revision", { id: data.revisions[0].id }))}>
-                    Abrir carpeta de revisión vigente
-                  </Button>
+                {originalNeedsCheck && <StatusIndicator tone="warning">Disponibilidad local por comprobar</StatusIndicator>}
+                {currentRevision?.folder && currentRevision.accessible && !revisionNeedsCheck(currentRevision) && (
+                  <FolderActions client={client} target={{ kind: "revision", job, id: currentRevision.id }}
+                    observation={revisionSnapshot(currentRevision)} onUnavailable={() => revisionUnavailable(currentRevision)}
+                    size="standard" variant="outline" label="Abrir carpeta de revisión vigente" />
                 )}
               </div>
               {latest && (
                 <div>
                   <Button icon={ExternalLink} variant="ghost" size="compact"
-                    onClick={() => void act(() => command("open_delivery", { id: latest.id }))}>
+                    onClick={() => void openDelivery(client, job, latest.id)}>
                     Abrir enlace · entrega #{latest.id} · {deliveryCycleLabel(latest.revision, record.current_revision)}
                   </Button>
                 </div>
@@ -515,8 +536,7 @@ export function JobDetail({
                   </p>
                   {source.link_id && <div>
                     <Button variant="outline" size="compact"
-                      onClick={() => void invoke("open_delivery", { client, job: source.id, id: source.link_id })
-                        .catch(reason => setError(String(reason)))}>Abrir último enlace registrado del origen</Button>
+                      onClick={() => void openDelivery(client, source.id, source.link_id!)}>Abrir último enlace registrado del origen</Button>
                   </div>}
                 </section>
               )}
@@ -530,7 +550,7 @@ export function JobDetail({
             {(["Entregas", "Archivos"] as const).map(section => (
               <Button key={section} icon={section === "Entregas" ? Package : Folder}
                 variant="ghost" size="compact" aria-pressed={tab === section} className="aria-pressed:bg-cw-surface-selected"
-                onClick={() => { setTab(section); setMessage(""); }}>
+                onClick={() => setTab(section)}>
                 {section}{section === "Entregas" && ` · ${data.deliveries.length}`}
               </Button>
             ))}
@@ -543,7 +563,7 @@ export function JobDetail({
               <>
                 <label className="flex min-w-0 flex-wrap items-center gap-2 text-cw-label">
                   Conservación
-                  <Select className="w-auto! max-w-full" value={record.retention} onChange={event => update("retention", event.target.value)}>
+                  <Select className="w-auto! max-w-full" disabled={clientScanning} value={record.retention} onChange={event => update("retention", event.target.value)}>
                     {Object.entries(retentionLabels)
                       .filter(([value]) => ["keep", "protect", "review", record.retention].includes(value))
                       .map(([value, label]) => <option key={value} value={value} disabled={value === "conflict" || value === "unspecified"}>
@@ -563,7 +583,7 @@ export function JobDetail({
               <section className="jobDetailPanel grid min-w-0 gap-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-cw-heading">Entregas del ciclo vigente</h2>
-                  <Button ref={registerButton} icon={Plus} variant="primary" aria-haspopup="dialog"
+                  <Button ref={registerButton} icon={Plus} variant="primary" aria-haspopup="dialog" disabled={clientScanning}
                     onClick={openRegistration}>Registrar entrega</Button>
                 </div>
                 {currentDeliveries.length ? currentDeliveries.map(renderDelivery) : (
@@ -590,13 +610,14 @@ export function JobDetail({
                       <p><strong>{item.title}</strong> · #{item.id}{item.scope ? " · Scope #" + item.scope : ""}
                         {" · "}{new Date(item.created).toLocaleDateString("es-MX")}</p>
                       <p className="text-cw-text-secondary">{item.folder ?? "Usa la ruta original cuando está disponible."}</p>
-                      {item.folder && !item.accessible && <p>{item.availability === "cleaned"
+                      {item.folder && (!item.accessible || revisionNeedsCheck(item)) && <p>{item.availability === "cleaned"
                         ? "Archivos locales limpiados" : "No hay copia local accesible en la ruta de esta revisión."}</p>}
                       <div className="flex flex-wrap gap-2">
-                        {!item.folder && <Button variant="outline" size="compact"
+                        {!item.folder && <Button variant="outline" size="compact" disabled={clientScanning}
                           onClick={() => void act(() => command("link_revision_folder", { id: item.id }))}>Vincular carpeta existente</Button>}
-                        {item.accessible && <Button variant="outline" size="compact"
-                          onClick={() => void act(() => command("open_revision", { id: item.id }))}>Abrir carpeta de revisión</Button>}
+                        {item.accessible && !revisionNeedsCheck(item) && <FolderActions client={client} target={{ kind: "revision", job, id: item.id }}
+                          observation={revisionSnapshot(item)} onUnavailable={() => revisionUnavailable(item)}
+                          variant="outline" label="Abrir carpeta de revisión" />}
                       </div>
                     </article>
                   ))}
@@ -613,7 +634,7 @@ export function JobDetail({
         footer={
           <>
             <Button variant="outline" disabled={busy} onClick={closeDialogs}>Cancelar</Button>
-            <Button type="submit" form={registerForm} variant="primary" loading={busy}>Guardar entrega</Button>
+            <Button type="submit" form={registerForm} variant="primary" loading={busy} disabled={clientScanning}>Guardar entrega</Button>
           </>
         }>
         {registering && data && (
@@ -667,7 +688,7 @@ export function JobDetail({
         footer={
           <>
             <Button variant="outline" disabled={busy} onClick={closeDialogs}>Cancelar</Button>
-            <Button type="submit" form={verifyForm} variant="primary" loading={busy}>Confirmar verificación</Button>
+            <Button type="submit" form={verifyForm} variant="primary" loading={busy} disabled={clientScanning}>Confirmar verificación</Button>
           </>
         }>
         {deliveryToVerify && (

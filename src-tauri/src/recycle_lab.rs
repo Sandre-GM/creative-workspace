@@ -88,7 +88,7 @@ impl Fixture {
             environment: crate::workspace_roots::Environment::Laboratory,
             arena: base.join("Laboratorio"),
             db: base.join("laboratorio.sqlite3"),
-            scan: Mutex::new(()),
+            scan: Default::default(),
         };
         fs::create_dir(&lab.arena).map_err(err)?;
         fs::create_dir(lab.arena.join("Demo")).map_err(err)?;

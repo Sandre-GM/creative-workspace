@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { retentionLabels, type Job } from "./JobState";
 import { formatSize } from "./presentation";
 import { FolderOpen } from "lucide-react";
@@ -8,6 +8,8 @@ import { InlineAlert, StatusIndicator } from "./ui/Feedback";
 import { Modal } from "./ui/Modal";
 import { ContextMenu } from "./ui/ContextMenu";
 import type { StorageScan } from "./useStorageScan";
+import { useToast } from "./ui/Toast";
+import { StorageProgressBar, StorageScanProgress } from "./StorageScanProgress";
 
 export type CleanupClaim = {
   job: number;
@@ -44,9 +46,71 @@ export type CleanupRow = {
   has_evidence: boolean;
 };
 export type CleanupAssessment = CleanupRow & { history: CleanupEvent[] };
-type Action = "simulate" | "review" | "cancel";
 type LocalAction = "open" | "check";
 type Outcome = { id: number; status: string; detail: string; stale?: boolean; observed_at?: string; confirmed?: boolean };
+
+const workStages = {
+  validating: "Validando la carpeta y su evaluación",
+  reading_evidence: "Comprobando contenido e identidad",
+  recording: "Confirmando la evaluación",
+  opening: "Solicitando la apertura en Explorer",
+};
+const cancelledWork = "Comprobación de limpieza cancelada.";
+type WorkProgress = { stage: keyof typeof workStages; activity?: { read: number } | null };
+
+function useCleanupWork(client: number) {
+  const current = useRef<string | null>(null);
+  const [progress, setProgress] = useState<WorkProgress | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState("");
+  const canCancel = progress?.stage === "validating" || progress?.stage === "reading_evidence";
+
+  async function run<T>(command: string, args: Record<string, unknown>) {
+    const operation = crypto.randomUUID();
+    const channel = new Channel<WorkProgress>(update => {
+      if (current.current === operation) setProgress(update);
+    });
+    current.current = operation;
+    setProgress(null);
+    setCancelling(false);
+    setCancelError("");
+    try {
+      return await invoke<T>(command, { ...args, client, operation, progress: channel });
+    } finally {
+      channel.onmessage = () => {};
+      current.current = null;
+      setProgress(null);
+    }
+  }
+
+  async function cancel() {
+    const operation = current.current;
+    if (!operation || !canCancel || cancelling) return;
+    setCancelling(true);
+    setCancelError("");
+    try {
+      await invoke("cleanup_cancel", { client, operation });
+    } catch (error) {
+      if (current.current === operation) {
+        setCancelling(false);
+        setCancelError(String(error));
+      }
+    }
+  }
+
+  return { run, cancel, progress, canCancel, cancelling, cancelError };
+}
+
+function CleanupWorkProgress({ work }: { work: ReturnType<typeof useCleanupWork> }) {
+  const label = work.cancelling ? "Cancelando la comprobación" :
+    work.progress ? workStages[work.progress.stage] : "Iniciando la comprobación";
+  const read = work.progress?.activity?.read;
+  return <div className="mt-2 grid gap-1">
+    <StorageProgressBar label="Comprobación de limpieza" />
+    <p role="status" className="text-cw-caption">{label}{read ? ` · ${formatSize(read)} leídos para evidencia` : ""}</p>
+    {work.cancelError && <InlineAlert tone="warning" title={work.cancelError} urgent />}
+  </div>;
+}
 
 export function cleanupLabel(row: CleanupRow) {
   if (row.cleaned_at) return "Archivos locales limpiados";
@@ -58,10 +122,12 @@ export function cleanupLabel(row: CleanupRow) {
 export function CleanupDecision({ client, row, disabled, onDone }: {
   client: number; row: CleanupRow; disabled?: boolean; onDone: () => void;
 }) {
+  const notify = useToast();
   const [selection, setSelection] = useState<{ checked: string; authorize: boolean } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const active = useRef(false);
+  const work = useCleanupWork(client);
   const authorizing = selection?.authorize ?? Boolean(row.can_authorize);
   if (!selection && !authorizing && !row.can_confirm_removal) return null;
   const action = authorizing ? "Autorizar limpieza" : "Confirmar limpieza anterior";
@@ -71,11 +137,12 @@ export function CleanupDecision({ client, row, disabled, onDone }: {
     setBusy(true);
     setError("");
     try {
-      await invoke("cleanup_decision", {
-        client, folder: row.id, checked: selection.checked,
+      await work.run("cleanup_decision", {
+        folder: row.id, checked: selection.checked,
         decision: authorizing ? "authorize" : "confirm_removal",
       });
       setSelection(null);
+      notify("success", authorizing ? "Limpieza autorizada." : "Limpieza confirmada.");
       onDone();
     } catch (reason) {
       setError(String(reason));
@@ -92,7 +159,8 @@ export function CleanupDecision({ client, row, disabled, onDone }: {
     <Modal open={!!selection} size="compact" canClose={!busy}
       title={authorizing ? "¿Autorizar limpieza de esta carpeta?" : "¿Confirmar la limpieza anterior?"}
       onRequestClose={() => setSelection(null)} footer={<>
-        <Button variant="ghost" disabled={busy} onClick={() => setSelection(null)}>Cancelar</Button>
+        <Button variant="ghost" disabled={busy && (!work.canCancel || work.cancelling)}
+          onClick={() => busy ? void work.cancel() : setSelection(null)}>{busy && authorizing ? "Cancelar comprobación" : "Cancelar"}</Button>
         <Button variant="primary" loading={busy} disabled={busy || disabled} onClick={() => void confirm()}>{action}</Button>
       </>}>
       <p className="path mb-2">{row.path}</p>
@@ -100,7 +168,8 @@ export function CleanupDecision({ client, row, disabled, onDone }: {
         <p>Se detectaron cambios locales posteriores o simultáneos a la verificación de la entrega. Estos cambios podrían no estar respaldados.</p>
         <p>Puedes autorizar la limpieza si ya no necesitas conservar los archivos locales.</p>
       </> : <p>Confirma que retiraste intencionadamente la carpeta. Creative Workspace comprobará su ausencia local y conservará la ruta histórica.</p>}
-      {error && <InlineAlert tone="danger" title={error} urgent />}
+      {busy && authorizing && <CleanupWorkProgress work={work} />}
+      {error && <InlineAlert tone={error === cancelledWork ? "warning" : "danger"} title={error} urgent />}
     </Modal>
   </>;
 }
@@ -193,7 +262,7 @@ export function CleanupHistory({ events }: { events: readonly CleanupEvent[] }) 
   );
 }
 
-type Operation = { client: number; action: "review" | "cancel"; request: string; selection: ReturnType<typeof cleanupSelection>[] };
+type Operation = { client: number; action: "cancel"; request: string; selection: ReturnType<typeof cleanupSelection>[] };
 export type CleanupSession = {
   job?: number;
   rows: readonly CleanupRow[];
@@ -237,8 +306,9 @@ function outcomeLabel(outcome?: Outcome, measurement?: ReturnType<typeof compare
   return "Disponibilidad sin confirmar";
 }
 
-export function CleanupReview({ client, job, rows, returnFocus, open, invalidated, onSuspend, onRefresh, onClose, storageScan }: Omit<CleanupSession, "onClose"> & {
+export function CleanupReview({ client, clientName, job, rows, returnFocus, open, invalidated, onSuspend, onRefresh, onClose, storageScan }: Omit<CleanupSession, "onClose"> & {
   client: number;
+  clientName: string;
   open: boolean;
   invalidated: boolean;
   onSuspend: () => void;
@@ -248,12 +318,12 @@ export function CleanupReview({ client, job, rows, returnFocus, open, invalidate
 }) {
   const mounted = useRef(true);
   const inFlight = useRef(false);
+  const work = useCleanupWork(client);
   const [position, setPosition] = useState(0);
   const [opened, setOpened] = useState(false);
   const [removal, setRemoval] = useState<Outcome | null>(null);
   const [removalError, setRemovalError] = useState("");
   const [omitted, setOmitted] = useState<number[]>([]);
-  const [results, setResults] = useState<Outcome[] | null>(null);
   const [observations, setObservations] = useState<Record<number, Outcome>>({});
   const [busy, setBusy] = useState<"open" | "finish" | "cancel" | "scan" | null>(null);
   const [failed, setFailed] = useState<{ operation: Operation; message: string } | null>(null);
@@ -262,13 +332,10 @@ export function CleanupReview({ client, job, rows, returnFocus, open, invalidate
   const [updated, setUpdated] = useState<CleanupRow[] | null>(null);
   const row = rows[position];
   const complete = !row;
-  const result = row && results?.find(item => item.id === row.id);
-  const canOpen = row?.eligible && row.has_evidence && !observations[row.id]?.stale &&
-    (!results || result?.status === "Comprobación correcta" && !result.stale);
-  const stale = invalidated ? rows.map(item => item.id) : [...new Set([
-    ...Object.values(observations).filter(item => item.stale).map(item => item.id),
-    ...(results ?? []).filter(item => item.stale || item.status === "Modificada desde el análisis").map(item => item.id),
-  ])];
+  const currentObservation = row && observations[row.id];
+  const canOpen = row?.eligible && row.has_evidence && !currentObservation?.stale;
+  const stale = invalidated ? rows.map(item => item.id) :
+    Object.values(observations).filter(item => item.stale).map(item => item.id);
   const display = rows.map(item => ({
     item,
     outcome: observations[item.id],
@@ -304,12 +371,7 @@ export function CleanupReview({ client, job, rows, returnFocus, open, invalidate
     const finished = complete && !abandoned ? display.filter(({ outcome, measurement }) =>
       outcome?.status === "Carpeta ausente" || outcome?.status === "Carpeta disponible" || measurement?.reduction != null,
     ).map(({ item }) => item.id) : [];
-    onClose(stale.filter(id => !finished.includes(id)), abandoned, !updated && (checked.some(item => item.stale) ||
-      Boolean(results?.some(item => item.status === "Modificada desde el análisis"))), finished);
-  }
-
-  function operation(action: Operation["action"]): Operation {
-    return { client, action, request: crypto.randomUUID(), selection: rows.map(item => cleanupSelection(item, job)) };
+    onClose(stale.filter(id => !finished.includes(id)), abandoned, !updated && checked.some(item => item.stale), finished);
   }
 
   async function prepareAndOpen(folder: CleanupRow) {
@@ -318,22 +380,8 @@ export function CleanupReview({ client, job, rows, returnFocus, open, invalidate
     setBusy("open");
     setOpenError("");
     try {
-      let prepared = results;
-      if (!prepared) {
-        const request = failed?.operation ?? operation("review");
-        try {
-          prepared = await invoke<Outcome[]>("cleanup_review", request);
-        } catch (error) {
-          if (mounted.current) setFailed({ operation: request, message: String(error) });
-          return;
-        }
-        if (!mounted.current) return;
-        setFailed(null);
-        setResults(prepared);
-      }
-      if (!prepared.some(item => item.id === folder.id && item.status === "Comprobación correcta" && !item.stale)) return;
-      const outcome = await invoke<Outcome>("cleanup_local_folder", {
-        client, action: "open" satisfies LocalAction, selection: cleanupSelection(folder, job),
+      const outcome = await work.run<Outcome>("cleanup_local_folder", {
+        action: "open" satisfies LocalAction, selection: cleanupSelection(folder, job),
       });
       if (!mounted.current) return;
       if (outcome.status === "Apertura solicitada") setOpened(true);
@@ -374,13 +422,18 @@ export function CleanupReview({ client, job, rows, returnFocus, open, invalidate
     if (inFlight.current || invalidated || !row || !opened) return;
     inFlight.current = true;
     setBusy("finish");
+    setOpenError("");
     try {
       let outcome: Outcome;
       try {
-        outcome = await invoke<Outcome>("cleanup_local_folder", {
-          client, action: "check" satisfies LocalAction, selection: cleanupSelection(row, job),
+        outcome = await work.run<Outcome>("cleanup_local_folder", {
+          action: "check" satisfies LocalAction, selection: cleanupSelection(row, job),
         });
       } catch (error) {
+        if (String(error) === cancelledWork) {
+          if (mounted.current) setOpenError(cancelledWork);
+          return;
+        }
         outcome = { id: row.id, status: "Disponibilidad sin confirmar", detail: String(error) };
       }
       if (mounted.current) {
@@ -403,8 +456,8 @@ export function CleanupReview({ client, job, rows, returnFocus, open, invalidate
     setBusy("finish");
     setRemovalError("");
     try {
-      if (confirm) await invoke("cleanup_decision", {
-        client, folder: removal.id, checked: removal.observed_at, decision: "confirm_removal",
+      if (confirm) await work.run("cleanup_decision", {
+        folder: removal.id, checked: removal.observed_at, decision: "confirm_removal",
       });
       if (mounted.current) {
         setRemoval(null);
@@ -435,11 +488,13 @@ export function CleanupReview({ client, job, rows, returnFocus, open, invalidate
       close();
       return;
     }
-    if (rows.length > 1 || opened || results || failed?.operation.action === "review") {
+    if (rows.length > 1 || opened || currentObservation) {
       setLeaving(true);
       return;
     }
-    const request = failed?.operation ?? operation("cancel");
+    const request: Operation = failed?.operation ?? {
+      client, action: "cancel", request: crypto.randomUUID(), selection: rows.map(item => cleanupSelection(item, job)),
+    };
     inFlight.current = true;
     setBusy("cancel");
     try {
@@ -461,7 +516,8 @@ export function CleanupReview({ client, job, rows, returnFocus, open, invalidate
   const doneTitle = favorable && !hasUncertain ? "Limpieza completada" : hasUncertain ? "Resultado de la limpieza" : "Revisión finalizada";
   return (
     <Modal open={open} returnFocus={returnFocus} title={busy === "scan" ? "Finalizando limpieza" : complete ? doneTitle : "Preparar limpieza"}
-      className="cw-ui cleanupDialog" canClose={!busy} onRequestClose={() => void cancel()} footer={leaving ? <>
+      className="cw-ui cleanupDialog" canClose={!busy || busy === "scan"}
+      onRequestClose={() => busy === "scan" ? onSuspend() : void cancel()} footer={leaving ? <>
         <Button variant="outline" onClick={() => setLeaving(false)}>Seguir en la revisión</Button>
         <Button variant="danger" onClick={() => close(true)}>Abandonar revisión</Button>
       </> : removal ? <>
@@ -471,13 +527,16 @@ export function CleanupReview({ client, job, rows, returnFocus, open, invalidate
       </> : complete ? <>
         {busy === "scan" && <Button variant="ghost" disabled={storageScan.active?.cancelling}
           onClick={() => storageScan.cancel(client, "cleanup")}>Cancelar actualización</Button>}
+        {busy === "scan" && <Button variant="outline" onClick={onSuspend}>Consultar espacio</Button>}
         <Button variant="primary" disabled={!!busy} onClick={() => close()}>Finalizar</Button>
       </> : <>
-        <Button variant="ghost" disabled={!!busy} onClick={() => void cancel()}>
-          {invalidated ? "Cerrar revisión" : failed?.operation.action === "cancel" ? "Reintentar cancelación" : "Cancelar"}
+        <Button variant="ghost" disabled={!!busy && (!work.canCancel || work.cancelling)}
+          onClick={() => busy ? void work.cancel() : void cancel()}>
+          {busy === "open" || busy === "finish" ? "Cancelar comprobación"
+            : invalidated ? "Cerrar revisión" : failed ? "Reintentar cancelación" : "Cancelar"}
         </Button>
         {!invalidated && !busy && <ContextMenu label="Opciones de revisión" actions={reviewOptions} />}
-        {!invalidated && !opened && (canOpen || busy === "open") && failed?.operation.action !== "cancel" && (
+        {!invalidated && !opened && (canOpen || busy === "open") && !failed && (
           <Button variant="primary" icon={FolderOpen} loading={busy === "open"} disabled={!!busy}
             onClick={() => void prepareAndOpen(row)}>Abrir en Explorador</Button>
         )}
@@ -491,7 +550,11 @@ export function CleanupReview({ client, job, rows, returnFocus, open, invalidate
         {!complete && invalidated && <InlineAlert tone="warning" title="Selección desactualizada">
           Actualiza la evaluación antes de abrir la carpeta.
         </InlineAlert>}
-        {complete ? busy === "scan" ? <p role="status">Actualizando el resultado de las carpetas revisadas…</p> : <>
+        {complete ? busy === "scan" ? (
+          storageScan.active?.client === client && storageScan.active.source === "cleanup"
+            ? <StorageScanProgress scan={storageScan} clientName={clientName} showCancel={false} />
+            : <p role="status">Actualizando el resultado de las carpetas revisadas…</p>
+        ) : <>
           {favorable && <p><StatusIndicator tone="success">Cambios confirmados en el espacio de trabajo</StatusIndicator></p>}
           {reduction > 0 && <p className="text-cw-heading text-cw-status-success">
             {formatSize(reduction)} menos de almacenamiento lógico analizado en las ubicaciones revisadas.
@@ -529,22 +592,20 @@ export function CleanupReview({ client, job, rows, returnFocus, open, invalidate
             <p className="text-cw-caption text-cw-text-secondary">{row.path}</p>
             {!row.eligible && <p><StatusIndicator tone="warning">Candidato bloqueado</StatusIndicator> · {row.reason}</p>}
             {row.eligible && !row.has_evidence && <p>Actualiza el análisis antes de abrir esta carpeta.</p>}
-            {result && !canOpen && !busy && row.eligible && <p>No se pudo preparar esta carpeta.</p>}
-            {observations[row.id] && <p><StatusIndicator tone="warning">Disponibilidad sin confirmar</StatusIndicator></p>}
+            {currentObservation && <p><StatusIndicator tone="warning">Disponibilidad sin confirmar</StatusIndicator></p>}
           </article>
           <p>{removal ? "Se comprobó la ausencia de la carpeta. Confirma si la retiraste intencionadamente."
             : opened ? "Cuando termines en Explorer, vuelve y pulsa Finalizar limpieza."
             : "En Windows puedes retirar los archivos o la carpeta completa de este encargo. Conserva las carpetas de otros encargos, jornadas y recursos protegidos."}</p>
-          {busy === "open" && <p role="status">Preparando la apertura…</p>}
-          {busy === "finish" && <p role="status">Guardando el resultado de la carpeta…</p>}
+          {(busy === "open" || busy === "finish" && !removal) && <CleanupWorkProgress work={work} />}
+          {busy === "finish" && removal && <p role="status">Comprobando la ausencia y registrando el resultado…</p>}
           {removalError && <InlineAlert tone="danger" title={removalError} urgent />}
-          {openError && <InlineAlert tone="warning" title="No se pudo abrir la carpeta. Puedes volver a intentarlo." urgent />}
+          {openError && <InlineAlert tone="warning" title={openError} urgent />}
           {failed && <InlineAlert tone="warning" title="No se pudo completar la solicitud. Puedes volver a intentarlo." urgent />}
           <details>
             <summary className="cursor-pointer text-cw-label text-cw-brand-text">Detalles de la carpeta</summary>
             <CleanupFolder row={row} job={job} />
-            {result && <p>{result.status} · {result.detail}</p>}
-            {openError && <p>{openError}</p>}
+            {currentObservation && <p>{currentObservation.detail}</p>}
             {failed && <p>{failed.message}</p>}
           </details>
         </>}

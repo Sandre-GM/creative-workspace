@@ -80,7 +80,7 @@ export function JobCreate({
     inFlight.current = true;
     setSaving(true);
     setError("");
-    let registered = false;
+    let warnings: string[] | null = null;
     try {
       const result = destination === "new"
         ? await invoke<{ warnings: string[] }>("save_scope", {
@@ -100,8 +100,7 @@ export function JobCreate({
             },
           });
       preferredScope.current = destination === "new" ? null : selection;
-      onRegistered(result.warnings);
-      registered = true;
+      warnings = result.warnings;
     } catch (e) {
       setError(String(e));
     } finally {
@@ -110,7 +109,10 @@ export function JobCreate({
       } finally {
         inFlight.current = false;
         setSaving(false);
-        if (registered) setOpen(false);
+        if (warnings) {
+          setOpen(false);
+          onRegistered(warnings);
+        }
       }
     }
   }

@@ -101,7 +101,9 @@ function fixture() {
           return inventory;
         case "storage_cancel":
           return;
-        case "storage_scan":
+        case "storage_scan": {
+          const progress = window.cwIpcCallbacks.get(args.progress.id);
+          progress({ index: 0, message: { client: args.client, operation: args.operation, stage: "preparing", count: null } });
           inventory = [
             {
               id: 1,
@@ -123,7 +125,9 @@ function fixture() {
               reason: "Entrega confirmada.",
             },
           ];
-          return inventory;
+          progress({ index: 1, end: true });
+          return { rows: inventory, checked_at: "2026-01-02T12:00:00Z", warning: "" };
+        }
         case "clients":
           return [
             { id: 1, name: "Estudio ficticio", root: "Demo" },
@@ -638,7 +642,7 @@ async function exercise() {
     newScope.form.requestSubmit();
     await wait(() => closed() && find(".jobtitle", "Muestra con scope nuevo"));
     if (calls[4].cmd !== "save_scope" || calls[4].original !== "Brief nuevo ficticio" || !calls[4].items[0].folder ||
-        !find(".feedback", "Carpeta pendiente, aviso ficticio"))
+        !find('[data-toast-kind="warning"]', "Carpeta pendiente, aviso ficticio"))
       throw Error("El alta de scope nuevo perdió datos o avisos");
     const ambiguous = await openCreate();
     if (createControl("Scope del encargo").value !== "" || !ambiguous.dialog.querySelector('button[type="submit"]').disabled)
@@ -718,7 +722,7 @@ async function exercise() {
     if (saved.length !== 1 || saved[0].items[0].priority !== 2 || saved[0].items[0].folder ||
         saved[0].items[1].kind !== "linked" || saved[0].items[1].job !== 1 || scopeComposer().open)
       throw Error("El guardado duplicó el scope o cambió el contenido aprobado");
-    const notice = find(".scopeNotice [role=status]", "guardado");
+    const notice = find('[data-toast-kind="success"]', "guardado");
     if (!notice || getComputedStyle(notice.parentElement).position !== "fixed") throw Error("Falta la confirmación sin desplazar el listado");
     await visitDailyScope(9);
     if (!scopeCard(9).textContent.includes(brief)) throw Error("Se perdió el texto original tras guardar");
@@ -787,13 +791,25 @@ const scenario = process.argv.includes("--related")
   : process.argv.includes("--job-context") ? require("./job-context.cjs")
   : process.argv.includes("--cleanup") ? require("./cleanup-review.cjs")
   : process.argv.includes("--storage-scan") ? require("./storage-scan.cjs")
+  : process.argv.includes("--toast-copy") ? require("./toast-copy.cjs")
   : process.argv.includes("--history") ? require("./work-history.cjs") : { fixture, exercise };
 const file = join(tmp, "layout.html");
+function installChannelFixture() {
+  const callbacks = new Map();
+  let next = 0;
+  window.__TAURI_INTERNALS__.transformCallback = callback => {
+    callbacks.set(++next, callback);
+    return next;
+  };
+  window.__TAURI_INTERNALS__.unregisterCallback = id => callbacks.delete(id);
+  window.cwIpcCallbacks = callbacks;
+}
 const html =
   '<!doctype html><meta charset="utf-8"><style>' +
   asset(".css") +
   '</style><div id="root"></div><script>(' +
   scenario.fixture.toString() +
+  ")();(" + installChannelFixture.toString() +
   ')()</script><script type="module">' +
   asset(".js") +
   ";(" +
@@ -805,7 +821,8 @@ for (const [w, h, scale] of [
   [1366, 768, 1.25],
   [1920, 1080, 1],
   [1920, 1080, 1.5],
-  ...(process.argv.some((arg) => ["--history", "--memberships", "--job-context", "--cleanup", "--storage-scan"].includes(arg)) ? [[760, 820, 1], [540, 760, 1]] : []),
+  ...(process.argv.some(arg => arg === "--toast-copy" || arg === "--storage-scan") ? [[2560, 1440, 1], [1920, 1080, 1.25], [1280, 800, 1], [960, 768, 1]] : []),
+  ...(process.argv.some((arg) => ["--history", "--memberships", "--job-context", "--cleanup", "--storage-scan", "--toast-copy"].includes(arg)) ? [[760, 820, 1], [540, 760, 1]] : []),
 ]) {
   const result = spawnSync(
     browser,

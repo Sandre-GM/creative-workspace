@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowLeft, ChevronLeft, ChevronRight, FolderOpen, Link2, Search } from "lucide-react";
-import { DeliveryLink, openDelivery, openJobFolder, type DeliveryReference } from "./JobAccess";
+import { ArrowLeft, ChevronLeft, ChevronRight, Link2, Search } from "lucide-react";
+import { DeliveryLink, FolderActions, useOpenDelivery, type DeliveryReference } from "./JobAccess";
 import type { Job } from "./JobState";
 import { JobContextSummary } from "./JobContextView";
 import { deliveryCycleLabel } from "./jobContext";
@@ -53,6 +53,7 @@ function HistoryLinks({ client, job, folderAction }: { client: number; job: Job;
   const [expanded, setExpanded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const openDelivery = useOpenDelivery();
 
   async function toggle() {
     setExpanded(!expanded);
@@ -85,10 +86,7 @@ function HistoryLinks({ client, job, folderAction }: { client: number; job: Job;
           {!loading && links?.map((link) => (
             <div key={link.id} className="grid gap-1 border-t border-cw-border-divider pt-2" data-history-delivery={link.id}>
               <p className={caption}>Entrega #{link.id} · {deliveryCycleLabel(link.revision, job.current_revision)}</p>
-              <DeliveryLink styled url={link.url} open={() => {
-                setError("");
-                void openDelivery(client, job.id, link.id).catch((e) => setError(String(e)));
-              }} />
+              <DeliveryLink styled url={link.url} open={() => void openDelivery(client, job.id, link.id)} />
             </div>
           ))}
         </div>
@@ -109,13 +107,9 @@ function HistoryJob({ job, client, scope, formerScopes, source, association, per
   onOpenJob: OpenJob;
   onOpenScope: OpenScope;
 }) {
-  const [error, setError] = useState("");
   const activeScopes = job.scopes ? job.scopes.split(",").map(Number) : [];
   const folderAction = job.folder && job.availability === "available" ? (
-    <IconButton label="Abrir carpeta" icon={FolderOpen} tooltipAlign="end" onClick={() => {
-      setError("");
-      void openJobFolder(client, job.id).catch((e) => setError(String(e)));
-    }} />
+    <FolderActions client={client} target={{ kind: "job", job: job.id }} observation={job.checked_at} iconOnly />
   ) : null;
   return (
     <div className="historyJobRow grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1">
@@ -152,7 +146,6 @@ function HistoryJob({ job, client, scope, formerScopes, source, association, per
       <JobContextSummary job={job} illustrated />
       {job.link_id !== null ? <HistoryLinks client={client} job={job} folderAction={folderAction} />
         : folderAction && <div className={rowActions}>{folderAction}</div>}
-      {error && <div className="col-span-full"><InlineAlert tone="danger" title={error} urgent /></div>}
     </div>
   );
 }

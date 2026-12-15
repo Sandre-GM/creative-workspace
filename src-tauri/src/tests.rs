@@ -16,11 +16,65 @@ pub(super) fn fixture() -> (TempDir, Lab, i64) {
             environment: Environment::Laboratory,
             arena,
             db,
-            scan: Mutex::new(()),
+            scan: Default::default(),
         },
         client,
     )
 }
+#[test]
+fn scan_lease_protects_application_mutations_and_leaves_queries_available() {
+    let (_temp, lab, client) = fixture();
+    let db = store::connect(&lab.db).unwrap();
+    let job = store::insert_job(&db, client, "11-20-26", "Muestra", true).unwrap();
+    lab.provision(job).unwrap();
+    let scan = lab.scan.start(client, "observación ficticia".into()).unwrap();
+    assert_eq!(store::jobs(&db, client).unwrap().len(), 1);
+    assert!(validated_folder_path(&lab, client, FolderTarget::Job { job }).is_ok());
+    assert!(inspect_folder(&lab, client, job).unwrap_err().contains("análisis de almacenamiento"));
+    let draft = scopes::Draft { title: "Otra muestra".into(), priority: None, kind: "new".into(), job: None, folder: true };
+    let token = "d273f4e6-764d-41ec-80dc-36877e0423e7";
+    assert!(apply_scope(&lab, client, token, "", &[draft]).err().unwrap().contains("análisis de almacenamiento"));
+    let linked = scopes::Draft { title: "Muestra vinculada".into(), priority: None, kind: "linked".into(), job: Some(job), folder: false };
+    assert!(apply_scope(&lab, client, token, "", &[linked]).is_ok());
+    assert_eq!(store::jobs(&db, client).unwrap().len(), 1);
+    drop(scan);
+    assert!(inspect_folder(&lab, client, job).is_ok());
+}
+
+#[test]
+fn clipboard_folder_path_revalidates_context_and_preserves_unicode() {
+    let (_temp, lab, client) = fixture();
+    let db = store::connect(&lab.db).unwrap();
+    let job = store::insert_job(&db, client, "11-20-26", "Diseño Álbum", true).unwrap();
+    lab.provision(job).unwrap();
+    let path = lab.folders(job).unwrap().last().unwrap().path.clone();
+    let expected = path.to_str().unwrap();
+    let original = || FolderTarget::Job { job };
+    assert!(expected.ends_with(r"11-20-26\Diseño Álbum"));
+    assert_eq!(validated_folder_path(&lab, client, original()).unwrap(), expected);
+    assert!(validated_folder_path(&lab, client + 1, original()).is_err());
+    db.execute(
+        "INSERT INTO revisions(client_id,job_id,title,created) VALUES (?,?,'Prueba','2026-01-02')",
+        rusqlite::params![client, job],
+    ).unwrap();
+    let id = db.last_insert_rowid();
+    assert_eq!(validated_folder_path(&lab, client, FolderTarget::Revision { job, id }).unwrap(), expected);
+    assert!(validated_folder_path(&lab, client, FolderTarget::Revision { job, id: id + 1 }).is_err());
+    db.execute(
+        "INSERT INTO storage_paths(client_id,relative,checked,state,risk) VALUES (?,?,?,'Disponible','')",
+        rusqlite::params![client, r"11-20-26\Diseño Álbum", "2026-01-02"],
+    ).unwrap();
+    let inventory = || FolderTarget::Inventory { id: db.last_insert_rowid() };
+    assert_eq!(validated_folder_path(&lab, client, inventory()).unwrap(), expected);
+    assert!(validated_folder_path(&lab, client + 1, inventory()).is_err());
+    let moved = path.with_file_name("Muestra apartada");
+    fs::rename(&path, &moved).unwrap();
+    assert!(validated_folder_path(&lab, client, original()).is_err());
+    crate::storage_validation::fixture_junction(&path, &moved).unwrap();
+    assert!(validated_folder_path(&lab, client, original()).is_err());
+    assert!(validated_folder_path(&lab, client, inventory()).is_err());
+}
+
 #[test]
 fn rejects_unsafe_windows_components() {
     for bad in [

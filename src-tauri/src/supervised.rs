@@ -1,6 +1,7 @@
 //! A session owns exactly one backend-generated fixture. Its journal is never an execution capability.
 use super::*;
 use rusqlite::OpenFlags;
+use std::sync::Mutex;
 #[path = "assisted_cleanup.rs"]
 mod assisted;
 const HOME_DIR: &str = "CreativeWorkspace-Laboratorios-045";
@@ -234,7 +235,7 @@ pub async fn supervised_lab(
         let message = match action.as_str() {
             "start" | "list" => String::new(),
             "scan" => {
-                scan(&f.lab, f.client, &AtomicBool::new(false))?;
+                scan(&f.lab, f.client, &AtomicBool::new(false), |_, _, _| {})?;
                 "Análisis terminado.".into()
             }
             "assist" => {

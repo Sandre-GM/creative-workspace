@@ -21,6 +21,8 @@ import { Startup, type Client } from "./Startup";
 import type { Job } from "./JobState";
 import { JobContextSummary } from "./JobContextView";
 import { useStorageScan, type StorageScan } from "./useStorageScan";
+import { StorageScanProgress } from "./StorageScanProgress";
+import { ToastProvider, useToast } from "./ui/Toast";
 import { Button } from "./ui/Button";
 import { Icon } from "./ui/Icon";
 import { FormField, TextInput } from "./ui/FormField";
@@ -62,12 +64,13 @@ function ClientWorkspace({ outlet, children }: { outlet: HTMLDivElement | null; 
   return createPortal(children, host);
 }
 
-function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan, laboratory }: {
+function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan, scanClient, laboratory }: {
   client: Client;
   active: boolean;
   scopeDrafts: Map<number, ScopeDraft>;
   onScopeBusy: (busy: boolean) => void;
   storageScan: StorageScan;
+  scanClient: string;
   laboratory: boolean;
 }) {
   const [trail, setTrail] = useState<number[]>([]);
@@ -90,8 +93,9 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan, lab
   const [inventoryVersion, setInventoryVersion] = useState(0);
   const [policyVersion, setPolicyVersion] = useState(0);
   const observation = storageScan.observations[client.id] ?? 0;
+  const clientScanning = storageScan.active?.client === client.id;
   const startCleanup: StartCleanup = (session) => {
-    if (cleanup) return;
+    if (cleanup || clientScanning) return;
     setCleanup({ ...session, observation, policyVersion });
     setCleanupOpen(true);
   };
@@ -167,7 +171,7 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan, lab
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [message, setMessage] = useState("");
+  const notify = useToast();
   const refreshSequence = useRef(0);
   const refresh = async () => {
     const sequence = ++refreshSequence.current;
@@ -200,10 +204,9 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan, lab
   async function change(command: "retire_job" | "retry_job", args: Record<string, unknown>) {
     setBusy(true);
     setError("");
-    setMessage("");
     try {
       await invoke(command, args);
-      setMessage(command === "retire_job" ? "Registro restaurado." : "Carpeta actualizada.");
+      notify("success", command === "retire_job" ? "Registro restaurado." : "Carpeta actualizada.");
     } catch (e) {
       setError(String(e));
     } finally {
@@ -218,6 +221,7 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan, lab
   ) : null;
   return (
     <div className="grid h-full min-w-0 grid-rows-[auto_minmax(0,1fr)]">
+      <div>
       <header className="cw-ui flex min-h-cw-header min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-cw-border-subtle bg-cw-surface-primary px-4 py-2 min-[640px]:px-6">
         <div className="min-w-0 flex-1 basis-40">
           <p className="text-cw-section">{client.name}</p>
@@ -234,10 +238,13 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan, lab
             onClick={() => selectModule("storage")}>Archivos</Button>
         </nav>
       </header>
+      <StorageScanProgress scan={storageScan} clientName={scanClient} restricted={clientScanning} />
+      </div>
       <div ref={work} data-work-scroll className="cw-work-area min-h-0 min-w-0 overflow-auto">
       {cleanup && !cleanupOpen && <div className="cw-ui sticky top-0 z-10 mb-3 flex flex-wrap items-center gap-2 rounded-cw-md border border-cw-border-subtle bg-cw-surface-primary p-3">
         <p role="status">Hay una revisión de limpieza en pausa en este espacio.</p>
-        <Button ref={cleanupResume} variant="primary" size="compact" onClick={() => setCleanupOpen(true)}>Reanudar revisión</Button>
+        <Button ref={cleanupResume} variant="primary" size="compact" disabled={clientScanning && storageScan.active?.source !== "cleanup"}
+          onClick={() => setCleanupOpen(true)}>Reanudar revisión</Button>
       </div>}
       {selected && (
         <main key={selected.id} hidden={!showDetail} className="cw-ui jobDetail bg-transparent">
@@ -273,7 +280,7 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan, lab
               <h1 id="detail-title" tabIndex={-1} className="text-cw-page">{selected.name}</h1>
               <JobContextSummary job={selected} illustrated />
             </div>
-            <JobAdmin job={selected} client={client.id} refresh={refresh} />
+            <JobAdmin job={selected} client={client.id} refresh={refresh} mutationBlocked={clientScanning} />
           </div>
             <JobDetail
               client={client.id}
@@ -306,9 +313,6 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan, lab
             }} />
         </div>}
         <div hidden={tab !== "jobs"}>
-          <p role="status" className="feedback">
-            {message}
-          </p>
           {error && (
             <p className="error" role="alert">
               {error}
@@ -325,11 +329,11 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan, lab
                 client={client.id}
                 jobs={jobs}
                 scopes={scopes}
-                disabled={loading || busy}
+                disabled={loading || busy || clientScanning}
                 refresh={refreshAfterChange}
                 onRegistered={(warnings) => {
-                  setError("");
-                  setMessage(["Encargo registrado.", ...warnings].join(" "));
+                  notify("success", "Encargo registrado.");
+                  if (warnings.length) notify("warning", warnings.join(" "));
                 }}
               />
             }
@@ -343,6 +347,7 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan, lab
                 refreshJobs={refresh}
                 drafts={scopeDrafts}
                 loading={loading}
+                mutationBlocked={clientScanning}
                 onBusy={setScopeBusy}
                 entry={historyEntry}
                 openHistory={openHistory}
@@ -353,8 +358,8 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan, lab
             jobs={jobs}
             scopes={scopes}
             client={client.id}
+            mutationBlocked={clientScanning}
             open={openJob}
-            onError={setError}
             restore={(job) =>
               void change("retire_job", {
                 client: client.id,
@@ -369,7 +374,8 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan, lab
         </div>
       </main>
       {cleanup && <>
-        <CleanupReview client={client.id} job={cleanup.job} rows={cleanup.rows} returnFocus={cleanup.returnFocus} open={active && cleanupOpen} storageScan={storageScan}
+        <CleanupReview client={client.id} clientName={client.name} job={cleanup.job} rows={cleanup.rows}
+          returnFocus={cleanup.returnFocus} open={active && cleanupOpen} storageScan={storageScan}
           invalidated={cleanup.observation !== observation || cleanup.policyVersion !== policyVersion}
           onSuspend={() => {
             setCleanupOpen(false);
@@ -400,6 +406,7 @@ function App({ initial, laboratory }: { initial: Client[]; laboratory: boolean }
   const scopeDrafts = useRef(new Map<number, ScopeDraft>());
   const [scopeBusy, setScopeBusy] = useState(false);
   const [clients, setClients] = useState<Client[]>(initial);
+  const scanClient = clients.find(client => client.id === storageScan.active?.client)?.name ?? "";
   const [active, setActive] = useState<number | null>(initial[0]?.id ?? null);
   const [visited, setVisited] = useState(() => new Set(initial.slice(0, 1).map(client => client.id)));
   const [outlet, setOutlet] = useState<HTMLDivElement | null>(null);
@@ -484,6 +491,8 @@ function App({ initial, laboratory }: { initial: Client[]; laboratory: boolean }
       </aside>
       <div className="relative min-h-0 min-w-0">
         {creating && (
+          <div className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)]">
+          <div><StorageScanProgress scan={storageScan} clientName={scanClient} /></div>
           <main className="cw-ui h-full overflow-auto p-6">
             <h1 className="text-cw-page">Nuevo espacio</h1>
             <form className="mt-4 grid w-full max-w-cw-modal-standard gap-4 rounded-cw-lg border border-cw-border-subtle bg-cw-surface-primary p-4"
@@ -510,6 +519,7 @@ function App({ initial, laboratory }: { initial: Client[]; laboratory: boolean }
               <div><Button type="submit" variant="primary" disabled={busy || !root || !name.trim()}>Crear espacio</Button></div>
             </form>
           </main>
+          </div>
         )}
         <div ref={setOutlet} className="absolute inset-0 min-w-0 empty:hidden" />
         {clients.filter(client => visited.has(client.id)).map(client => {
@@ -517,7 +527,7 @@ function App({ initial, laboratory }: { initial: Client[]; laboratory: boolean }
           return (
             <ClientWorkspace key={client.id} outlet={shown ? outlet : null}>
               <ClientView client={client} active={shown} scopeDrafts={scopeDrafts.current}
-                onScopeBusy={setScopeBusy} storageScan={storageScan} laboratory={laboratory} />
+                onScopeBusy={setScopeBusy} storageScan={storageScan} scanClient={scanClient} laboratory={laboratory} />
             </ClientWorkspace>
           );
         })}
@@ -531,6 +541,7 @@ function windowLabel() {
 }
 const label = windowLabel();
 const laboratory = label === "laboratorio-principal";
-root.render(label === "laboratorio" ? <main><h1>Laboratorio de almacenamiento</h1><SupervisedLab standalone /></main> :
-  <Startup laboratory={laboratory}>{(initial) => <App initial={initial} laboratory={laboratory} />}</Startup>,
+root.render(<ToastProvider>{label === "laboratorio" ? <main><h1>Laboratorio de almacenamiento</h1><SupervisedLab standalone /></main> :
+  <Startup laboratory={laboratory}>{(initial) => <App initial={initial} laboratory={laboratory} />}</Startup>}
+  </ToastProvider>,
 );

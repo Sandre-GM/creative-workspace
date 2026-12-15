@@ -6,6 +6,7 @@ mod inventory;
 mod memberships;
 mod provision;
 mod recovery;
+mod scan_access;
 mod scopes;
 mod storage_scan;
 #[cfg(any(test, feature = "laboratory"))]
@@ -33,7 +34,7 @@ struct Lab {
     environment: Environment,
     arena: PathBuf,
     db: PathBuf,
-    scan: Mutex<()>,
+    scan: scan_access::ScanAccess,
 }
 #[tauri::command]
 async fn list_scopes(lab: State<'_, Lab>, client: i64) -> Result<Vec<scopes::Scope>> {
@@ -66,6 +67,8 @@ fn apply_scope(
     original: &str,
     items: &[scopes::Draft],
 ) -> Result<Saved> {
+    let _lease = items.iter().any(|item| item.kind != "linked")
+        .then(|| lab.scan.write(client)).transpose()?;
     let (id, create) = scopes::save(
         &mut store::connect(&lab.db)?,
         client,
@@ -150,6 +153,7 @@ async fn create_client(lab: State<'_, Lab>, pending: State<'_, PendingRoot>, nam
 }
 #[tauri::command]
 async fn register_job(lab: State<'_, Lab>, client: i64, name: String) -> Result<i64> {
+    let _lease = lab.scan.write(client)?;
     let day = chrono::Local::now().format("%m-%d-%y").to_string();
     let id = store::insert_job(
         &store::connect(&lab.db)?,
@@ -163,6 +167,7 @@ async fn register_job(lab: State<'_, Lab>, client: i64, name: String) -> Result<
 }
 #[tauri::command]
 async fn retry_job(lab: State<'_, Lab>, client: i64, job: i64) -> Result<()> {
+    let _lease = lab.scan.write(client)?;
     delivery::require_job(&store::connect(&lab.db)?, client, job)?;
     lab.provision(job)
 }
@@ -172,26 +177,56 @@ async fn scan_job(app: tauri::AppHandle, client: i64, job: i64) -> Result<Size> 
     tauri::async_runtime::spawn_blocking(move || {
         let lab = app.state::<Lab>();
         delivery::require_job(&store::connect(&lab.db)?, client, job)?;
-        let _scan = lab
-            .scan
-            .try_lock()
-            .map_err(|_| "Hay un escaneo en curso.")?;
+        let _scan = lab.scan.storage(client)?;
         let paths = lab.folders(job)?;
         fsops::measure(paths.last().ok_or("Falta la carpeta vinculada.")?)
     })
     .await
     .map_err(|e| e.to_string())?
 }
+fn job_folder_pins(lab: &Lab, client: i64, job: i64) -> Result<Vec<Dir>> {
+    delivery::require_job(&store::connect(&lab.db)?, client, job)?;
+    lab.folders(job).map_err(|e| format!("Comprueba la disponibilidad de la carpeta registrada. {e}"))
+}
+
 #[tauri::command]
 async fn open_job(lab: State<'_, Lab>, client: i64, job: i64) -> Result<()> {
-    delivery::require_job(&store::connect(&lab.db)?, client, job)?;
-    let paths = lab.folders(job).map_err(|e| format!("Comprueba la disponibilidad de la carpeta registrada. {e}"))?;
+    let paths = job_folder_pins(&lab, client, job)?;
     let windows = std::env::var_os("SystemRoot").ok_or("Falta SystemRoot")?;
     Command::new(PathBuf::from(windows).join("explorer.exe"))
         .arg(&paths.last().ok_or("Falta la carpeta vinculada.")?.path)
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum FolderTarget {
+    Job { job: i64 },
+    Revision { job: i64, id: i64 },
+    Inventory { id: i64 },
+}
+
+fn validated_folder_path(lab: &Lab, client: i64, target: FolderTarget) -> Result<String> {
+    let pins = match target {
+        FolderTarget::Job { job } => job_folder_pins(lab, client, job),
+        FolderTarget::Revision { job, id } => recovery::revision_folder_pins(lab, client, job, id),
+        FolderTarget::Inventory { id } => inventory::storage_folder_pins(lab, client, id),
+    }?;
+    let folder = pins.last().ok_or("Falta la carpeta vinculada.")?;
+    if !folder.path.is_absolute() {
+        return Err("Se esperaba una ruta absoluta de la carpeta.".into());
+    }
+    storage_scan::confirm_location(folder.handle(), &folder.path)?;
+    folder.path.to_str().map(str::to_owned).ok_or_else(|| "La ruta no se puede representar como texto.".into())
+}
+
+#[tauri::command]
+async fn folder_path(app: tauri::AppHandle, client: i64, target: FolderTarget) -> Result<String> {
+    tauri::async_runtime::spawn_blocking(move || validated_folder_path(&app.state::<Lab>(), client, target))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -246,10 +281,10 @@ async fn initialize(app: tauri::AppHandle, action: String) -> Result<String> {
                 _ => return Err("Acción inválida".into()),
             }
         }
-        let db = upgrade::prepare(&base, source.as_deref())?;
+        let (db, initial_clients) = upgrade::prepare_workspace(&base, source.as_deref())?;
         let arena = if environment == Environment::Laboratory {
             let directory = guard.child("Laboratorio", true)?;
-            if store::clients(&store::connect(&db)?)?.is_empty() {
+            if initial_clients.is_empty() {
                 directory.child("Estudio Demo", true)?;
             }
             directory.path
@@ -262,7 +297,7 @@ async fn initialize(app: tauri::AppHandle, action: String) -> Result<String> {
             environment,
             arena,
             db,
-            scan: Mutex::new(()),
+            scan: scan_access::ScanAccess::default(),
         });
         Ok("ready".into())
     })
@@ -278,6 +313,7 @@ async fn update_state(
     field: String,
     value: String,
 ) -> Result<()> {
+    let _lease = lab.scan.write(client)?;
     let db = store::connect(&lab.db)?;
     store::update_state(&db, client, job, &field, &value)
 }
@@ -349,8 +385,7 @@ fn main() {
     }
     let builder = tauri::Builder::default()
         .manage(Mutex::new(()))
-        .manage(PendingRoot::default())
-        .manage(inventory::Scans::default());
+        .manage(PendingRoot::default());
     #[cfg(feature = "laboratory")]
     let builder = builder.manage(inventory::recycle_lab::supervised::Session::default());
     builder
@@ -368,6 +403,7 @@ fn main() {
             inventory::cleanup::cleanup_review,
             inventory::cleanup::cleanup_local_folder,
             inventory::cleanup::cleanup_decision,
+            inventory::cleanup::cleanup_cancel,
             #[cfg(feature = "laboratory")] inventory::cleanup::open_recycle_bin,
             #[cfg(feature = "laboratory")] inventory::recycle_lab::launch_lab,
             #[cfg(feature = "laboratory")] inventory::recycle_lab::supervised::supervised_lab,
@@ -395,7 +431,8 @@ fn main() {
             register_job,
             retry_job,
             scan_job,
-            open_job
+            open_job,
+            folder_path
         ])
         .run(context)
         .expect("Error al iniciar Creative Workspace");

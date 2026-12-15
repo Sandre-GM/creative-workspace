@@ -19,21 +19,53 @@ use crate::{
     store::{self, err},
     Lab,
 };
+use crate::storage_scan::Inspection;
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use std::{
     collections::{BTreeSet, HashMap},
     fs,
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
-    },
+    sync::atomic::AtomicBool,
+    time::{Duration, Instant},
 };
-use tauri::{Manager, State};
+use tauri::{ipc::Channel, Manager, State};
 
-#[derive(Default)]
-pub struct Scans(Mutex<HashMap<i64, Arc<AtomicBool>>>);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ScanStage {
+    Preparing,
+    MeasuringRoot,
+    Discovering,
+    MeasuringFolders,
+    Updating,
+    Evaluating,
+    Finalizing,
+}
+
+#[derive(Serialize)]
+pub struct ScanProgress {
+    client: i64,
+    operation: String,
+    stage: ScanStage,
+    count: Option<(usize, usize)>,
+    activity: Option<Activity>,
+}
+#[derive(Clone, Serialize)]
+struct Activity {
+    folder: String,
+    files: i64,
+    logical: i64,
+    read: u64,
+}
+
+#[derive(Serialize)]
+pub struct ScanOutcome {
+    omissions: Vec<(String, String)>,
+    rows: Vec<Row>,
+    checked_at: String,
+    warning: String,
+}
 fn root(db: &Connection, client: i64) -> Result<String> {
     let root: String = db
         .query_row("SELECT root FROM clients WHERE id=?", [client], |r| {
@@ -52,7 +84,7 @@ fn relative(path: &str) -> Result<String> {
     }
     Ok(norm)
 }
-#[derive(Clone, Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 pub struct Claim {
     day: String,
     job: i64,
@@ -150,7 +182,7 @@ fn claims(db: &Connection, client: i64) -> Result<Vec<Claim>> {
     }
     Ok(claims)
 }
-#[derive(Serialize)]
+#[derive(PartialEq, Serialize)]
 pub struct Row {
     absolute: String,
     origin: Option<String>,
@@ -183,6 +215,14 @@ fn beneath(a: &str, b: &str) -> bool {
     a.strip_prefix(b).is_some_and(|tail| tail.starts_with('\\'))
 }
 fn list(db: &Connection, client: i64) -> Result<Vec<Row>> {
+    list_cancellable(db, client, &AtomicBool::new(false))
+}
+fn list_cancellable(db: &Connection, client: i64, cancel: &AtomicBool) -> Result<Vec<Row>> {
+    evaluate_rows(db, client, cancel, None)
+}
+
+fn evaluate_rows(db: &Connection, client: i64, cancel: &AtomicBool, folder: Option<i64>) -> Result<Vec<Row>> {
+    checkpoint(cancel)?;
     let claims = claims(db, client)?;
     let mut stmt=db.prepare("SELECT p.id,p.relative,p.checked,p.state,p.risk,p.bytes,p.files,p.measured,p.skipped,p.permanent,p.newest,p.retired_at,p.digest,
         CASE WHEN a.availability='cleaned' THEN a.confirmed_at END
@@ -229,11 +269,15 @@ fn list(db: &Connection, client: i64) -> Result<Vec<Row>> {
         .map(|r| r.path.to_lowercase())
         .collect();
     let owned: Vec<_> = claims.iter().map(|c| c.path.to_lowercase()).collect();
+    if let Some(folder) = folder {
+        rows.retain(|row| row.id == folder);
+    }
     let mut authorizations = db.prepare(
         "SELECT EXISTS(SELECT 1 FROM cleanup_authorizations WHERE client_id=? AND folder_id=?
          AND job_id=? AND revision_id IS ? AND delivery_id=? AND verified_at=? AND digest=? AND invalidated_at IS NULL)"
     ).map_err(err)?;
     for row in &mut rows {
+        checkpoint(cancel)?;
         row.has_evidence = row.digest.is_some();
         let p = row.path.to_lowercase();
         row.claims = claims
@@ -338,6 +382,20 @@ fn discover(
     }
     Ok(())
 }
+fn monitored(dir: &Dir, folder: &str, cancel: &AtomicBool, roots: &storage_scan::SyncRoots,
+    mode: Inspection, mut emit: impl FnMut(Activity)) -> Result<Measure> {
+    let mut last = Instant::now();
+    let mut activity = Activity { folder: folder.into(), files: 0, logical: 0, read: 0 };
+    storage_scan::observe(dir, cancel, roots, mode, &mut |files, logical, read| {
+        activity.files = activity.files.max(files);
+        activity.logical = activity.logical.max(logical);
+        activity.read += read as u64;
+        if last.elapsed() >= Duration::from_millis(250) {
+            emit(activity.clone());
+            last = Instant::now();
+        }
+    })
+}
 fn observe(
     lab: &Lab,
     root: &str,
@@ -405,7 +463,7 @@ fn probe_inventory_path(
 pub(super) fn check_original(
     lab: &Lab, client: i64, job: i64,
 ) -> Result<()> {
-    let _guard = lab.scan.try_lock().map_err(|_| "Hay otra operación en curso.")?;
+    let _guard = lab.scan.storage(client)?;
     let mut db = store::connect(&lab.db)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(err)?;
     crate::delivery::require_job(&tx, client, job)?;
@@ -438,10 +496,16 @@ pub(super) fn check_original(
     ).map_err(err)?;
     tx.commit().map_err(err)
 }
-fn scan(lab: &Lab, client: i64, cancel: &AtomicBool) -> Result<()> {
+fn scan(
+    lab: &Lab,
+    client: i64,
+    cancel: &AtomicBool,
+    progress: impl FnMut(ScanStage, Option<(usize, usize)>, Option<Activity>),
+) -> Result<ScanOutcome> {
+    checkpoint(cancel)?;
     match storage_scan::SyncRoots::read() {
-        Ok(roots) => scan_with_roots(lab, client, cancel, &roots, None),
-        Err(e) => scan_with_roots(
+        Ok(roots) => scan_report_with_roots(lab, client, cancel, &roots, None, progress),
+        Err(e) => scan_report_with_roots(
             lab,
             client,
             cancel,
@@ -449,9 +513,11 @@ fn scan(lab: &Lab, client: i64, cancel: &AtomicBool) -> Result<()> {
             Some(&format!(
                 "No se pudieron comprobar las raíces sincronizadas. {e}"
             )),
+            progress,
         ),
     }
 }
+#[cfg(any(test, feature = "laboratory"))]
 fn scan_with_roots(
     lab: &Lab,
     client: i64,
@@ -459,6 +525,18 @@ fn scan_with_roots(
     roots: &storage_scan::SyncRoots,
     uncertain: Option<&str>,
 ) -> Result<()> {
+    scan_report_with_roots(lab, client, cancel, roots, uncertain, |_, _, _| {}).map(|_| ())
+}
+
+fn scan_report_with_roots(
+    lab: &Lab,
+    client: i64,
+    cancel: &AtomicBool,
+    roots: &storage_scan::SyncRoots,
+    uncertain: Option<&str>,
+    mut progress: impl FnMut(ScanStage, Option<(usize, usize)>, Option<Activity>),
+) -> Result<ScanOutcome> {
+    checkpoint(cancel)?;
     let mut db = store::connect(&lab.db)?;
     let root = root(&db, client)?;
     let mut paths = BTreeSet::new();
@@ -477,33 +555,69 @@ fn scan_with_roots(
     {
         paths.insert(p.map_err(err)?);
     }
+    let mut omissions = Vec::new();
+    let mut collect = |folder: &str, m: &Measure| {
+        for (path, reason) in &m.omissions {
+            if omissions.len() == 16 { break; }
+            let item = (Path::new(folder).join(path).display().to_string(), reason.clone());
+            if !omissions.contains(&item) { omissions.push(item); }
+        }
+    };
     let mut total = None;
+    progress(ScanStage::MeasuringRoot, None, None);
     let discovery = (|| {
         let held = lab.client_pins(&root)?;
         let dir = held.last().ok_or("Falta la carpeta del cliente.")?;
         storage_scan::safe_ancestors(&dir.path, roots)?;
-        total = Some(storage_scan::measure(dir, cancel, roots)?);
+        let measured = monitored(dir, "", cancel, roots, Inspection::Metadata, |activity|
+            progress(ScanStage::MeasuringRoot, None, Some(activity)))?;
+        collect("", &measured);
+        total = Some(measured);
+        progress(ScanStage::Discovering, None, None);
         discover(dir, "", &mut paths, cancel, roots)
     })();
     checkpoint(cancel)?;
     // A missing root still yields historical rows. Incomplete discovery can never yield candidates.
     let discovery_issue = discovery.err();
-    let mut updates = Vec::new();
-    for p in paths {
+    let folders = paths.len();
+    progress(ScanStage::MeasuringFolders, (folders > 0).then_some((0, folders)), None);
+    let mut last_update = Instant::now();
+    let mut folder_issue = false;
+    let mut updates = Vec::with_capacity(folders);
+    for (index, p) in paths.into_iter().enumerate() {
         checkpoint(cancel)?;
         let checked = chrono::Utc::now().to_rfc3339();
-        let result = observe(
-            lab,
-            &root,
-            &p,
-            cancel,
-            roots,
-            evidence_paths.contains(&p.to_lowercase()) && uncertain.is_none(),
-        );
+        let result = (|| {
+            let mut pins = lab.client_pins(&root)?;
+            let client_dir = &pins.last().unwrap().path;
+            storage_scan::safe_ancestors(client_dir, roots)?;
+            storage_scan::check_markers(client_dir)?;
+            for part in p.split('\\') {
+                storage_scan::observed_component(part)?;
+                let path = pins.last().unwrap().path.join(part);
+                storage_scan::safe_ancestors(&path, roots)?;
+                let next = Dir::pin(&path)?;
+                storage_scan::check_markers(&next.path)?;
+                storage_scan::confirm_location(next.handle(), &next.path)?;
+                pins.push(next);
+            }
+            let dir = pins.last().unwrap();
+            let mode = if discovery_issue.is_some() || uncertain.is_some() || !evidence_paths.contains(&p.to_lowercase()) {
+                Inspection::Metadata
+            } else if total.as_ref().is_some_and(|m| m.skipped > 0) {
+                Inspection::ScreenThenEvidence
+            } else {
+                Inspection::Evidence
+            };
+            monitored(dir, &p, cancel, roots, mode,
+                |activity| progress(ScanStage::MeasuringFolders, Some((index, folders)), Some(activity)))
+        })();
+        if let Ok(m) = &result { collect(&p, m); }
         checkpoint(cancel)?;
         let mut found_without_measurement = false;
         let (state, risk, m) = match result {
             Ok(mut m) if discovery_issue.is_some() => {
+                m.digest = None;
                 m.skipped += 1;
                 (
                     "Parcial",
@@ -533,8 +647,16 @@ fn scan_with_roots(
                 (state, e, None)
             }
         };
+        folder_issue |= matches!(state, "Parcial" | "Inaccesible" | "Requiere revisión");
         updates.push((p, checked, state, risk, m, found_without_measurement));
+        let finished = index + 1;
+        if finished == folders || last_update.elapsed() >= Duration::from_millis(180) {
+            progress(ScanStage::MeasuringFolders, Some((finished, folders)), None);
+            last_update = Instant::now();
+        }
     }
+    progress(ScanStage::Updating, None, None);
+    checkpoint(cancel)?;
     let tx = db.transaction().map_err(err)?;
     let warning = discovery_issue
         .as_deref()
@@ -545,13 +667,16 @@ fn scan_with_roots(
                 .filter(|m| m.skipped > 0)
                 .map(|m| m.risk.as_str())
         })
-        .unwrap_or("");
+        .or(folder_issue.then_some("Algunas carpetas quedaron inaccesibles o con medición incompleta."))
+        .unwrap_or("")
+        .to_owned();
+    let checked_at = chrono::Utc::now().to_rfc3339();
     tx.execute(
         "INSERT OR REPLACE INTO storage_totals VALUES (?,?,?,?)",
         params![
             client,
             total.as_ref().map(|m| m.bytes),
-            chrono::Utc::now().to_rfc3339(),
+            checked_at,
             warning
         ],
     )
@@ -568,7 +693,13 @@ fn scan_with_roots(
         }
     }
     checkpoint(cancel)?;
-    tx.commit().map_err(err)
+    progress(ScanStage::Evaluating, None, None);
+    let rows = projected_paths(lab, &tx, client, cancel)?;
+    progress(ScanStage::Finalizing, None, None);
+    // The projection must succeed and cancellation is honored before committing.
+    checkpoint(cancel)?;
+    tx.commit().map_err(err)?;
+    Ok(ScanOutcome { rows, checked_at, warning, omissions })
 }
 fn view(lab: &Lab, db: &Connection, client: i64) -> Result<Vec<Row>> {
     let tx = db.unchecked_transaction().map_err(err)?;
@@ -578,8 +709,11 @@ fn view(lab: &Lab, db: &Connection, client: i64) -> Result<Vec<Row>> {
 }
 
 fn rows_with_paths(lab: &Lab, db: &Connection, client: i64) -> Result<Vec<Row>> {
+    projected_paths(lab, db, client, &AtomicBool::new(false))
+}
+fn projected_paths(lab: &Lab, db: &Connection, client: i64, cancel: &AtomicBool) -> Result<Vec<Row>> {
     let base = lab.client_path(&root(db, client)?)?;
-    let mut rows = list(db, client)?;
+    let mut rows = list_cancellable(db, client, cancel)?;
     for r in &mut rows {
         r.absolute = base.join(&r.path).to_string_lossy().into_owned();
     }
@@ -621,40 +755,29 @@ pub async fn storage_list(lab: State<'_, Lab>, client: i64) -> Result<Vec<Row>> 
     view(&lab, &store::connect(&lab.db)?, client)
 }
 #[tauri::command]
-pub async fn storage_scan(app: tauri::AppHandle, client: i64) -> Result<Vec<Row>> {
-    let cancel = Arc::new(AtomicBool::new(false));
-    {
-        let scans = app.state::<Scans>();
-        let mut active = scans.0.lock().map_err(|e| e.to_string())?;
-        if active.contains_key(&client) {
-            return Err("Análisis ya en curso.".into());
-        }
-        active.insert(client, cancel.clone());
+pub async fn storage_scan(
+    app: tauri::AppHandle,
+    client: i64,
+    operation: String,
+    progress: Channel<ScanProgress>,
+) -> Result<ScanOutcome> {
+    if operation.len() != 36 || !operation.bytes().all(|b| b == b'-' || b.is_ascii_hexdigit()) {
+        return Err("Identificador de análisis inválido.".into());
     }
-    let worker = app.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        let lab = worker.state::<Lab>();
-        let _guard = lab
-            .scan
-            .try_lock()
-            .map_err(|_| "Hay otro análisis en curso.")?;
-        scan(&lab, client, &cancel)?;
-        view(&lab, &store::connect(&lab.db)?, client)
+    let lease = app.state::<Lab>().scan.start(client, operation.clone())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let report = |stage, count, activity| {
+            let _ = progress.send(ScanProgress { client, operation: operation.clone(), stage, count, activity });
+        };
+        report(ScanStage::Preparing, None, None);
+        scan(&app.state::<Lab>(), client, &lease.cancel, report)
     })
-    .await;
-    app.state::<Scans>()
-        .0
-        .lock()
-        .map_err(|e| e.to_string())?
-        .remove(&client);
-    result.map_err(|e| e.to_string())?
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[tauri::command]
-pub fn storage_cancel(scans: State<'_, Scans>, client: i64) -> Result<()> {
-    if let Some(c) = scans.0.lock().map_err(|e| e.to_string())?.get(&client) {
-        c.store(true, Ordering::Release);
-    }
-    Ok(())
+pub fn storage_cancel(lab: State<'_, Lab>, client: i64, operation: String) -> Result<()> {
+    lab.scan.cancel(client, &operation)
 }
 #[tauri::command]
 pub async fn storage_protect(
@@ -663,6 +786,7 @@ pub async fn storage_protect(
     id: i64,
     protected: bool,
 ) -> Result<Vec<Row>> {
+    let _lease = lab.scan.storage(client)?;
     let db = store::connect(&lab.db)?;
     if db
         .execute(
@@ -676,8 +800,7 @@ pub async fn storage_protect(
     }
     view(&lab, &db, client)
 }
-#[tauri::command]
-pub async fn storage_open(lab: State<'_, Lab>, client: i64, id: i64) -> Result<()> {
+pub(super) fn storage_folder_pins(lab: &Lab, client: i64, id: i64) -> Result<Vec<Dir>> {
     let db = store::connect(&lab.db)?;
     let rel: String = db
         .query_row(
@@ -686,11 +809,17 @@ pub async fn storage_open(lab: State<'_, Lab>, client: i64, id: i64) -> Result<(
             |r| r.get(0),
         )
         .map_err(err)?;
-    relative(&rel)?;
-    let pins = recovery::pins(&lab, &root(&db, client)?, Path::new(&rel))?;
+    let rel = relative(&rel)?;
+    let pins = recovery::pins(lab, &root(&db, client)?, Path::new(&rel))?;
     let path = &pins.last().unwrap().path;
     storage_scan::safe_ancestors(path, &storage_scan::SyncRoots::read().unwrap_or_default())?;
-    open_in_explorer(path)
+    Ok(pins)
+}
+
+#[tauri::command]
+pub async fn storage_open(lab: State<'_, Lab>, client: i64, id: i64) -> Result<()> {
+    let pins = storage_folder_pins(&lab, client, id)?;
+    open_in_explorer(&pins.last().unwrap().path)
 }
 
 fn open_in_explorer(path: &Path) -> Result<()> {

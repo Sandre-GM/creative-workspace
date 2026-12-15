@@ -244,6 +244,7 @@ pub async fn append_scope(
     revision: bool,
     changes: Option<RevisionBrief>,
 ) -> Result<()> {
+    let _lease = revision.then(|| lab.scan.write(client)).transpose()?;
     append(
         &mut store::connect(&lab.db)?,
         client,
@@ -417,6 +418,7 @@ pub async fn new_scope_job(
     scope: Option<i64>,
     input: Addition,
 ) -> Result<crate::Saved> {
+    let _lease = lab.scan.write(client)?;
     let id = create_in_scope(&mut store::connect(&lab.db)?, client, scope, &input)?;
     let warnings = if input.folder {
         lab.provision(id).err().into_iter().collect()

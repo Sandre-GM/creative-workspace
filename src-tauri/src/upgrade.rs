@@ -32,7 +32,12 @@ fn pin_database(path: &Path, share: u32) -> Result<std::fs::File> {
 }
 
 /// Build and validate a separate database, then atomically expose it.
+#[cfg(test)]
 pub fn prepare(base: &Path, source: Option<&Path>) -> Result<PathBuf> {
+    prepare_workspace(base, source).map(|(path, _)| path)
+}
+
+pub fn prepare_workspace(base: &Path, source: Option<&Path>) -> Result<(PathBuf, Vec<store::Client>)> {
     let dest = base.join(ACTIVE);
     if database_exists(&dest)? {
         let _pin = pin_database(&dest, FILE_SHARE_READ | FILE_SHARE_WRITE)?;
@@ -47,8 +52,7 @@ pub fn prepare(base: &Path, source: Option<&Path>) -> Result<PathBuf> {
         count(&db, "cleanup_authorizations")?;
         count(&db, "manual_cleanups")?;
         store::jobs(&db, -1)?;
-        store::clients(&db)?;
-        return Ok(dest);
+        return Ok((dest, store::clients(&db)?));
     }
     let staged = tempfile::NamedTempFile::new_in(base).map_err(|e| e.to_string())?;
     let mut counts = Vec::new();
@@ -107,11 +111,13 @@ pub fn prepare(base: &Path, source: Option<&Path>) -> Result<PathBuf> {
         snapshot_info = Some((path, v));
     }
     store::init(staged.path())?;
+    let clients;
     {
         let db = readonly(staged.path())?;
         validate(&db)?;
         validate_memberships(&db)?;
-        for client in store::clients(&db)? {
+        clients = store::clients(&db)?;
+        for client in &clients {
             store::jobs(&db, client.id)?;
             crate::scopes::list(&db, client.id)?;
         }
@@ -161,7 +167,7 @@ pub fn prepare(base: &Path, source: Option<&Path>) -> Result<PathBuf> {
     }
     staged.as_file().sync_all().map_err(|e| e.to_string())?;
     staged.persist_noclobber(&dest).map_err(|e| e.to_string())?;
-    Ok(dest)
+    Ok((dest, clients))
 }
 
 fn validate_memberships(db: &Connection) -> Result<()> {

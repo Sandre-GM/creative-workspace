@@ -202,26 +202,100 @@ pub enum LocalAction {
     Check,
 }
 
-fn local_folder(
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Stage {
+    Validating,
+    ReadingEvidence,
+    Recording,
+    Opening,
+}
+
+#[derive(Serialize)]
+pub struct Progress {
+    stage: Stage,
+    activity: Option<Activity>,
+}
+
+struct Work<'a> {
+    cancel: &'a AtomicBool,
+    report: &'a dyn Fn(Stage, Option<Activity>),
+}
+
+impl Work<'_> {
+    fn stage(&self, stage: Stage) {
+        (self.report)(stage, None);
+    }
+
+    fn checkpoint(&self) -> Result<()> {
+        checkpoint(self.cancel).map_err(|_| "Comprobación de limpieza cancelada.".into())
+    }
+
+    fn evidence(&self, dir: &Dir, path: &str, roots: &storage_scan::SyncRoots) -> Result<Measure> {
+        self.stage(Stage::ReadingEvidence);
+        let result = monitored(dir, path, self.cancel, roots, Inspection::Evidence,
+            |activity| (self.report)(Stage::ReadingEvidence, Some(activity)));
+        self.checkpoint()?;
+        result
+    }
+}
+
+fn run_cleanup<T>(
+    lab: &Lab, client: i64, operation: String, progress: Channel<Progress>,
+    run: impl FnOnce(&Work<'_>) -> Result<T>,
+) -> Result<T> {
+    let (_guard, cancel) = lab.scan.start_cleanup(client, operation)?;
+    run(&Work { cancel: &cancel, report: &|stage, activity| {
+        let _ = progress.send(Progress { stage, activity });
+    } })
+}
+
+fn cleanup_row(db: &Connection, client: i64, folder: i64) -> Result<Row> {
+    evaluate_rows(db, client, &AtomicBool::new(false), Some(folder))?.into_iter().next()
+        .ok_or_else(|| "Carpeta ajena o desconocida.".into())
+}
+
+fn snapshot(db: &mut Connection, client: i64, folder: i64) -> Result<(Row, String)> {
+    let tx = db.transaction().map_err(err)?;
+    let row = cleanup_row(&tx, client, folder)?;
+    let client_root = root(&tx, client)?;
+    tx.commit().map_err(err)?;
+    Ok((row, client_root))
+}
+
+fn require_same_context(db: &Connection, client: i64, row: &Row, client_root: &str) -> Result<()> {
+    if cleanup_row(db, client, row.id)? != *row || root(db, client)? != client_root {
+        return Err("Actualiza la evaluación de la carpeta seleccionada.".into());
+    }
+    Ok(())
+}
+
+fn transaction_after_inspection(db: &mut Connection) -> Result<rusqlite::Transaction<'_>> {
+    // Avoid waiting on another writer after the filesystem evidence was observed.
+    db.busy_timeout(Duration::ZERO).map_err(err)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|error| {
+        if matches!(error.sqlite_error_code(), Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)) {
+            "Otra operación está guardando cambios. Vuelve a intentar la comprobación.".to_owned()
+        } else {
+            err(error)
+        }
+    })?;
+    tx.busy_timeout(store::BUSY_TIMEOUT).map_err(err)?;
+    Ok(tx)
+}
+
+fn inspect_local_folder(
     lab: &Lab,
     client: i64,
     selection: Selection,
     action: LocalAction,
     sync_roots: impl FnOnce() -> Result<storage_scan::SyncRoots>,
     open: impl FnOnce(&Path) -> Result<()>,
+    work: &Work<'_>,
 ) -> Result<Outcome> {
-    use rusqlite::TransactionBehavior::Immediate;
-
-    let _guard = lab
-        .scan
-        .try_lock()
-        .map_err(|_| "Hay otra operación en curso.")?;
+    work.stage(Stage::Validating);
     let mut db = store::connect(&lab.db)?;
-    let tx = db.transaction_with_behavior(Immediate).map_err(err)?;
-    let row = list(&tx, client)?
-        .into_iter()
-        .find(|row| row.id == selection.id)
-        .ok_or("Carpeta ajena o desconocida.")?;
+    let (row, client_root) = snapshot(&mut db, client, selection.id)?;
     let expected = selection
         .expected
         .ok_or("Falta el contexto de la revisión.")?;
@@ -236,29 +310,35 @@ fn local_folder(
     if !row.eligible {
         return Err(row.reason);
     }
-    let client_root = root(&tx, client)?;
-    let relative = relative(&row.path)?;
     let digest = &row.digest;
+    if matches!(action, LocalAction::Open) && digest.is_none() {
+        return Err("Falta una huella de contenido. Repite el análisis.".into());
+    }
 
+    work.checkpoint()?;
     let inspected = sync_roots().and_then(|roots| {
-        let (pins, present) = probe_inventory_path(lab, &client_root, &relative, &roots)?;
+        let (pins, present) = probe_inventory_path(lab, &client_root, &row.path, &roots)?;
         if !present {
-            return Ok(None);
+            return Ok((pins, None));
         }
         let dir = pins.last().unwrap();
-        let cancel = AtomicBool::new(false);
         let m = if digest.is_some() {
-            storage_scan::evidence(dir, &cancel, &roots)
+            work.evidence(dir, &row.path, &roots)
         } else {
-            storage_scan::measure(dir, &cancel, &roots)
+            storage_scan::measure(dir, work.cancel, &roots)
         }?;
         if m.skipped != 0 || !m.risk.is_empty() {
             return Err(m.risk);
         }
-        Ok(Some((pins, m)))
+        Ok((pins, Some(m)))
     });
-    let (state, status, detail) = match inspected {
-        Ok(Some((_, m))) if digest.is_some() && m.digest != *digest
+    work.checkpoint()?;
+    work.stage(Stage::Recording);
+    let tx = transaction_after_inspection(&mut db)?;
+    require_same_context(&tx, client, &row, &client_root)?;
+    work.checkpoint()?;
+    let (state, status, detail) = match &inspected {
+        Ok((_, Some(m))) if digest.is_some() && m.digest != *digest
             || row.newest.is_some_and(|newest| m.newest != newest)
             || row.bytes.is_some_and(|bytes| m.bytes != bytes)
             || row.files.is_some_and(|files| m.files != files) => (
@@ -266,22 +346,29 @@ fn local_folder(
                 "Carpeta modificada",
                 "La evidencia local difiere del último análisis.".into(),
             ),
-        Ok(Some((pins, _))) => {
+        Ok((pins, Some(_))) => {
             let (status, detail) = match action {
                 LocalAction::Open => {
-                    open(&pins.last().unwrap().path)?;
+                    let dir = pins.last().unwrap();
+                    storage_scan::confirm_location(dir.handle(), &dir.path)?;
+                    record_decision(&tx, client, &row, &chrono::Utc::now().to_rfc3339(),
+                        "Comprobación correcta", "El contenido y la identidad coinciden. Se solicitó la apertura en Explorer.")?;
+                    work.stage(Stage::Opening);
+                    work.checkpoint()?;
+                    open(&dir.path)?;
                     ("Apertura solicitada", "Revisa los archivos en Explorer.")
                 }
                 LocalAction::Check => ("Carpeta disponible", "Se pudo consultar la carpeta registrada."),
             };
+            tx.commit().map_err(err)?;
             return Ok(Outcome { id: row.id, status: status.into(), detail: detail.into(), stale: false, observed_at: None });
         }
-        Ok(None) => (
+        Ok((_, None)) => (
             "Ruta no encontrada",
             "Carpeta ausente",
             "La ruta no se encontró dentro de la raíz del cliente. Se conserva su vínculo histórico.".into(),
         ),
-        Err(error) => ("Inaccesible", "Estado desconocido o inaccesible", error),
+        Err(error) => ("Inaccesible", "Estado desconocido o inaccesible", error.clone()),
     };
     let checked = chrono::Utc::now().to_rfc3339();
     tx.execute(
@@ -312,53 +399,82 @@ pub enum Decision {
     ConfirmRemoval,
 }
 
-fn decide(
+fn apply_cleanup_decision(
     lab: &Lab, client: i64, folder: i64, checked: &str, decision: Decision,
     sync_roots: impl FnOnce() -> Result<storage_scan::SyncRoots>,
+    work: &Work<'_>,
 ) -> Result<()> {
-    let _guard = lab.scan.try_lock().map_err(|_| "Hay otra operación en curso.")?;
+    work.stage(Stage::Validating);
     let mut db = store::connect(&lab.db)?;
+    if matches!(decision, Decision::Authorize) {
+        let (row, client_root) = snapshot(&mut db, client, folder)?;
+        require_observation(&row, checked)?;
+        if row.authorization_active {
+            return Ok(());
+        }
+        if !row.can_authorize {
+            return Err("La evaluación actual impide confirmar esta decisión.".into());
+        }
+        let roots = sync_roots()?;
+        let pins = inventory_pins(lab, &client_root, &row.path, &roots)?;
+        let measurement = work.evidence(pins.last().unwrap(), &row.path, &roots)?;
+        if measurement.skipped != 0 || !measurement.risk.is_empty() {
+            return Err(format!("Lectura incompleta. {}", measurement.risk));
+        }
+        if measurement.digest != row.digest {
+            return Err("El contenido o su identidad cambió. Repite el análisis.".into());
+        }
+        work.stage(Stage::Recording);
+        let tx = transaction_after_inspection(&mut db)?;
+        require_same_context(&tx, client, &row, &client_root)?;
+        work.checkpoint()?;
+        let now = chrono::Utc::now().to_rfc3339();
+        let c = &row.claims[0];
+        tx.execute("UPDATE cleanup_authorizations SET invalidated_at=? WHERE client_id=? AND folder_id=? AND invalidated_at IS NULL",
+            params![now,client,folder]).map_err(err)?;
+        tx.execute("INSERT INTO cleanup_authorizations(client_id,folder_id,job_id,revision_id,delivery_id,digest,verified_at,authorized_at)
+             VALUES(?,?,?,?,?,?,?,?)",
+            params![client,folder,c.job,c.revision,c.verification_delivery,row.digest,c.verified,now]).map_err(err)?;
+        record_decision(&tx, client, &row, &now, "Limpieza autorizada",
+            "Autorización manual específica para los cambios locales observados.")?;
+        work.checkpoint()?;
+        tx.commit().map_err(err)?;
+        drop(pins);
+        return Ok(());
+    }
+
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(err)?;
-    let row = list(&tx, client)?.into_iter().find(|row| row.id == folder)
-        .ok_or("Carpeta ajena o desconocida.")?;
+    let row = cleanup_row(&tx, client, folder)?;
+    require_observation(&row, checked)?;
+    if row.cleaned_at.is_some() {
+        return Ok(());
+    }
+    if !row.can_confirm_removal {
+        return Err("La evaluación actual impide confirmar esta decisión.".into());
+    }
+    let (pins, present) = probe_inventory_path(lab, &root(&tx, client)?, &row.path, &sync_roots()?)?;
+    if present {
+        return Err("La carpeta está disponible. Actualiza el análisis.".into());
+    }
+    work.stage(Stage::Recording);
+    let now = chrono::Utc::now().to_rfc3339();
+    let c = &row.claims[0];
+    tx.execute("INSERT INTO manual_cleanups(client_id,folder_id,job_id,revision_id,confirmed_at)
+         VALUES(?,?,?,?,?)", params![client,folder,c.job,c.revision,now]).map_err(err)?;
+    tx.execute("UPDATE storage_paths SET checked=?,risk='',digest=NULL WHERE client_id=? AND id=?",
+        params![now,client,folder]).map_err(err)?;
+    record_decision(&tx, client, &row, &now, "Limpieza manual confirmada",
+        "El usuario confirmó la retirada y se comprobó la ausencia local.")?;
+    work.checkpoint()?;
+    tx.commit().map_err(err)?;
+    drop(pins);
+    Ok(())
+}
+
+fn require_observation(row: &Row, checked: &str) -> Result<()> {
     if row.checked != checked {
         return Err("La observación cambió. Actualiza la evaluación y vuelve a confirmar.".into());
     }
-    let now = chrono::Utc::now().to_rfc3339();
-    let mut absence_pins = None;
-    match decision {
-        Decision::Authorize if row.can_authorize => {
-            audit_evidence(lab, &tx, client, &row, &sync_roots()?)?;
-            let c = &row.claims[0];
-            tx.execute("UPDATE cleanup_authorizations SET invalidated_at=? WHERE client_id=? AND folder_id=? AND invalidated_at IS NULL",
-                params![now,client,folder]).map_err(err)?;
-            tx.execute("INSERT INTO cleanup_authorizations(client_id,folder_id,job_id,revision_id,delivery_id,digest,verified_at,authorized_at)
-                 VALUES(?,?,?,?,?,?,?,?)",
-                params![client,folder,c.job,c.revision,c.verification_delivery,row.digest,c.verified,now]).map_err(err)?;
-            record_decision(&tx, client, &row, &now, "Limpieza autorizada",
-                "Autorización manual específica para los cambios locales observados.")?;
-        }
-        Decision::ConfirmRemoval if row.can_confirm_removal => {
-            let (pins, present) =
-                probe_inventory_path(lab, &root(&tx, client)?, &row.path, &sync_roots()?)?;
-            if present {
-                return Err("La carpeta está disponible. Actualiza el análisis.".into());
-            }
-            absence_pins = Some(pins);
-            let c = &row.claims[0];
-            tx.execute("INSERT INTO manual_cleanups(client_id,folder_id,job_id,revision_id,confirmed_at)
-                 VALUES(?,?,?,?,?)", params![client,folder,c.job,c.revision,now]).map_err(err)?;
-            tx.execute("UPDATE storage_paths SET checked=?,risk='',digest=NULL WHERE client_id=? AND id=?",
-                params![now,client,folder]).map_err(err)?;
-            record_decision(&tx, client, &row, &now, "Limpieza manual confirmada",
-                "El usuario confirmó la retirada y se comprobó la ausencia local.")?;
-        }
-        Decision::Authorize if row.authorization_active => return Ok(()),
-        Decision::ConfirmRemoval if row.cleaned_at.is_some() => return Ok(()),
-        _ => return Err("La evaluación actual impide confirmar esta decisión.".into()),
-    }
-    tx.commit().map_err(err)?;
-    drop(absence_pins);
     Ok(())
 }
 
@@ -373,9 +489,12 @@ fn record_decision(
 #[tauri::command]
 pub async fn cleanup_decision(
     app: tauri::AppHandle, client: i64, folder: i64, checked: String, decision: Decision,
+    operation: String, progress: Channel<Progress>,
 ) -> Result<()> {
     tauri::async_runtime::spawn_blocking(move || {
-        decide(&app.state::<Lab>(), client, folder, &checked, decision, storage_scan::SyncRoots::read)
+        let lab = app.state::<Lab>();
+        run_cleanup(&lab, client, operation, progress, |work|
+            apply_cleanup_decision(&lab, client, folder, &checked, decision, storage_scan::SyncRoots::read, work))
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -385,19 +504,21 @@ pub async fn cleanup_local_folder(
     client: i64,
     selection: Selection,
     action: LocalAction,
+    operation: String,
+    progress: Channel<Progress>,
 ) -> Result<Outcome> {
     tauri::async_runtime::spawn_blocking(move || {
-        local_folder(
-            &app.state::<Lab>(),
-            client,
-            selection,
-            action,
-            storage_scan::SyncRoots::read,
-            open_in_explorer,
-        )
+        let lab = app.state::<Lab>();
+        run_cleanup(&lab, client, operation, progress, |work|
+            inspect_local_folder(&lab, client, selection, action, storage_scan::SyncRoots::read, open_in_explorer, work))
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn cleanup_cancel(lab: State<'_, Lab>, client: i64, operation: String) -> Result<()> {
+    lab.scan.cancel_cleanup(client, &operation)
 }
 
 fn review(
@@ -429,10 +550,7 @@ fn review(
         format!("{action}/{request}")
     };
     let context_prefix = format!("context/{request}/%");
-    let _guard = lab
-        .scan
-        .try_lock()
-        .map_err(|_| "Hay otra operación en curso.")?;
+    let _guard = lab.scan.storage(client)?;
     let mut db = store::connect(&lab.db)?;
     let mut seen = BTreeSet::new();
     for item in &selection {
@@ -451,10 +569,7 @@ fn review(
         let tx = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(err)?;
-        let row = list(&tx, client)?
-            .into_iter()
-            .find(|r| r.id == item.id)
-            .ok_or("La carpeta no pertenece al cliente.")?;
+        let row = cleanup_row(&tx, client, item.id)?;
         let reused: bool = tx
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM cleanup_history
@@ -602,8 +717,164 @@ mod tests {
             .find(|row| row.claims.iter().any(|claim| claim.job == job && claim.revision.is_none())).unwrap()
     }
 
+    fn local_folder(
+        lab: &Lab, client: i64, selection: Selection, action: LocalAction,
+        roots: impl FnOnce() -> Result<storage_scan::SyncRoots>, open: impl FnOnce(&Path) -> Result<()>,
+    ) -> Result<Outcome> {
+        let _guard = lab.scan.storage(client)?;
+        let work = Work { cancel: &AtomicBool::new(false), report: &|_, _| {} };
+        inspect_local_folder(lab, client, selection, action, roots, open, &work)
+    }
+
+    #[test]
+    #[ignore = "cronometraje sintético por etapa"]
+    fn bench_cleanup_stages() {
+        use crate::storage_scan::inspection_counts;
+        use std::time::Instant;
+
+        fn timed<T>(label: &str, operation: impl FnOnce() -> T) -> T {
+            inspection_counts::take();
+            let start = Instant::now();
+            let result = operation();
+            eprintln!("{label}: {:.2} ms {:?} (pasadas metadatos/evidencia/bytes)",
+                start.elapsed().as_secs_f64() * 1000.0, inspection_counts::take());
+            result
+        }
+
+        for _ in 0..3 {
+            let (_tmp, lab, client) = crate::tests::fixture();
+            let (job, path) = decision_fixture(&lab, client, "Cartel ficticio");
+            let (second, other) = decision_fixture(&lab, client, "Folleto ficticio");
+            for folder in [&path, &other] {
+                fs::write(folder.join("pieza.bin"), vec![3; 32 * 1024 * 1024]).unwrap();
+                fs::create_dir(folder.join("muestras")).unwrap();
+                for index in 0..50 {
+                    fs::write(folder.join("muestras").join(format!("{index}.bin")), [7; 1024]).unwrap();
+                }
+            }
+            timed("Análisis", || decision_scan(&lab, client));
+            for candidate in [job, second] {
+                let row = decision_row(&lab, client, candidate);
+                assert!(row.can_authorize);
+                timed("Autorizar", || apply_decision(&lab, client, &row, Decision::Authorize).unwrap());
+            }
+            let db = store::connect(&lab.db).unwrap();
+            timed("Reevaluar", || assert!(job_assessments(&lab, &db, client, job).unwrap()[0].row.eligible));
+            let first = decision_row(&lab, client, job);
+            let roots = || Ok(storage_scan::SyncRoots::default());
+            inspection_counts::take();
+            let prepare = Instant::now();
+            let opening = std::cell::Cell::new(None);
+            let guard = lab.scan.storage(client).unwrap();
+            let work = Work { cancel: &AtomicBool::new(false), report: &|stage, _| {
+                if matches!(stage, Stage::Opening) {
+                    let now = Instant::now();
+                    let counts = inspection_counts::take();
+                    eprintln!("Preparar actual: {:.2} ms {:?}", (now - prepare).as_secs_f64() * 1000.0,
+                        counts);
+                    assert_eq!(counts, [0, 2, 67_211_264]);
+                    opening.set(Some(now));
+                }
+            } };
+            let opened = inspect_local_folder(&lab, client, contextual(&first, job), LocalAction::Open, roots,
+                |target| { assert_eq!(target, path); Ok(()) }, &work).unwrap();
+            let counts = inspection_counts::take();
+            eprintln!("Abrir: {:.2} ms {:?}", opening.get().unwrap().elapsed().as_secs_f64() * 1000.0, counts);
+            assert_eq!(counts, [0, 0, 0]);
+            assert_eq!(opened.status, "Apertura solicitada");
+            drop(guard);
+            timed("Finalizar presente", || assert_eq!(local_folder(&lab, client, contextual(&first, job), LocalAction::Check, roots,
+                |_| unreachable!()).unwrap().status, "Carpeta disponible"));
+            fs::rename(&path, path.with_file_name("Apartada ficticia")).unwrap();
+            timed("Finalizar ausente", || assert_eq!(local_folder(&lab, client, contextual(&first, job), LocalAction::Check, roots,
+                |_| unreachable!()).unwrap().status, "Carpeta ausente"));
+            let missing = decision_row(&lab, client, job);
+            timed("Confirmar retirada", || apply_decision(&lab, client, &missing, Decision::ConfirmRemoval).unwrap());
+        }
+    }
+
     fn apply_decision(lab: &Lab, client: i64, row: &Row, decision: Decision) -> Result<()> {
-        decide(lab, client, row.id, &row.checked, decision, || Ok(storage_scan::SyncRoots::default()))
+        let _guard = lab.scan.storage(client)?;
+        let work = Work { cancel: &AtomicBool::new(false), report: &|_, _| {} };
+        apply_cleanup_decision(lab, client, row.id, &row.checked, decision,
+            || Ok(storage_scan::SyncRoots::default()), &work)
+    }
+
+    #[test]
+    fn cleanup_rechecks_sqlite_after_evidence_and_cancels_without_writes() {
+        let (_tmp, lab, client) = crate::tests::fixture();
+        let (job, path) = decision_fixture(&lab, client, "Cartel ficticio");
+        let file = path.join("pieza.bin");
+        fs::write(&file, b"antes").unwrap();
+        decision_scan(&lab, client);
+        let row = decision_row(&lab, client, job);
+        assert!(row.can_authorize);
+        let db = store::connect(&lab.db).unwrap();
+        let roots = || Ok(storage_scan::SyncRoots::default());
+        let count = |table| db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get::<_, i64>(0)).unwrap();
+        let authorize = |work: &Work<'_>| apply_cleanup_decision(&lab, client, row.id, &row.checked,
+            Decision::Authorize, roots, work);
+        const OP: &str = "ac20be43-865a-43cc-99bc-fc5077ea012e";
+        let (guard, cancel) = lab.scan.start_cleanup(client, OP.to_owned()).unwrap();
+        let work = Work { cancel: &cancel, report: &|stage, activity| {
+            if matches!(stage, Stage::ReadingEvidence) && activity.is_none() {
+                lab.scan.cancel_cleanup(client + 1, OP).unwrap();
+                assert!(checkpoint(&cancel).is_ok());
+                lab.scan.cancel_cleanup(client, OP).unwrap();
+            }
+        } };
+        assert_eq!(authorize(&work).unwrap_err(), "Comprobación de limpieza cancelada.");
+        assert_eq!(count("cleanup_authorizations"), 0);
+        assert_eq!(count("cleanup_history"), 0);
+        drop(guard);
+
+        let work = Work { cancel: &AtomicBool::new(false), report: &|stage, activity| {
+            if matches!(stage, Stage::ReadingEvidence) && activity.is_none() {
+                // A second connection must be able to write while the filesystem is being read.
+                db.execute("UPDATE storage_paths SET permanent=1 WHERE client_id=? AND id=?", params![client, row.id]).unwrap();
+            }
+        } };
+        assert!(authorize(&work).unwrap_err().contains("Actualiza la evaluación"));
+        assert_eq!(count("cleanup_authorizations"), 0);
+        db.execute("UPDATE storage_paths SET permanent=0 WHERE client_id=? AND id=?", params![client, row.id]).unwrap();
+        let work = Work { cancel: &AtomicBool::new(false), report: &|stage, _| {
+            if matches!(stage, Stage::Recording) {
+                db.execute_batch("BEGIN IMMEDIATE").unwrap();
+            }
+        } };
+        let busy = authorize(&work);
+        db.execute_batch("ROLLBACK").unwrap();
+        assert!(busy.unwrap_err().contains("Otra operación está guardando cambios"));
+        assert_eq!(count("cleanup_authorizations"), 0);
+        apply_decision(&lab, client, &row, Decision::Authorize).unwrap();
+        let authorized = decision_row(&lab, client, job);
+        assert!(authorized.authorization_active);
+        let open = |_: &Path| panic!("la carpeta cambió o se canceló la comprobación");
+        let prepare = |work: &Work<'_>| inspect_local_folder(&lab, client, contextual(&authorized, job),
+            LocalAction::Open, roots, open, work);
+
+        let (guard, cancel) = lab.scan.start_cleanup(client, "9bc46e09-582b-4123-8226-48f29324140e".to_owned()).unwrap();
+        lab.scan.cancel_cleanup(client, OP).unwrap();
+        assert!(checkpoint(&cancel).is_ok());
+        let work = Work { cancel: &cancel, report: &|stage, _| {
+            if matches!(stage, Stage::Opening) {
+                lab.scan.cancel_cleanup(client, "9bc46e09-582b-4123-8226-48f29324140e").unwrap();
+            }
+        } };
+        assert_eq!(prepare(&work).err().unwrap(), "Comprobación de limpieza cancelada.");
+        assert_eq!(count("cleanup_history"), 1);
+        assert!(decision_row(&lab, client, job).authorization_active);
+        drop(guard);
+
+        let modified = file.metadata().unwrap().modified().unwrap();
+        fs::write(&file, b"luego").unwrap();
+        fs::File::options().write(true).open(&file).unwrap().set_modified(modified).unwrap();
+        assert_eq!(file.metadata().unwrap().modified().unwrap(), modified);
+        let outcome = prepare(&Work { cancel: &AtomicBool::new(false), report: &|_, _| {} }).unwrap();
+        assert_eq!(outcome.status, "Carpeta modificada");
+        assert!(outcome.stale && !decision_row(&lab, client, job).authorization_active);
+        assert_eq!(db.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap(), "ok");
+        assert_eq!(count("pragma_foreign_key_check"), 0);
     }
 
     #[test]
@@ -1155,7 +1426,7 @@ mod tests {
                 action,
             )
         };
-        let lock = lab.scan.lock().unwrap();
+        let lock = lab.scan.storage(c).unwrap();
         assert!(run("review").is_err());
         drop(lock);
         for action in ["simulate", "review", "review", "cancel", "cancel"] {

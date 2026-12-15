@@ -45,7 +45,7 @@ function fixture() {
           return structuredClone(rows[args.client]
             .filter(row => row.claims.some(claim => claim.job === args.job))
             .map(row => ({ ...row, history: results[args.client] })));
-        case "storage_summary": return { total: args.client === 1 ? 4 : null, sent: 0, warning: "", history: [] };
+        case "storage_summary": return { total: args.client === 1 ? 4 : null, sent: 0, warning: state.warnings?.[args.client] || "", history: [] };
         case "storage_scan":
           if (state.conflict) {
             state.conflict = false;
@@ -53,29 +53,49 @@ function fixture() {
           }
           if (state.running) throw Error("Hay otro análisis en curso.");
           return new Promise((resolve, reject) => {
+            const deliver = window.cwIpcCallbacks.get(args.progress.id);
+            let index = 0;
             state.running = {
               client: args.client,
-              finish() {
+              operation: args.operation,
+              progress(stage, count = null, operation = args.operation, client = args.client, activity = null) {
+                deliver({ index: index++, message: { client, operation, stage, count, activity } });
+              },
+              finish(warning = "") {
                 const date = `2026-11-${22 + generation++}T12:00:00Z`;
                 for (const row of rows[args.client]) {
                   Object.assign(row, {
-                    checked: date, measured: date, eligible: true, has_evidence: true,
-                    reason: "Ciclo entregado y verificado.",
+                    checked: date, measured: date, eligible: !warning, has_evidence: !warning,
+                    reason: warning || "Ciclo entregado y verificado.",
                   });
                 }
                 state.running = null;
-                resolve(structuredClone(rows[args.client]));
+                deliver({ index, end: true });
+                state.warnings ||= {};
+                state.warnings[args.client] = warning;
+                resolve({ omissions: warning ? [["Arte/documento.tmp", "Archivo bloqueado."]] : [], rows: structuredClone(rows[args.client]), checked_at: date, warning });
+              },
+              fail() {
+                state.running = null;
+                deliver({ index, end: true });
+                reject("No se pudo confirmar la instantánea de prueba.");
               },
               cancel() {
                 state.running = null;
+                deliver({ index, end: true });
                 reject("Análisis cancelado. Se conserva el inventario anterior.");
               },
             };
+            if (!state.delayStart) state.running.progress("preparing");
           });
         case "storage_cancel":
-          if (state.running?.client !== args.client) throw Error("Cancelación ajena");
+          if (state.running?.client !== args.client || state.running.operation !== args.operation) throw Error("Cancelación ajena");
+          if (state.holdCancel) {
+            const target = state.running;
+            return new Promise(resolve => { state.releaseCancel = () => { target.cancel(); resolve(); }; });
+          }
           state.running.cancel();
-          if (state.holdCancel) return new Promise(resolve => { state.releaseCancel = resolve; });
+          if (state.holdCancelAck) return new Promise(resolve => { state.releaseCancelAck = resolve; });
           return;
         case "cleanup_local_folder":
           return { id: args.selection.id, status: args.action === "open" ? "Apertura solicitada" : "Carpeta disponible", detail: "" };
@@ -115,6 +135,9 @@ async function exercise() {
   const title = name => find("#detail-title", name);
   const assessmentText = () => document.querySelector(".cleanupFolder")?.textContent;
   const waitingForScan = () => wait(() => state.running, "análisis en ejecución");
+  const progressbar = () => document.querySelector('[aria-label="Análisis de almacenamiento"] [role="progressbar"]');
+  const stageText = () => document.querySelector('[aria-label="Análisis de almacenamiento"] [role="status"]')?.textContent;
+  const toast = (kind, text) => find(`[data-toast-kind="${kind}"]`, text);
   async function openAssessment(name) {
     await click(name);
     (await wait(() => find("main button", "Archivos"), "pestaña Archivos de la ficha")).click();
@@ -132,11 +155,23 @@ async function exercise() {
     await wait(() => find("[role=alert]", "Análisis ya en curso"), "conflicto comunicado por Rust");
     assert(!button("Cancelar análisis") && !calls("storage_cancel").length, "La ficha ofreció cancelar un análisis ajeno");
 
+    state.delayStart = true;
     await click("Analizar carpetas del cliente");
-    await waitingForScan();
+    const first = await waitingForScan();
     assert(find("[role=status]", "Analizando") && button("Revisar carpeta").disabled, "La ficha ocultó la ejecución o permitió revisar una observación en cambio");
+    assert(progressbar() && !progressbar().hasAttribute("aria-valuenow") &&
+      stageText().includes("Preparando"), "La preparación simuló progreso cuantificable");
+    const bar = progressbar();
+    assert(!bar.closest("[data-work-scroll]") && bar.getBoundingClientRect().height === 4 &&
+      getComputedStyle(bar).backgroundColor === "rgb(234, 234, 234)" &&
+      getComputedStyle(bar.firstElementChild).backgroundColor === "rgb(148, 106, 32)",
+      "La barra cambió de posición, altura o colores");
+    assert(find("select", "Finalizado").disabled, "Se permitió cambiar la producción del cliente analizado");
     state.holdCancel = true;
     await click("Cancelar análisis");
+    assert(!calls("storage_cancel").length && stageText().includes("Cancelando"), "La cancelación se envió antes de reservar el análisis");
+    state.delayStart = false;
+    first.progress("measuring_root");
     await wait(() => state.releaseCancel, "cancelación pendiente");
     assert(button("Analizar carpetas del cliente").disabled && button("Cancelar análisis").disabled,
       "La cancelación pendiente permitió otra ejecución");
@@ -144,11 +179,27 @@ async function exercise() {
     state.holdCancel = false;
     await wait(() => find("[role=status]", "Se conserva el inventario anterior"), "cancelación en ficha");
     assert(title("Cartel de muestra") && assessmentText() === original &&
-      calls("storage_cancel").length === 1 && calls("storage_cancel")[0].args.client === 1,
+      calls("storage_cancel").length === 1 && calls("storage_cancel")[0].args.client === 1 &&
+      calls("storage_cancel")[0].args.operation === first.operation && toast("info", "Análisis cancelado"),
       "Cancelar cambió la ficha, la observación o el cliente");
 
     await click("Analizar carpetas del cliente");
     const refresh = await waitingForScan();
+    refresh.progress("discovering");
+    await wait(() => stageText()?.includes("Identificando"), "descubrimiento real");
+    assert(!progressbar().hasAttribute("aria-valuenow"), "El descubrimiento mostró un porcentaje inventado");
+    refresh.progress("measuring_folders", [2, 7], refresh.operation, 1, {folder:"Arte", files:42, logical:1024, read:65536});
+    await wait(() => stageText()?.includes("42 archivos") && stageText().includes("leídos para evidencia"), "actividad de contenido");
+    await wait(() => progressbar()?.getAttribute("aria-valuenow") === "2", "conteo real de carpetas");
+    assert(progressbar().getAttribute("aria-valuemax") === "7" && assessmentText() === original, "Se perdió la medición anterior");
+    // Even a wrongly routed message on the live channel must be ignored.
+    refresh.progress("finalizing", null, first.operation);
+    refresh.progress("finalizing", null, refresh.operation, 2);
+    assert(progressbar().getAttribute("aria-valuenow") === "2", "Un evento ajeno desplazó el conteo");
+    refresh.progress("finalizing");
+    await wait(() => stageText()?.includes("Confirmando"), "etapa de actualización");
+    assert(assessmentText() === original && button("Analizar carpetas del cliente").disabled,
+      "La última etapa se presentó como un resultado definitivo");
     const readsBefore = calls("storage_assessment").length;
     refresh.finish();
     await wait(() => assessmentText()?.includes("Candidato para limpieza"), "dictamen actualizado");
@@ -159,7 +210,7 @@ async function exercise() {
     await click("Revisar carpeta");
     await click("Abrir en Explorador");
     await wait(() => find(".cleanupDialog", "Cuando termines en Explorer"), "preparación y apertura");
-    const reviewed = calls("cleanup_review").at(-1).args.selection[0];
+    const reviewed = calls("cleanup_local_folder").at(-1).args.selection;
     assert(reviewed.checked === "2026-11-22T12:00:00Z" && reviewed.expected.job === 1,
       "La revisión usó la observación anterior");
     await click("Finalizar limpieza");
@@ -173,7 +224,7 @@ async function exercise() {
     const fromJob = await waitingForScan();
     await click("Volver a encargos");
     await click("Archivos");
-    await wait(() => find("[role=status]", "Hay otro análisis en curso"), "concurrencia en Archivos");
+    await wait(() => find("[role=status]", "Preparando el análisis"), "progreso visible en Archivos");
     assert(!button("Cancelar análisis") && inventoryScan()?.disabled &&
       calls("storage_cancel").length === 1, "Archivos interfirió con el análisis de la ficha");
     fromJob.finish();
@@ -199,13 +250,41 @@ async function exercise() {
     await click("Cliente ficticio B");
     await openAssessment("Etiqueta de otro cliente");
     await wait(() => find("[role=status]", "Hay otro análisis en curso"), "aviso para el segundo cliente");
+    assert(stageText().includes("Cliente ficticio A") && !find("select", "Finalizado").disabled,
+      "El progreso perdió el cliente de origen o bloqueó otro espacio");
+    assert(document.querySelector('[aria-label="Cancelar análisis de Cliente ficticio A"]'), "Falta la cancelación global");
     const readsB = calls("storage_assessment").filter(call => call.args.client === 2).length;
     beforeSwitch.finish();
     await wait(() => !button("Analizar carpetas del cliente").disabled, "fin del análisis del primer cliente");
     assert(title("Etiqueta de otro cliente") && !assessmentText() && !button("Cancelar análisis") &&
       calls("storage_assessment").filter(call => call.args.client === 2).length === readsB &&
       calls("storage_cancel").length === 1, "El análisis anterior afectó al cliente activo");
-    assert(calls("cleanup_review").length === 1 && !state.calls.some(({ cmd }) =>
+    await click("Analizar carpetas del cliente");
+    (await waitingForScan()).finish("Una carpeta de prueba quedó inaccesible.");
+    await wait(() => toast("warning", "observaciones parciales") && !progressbar(), "resultado parcial con advertencia");
+    await click("Volver a encargos");
+    await click("Archivos");
+    (await wait(() => find("summary", "Ver muestra de elementos omitidos"), "detalle de omisiones")).click();
+    await wait(() => find("li", "Arte/documento.tmp"), "ruta de la omisión");
+    await click("Encargos");
+    await openAssessment("Etiqueta de otro cliente");
+    await click("Analizar carpetas del cliente");
+    (await waitingForScan()).fail();
+    await wait(() => toast("error", "Se conservan las mediciones anteriores") &&
+      find("[role=alert]", "No se pudo confirmar la instantánea") && !progressbar(), "fallo recuperable");
+    await click("Analizar carpetas del cliente");
+    const final = await waitingForScan();
+    state.holdCancelAck = true;
+    document.querySelector('[aria-label="Cancelar análisis de Cliente ficticio B"]').click();
+    await wait(() => !progressbar() && calls("storage_cancel").at(-1).args.operation === final.operation, "cancelación global y desbloqueo");
+    await click("Analizar carpetas del cliente");
+    const afterCancel = await waitingForScan();
+    state.releaseCancelAck();
+    afterCancel.progress("measuring_folders", [1, 4]);
+    await wait(() => progressbar()?.getAttribute("aria-valuenow") === "1", "respuesta de cancelación anterior aislada");
+    afterCancel.finish();
+    await wait(() => !progressbar(), "fin del último análisis");
+    assert(calls("cleanup_review").length === 0 && !state.calls.some(({ cmd }) =>
       ["scan_job", "storage_open", "open_job", "open_revision", "supervised_lab", "launch_lab", "open_recycle_bin"].includes(cmd)),
     "La actualización invocó una acción ajena al análisis");
     assert(document.documentElement.scrollWidth <= innerWidth + 1, "Desbordamiento horizontal");

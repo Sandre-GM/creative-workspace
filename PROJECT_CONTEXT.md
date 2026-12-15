@@ -29,6 +29,11 @@ Cada identificador aísla SQLite y el perfil WebView2. Las capacidades experimen
 - **Hito A.** Continuidad documental y diagnóstico completados y aceptados tras la primera prueba de campo. [Diagnóstico](docs/hito-a-diagnostico.md).
 - **Hito B.** El propietario aceptó CW-001 a CW-004 tras las pruebas manuales en laboratorio. El primer arranque de esta compilación migra una base v12 del mismo perfil mediante una copia validada. [Implementación y validación](docs/hito-b-limpieza.md).
 - **Hito B.1.** Lista compacta centrada verticalmente y autorización contextual en la cabecera de la ficha. Ajustes completados y aceptados por el propietario.
-- **Siguiente intervención prevista.** Hito C, pendiente de inicio. El Hito E conserva la validación integral de regresiones, recuperación y distribución, incluida la desconexión real de un volumen y la interrupción de una actualización NSIS. La versión comercial sigue siendo 0.5.0. [Backlog y roadmap](docs/backlog.md).
+- **Hito C.** El propietario complet? la aceptaci?n manual en el laboratorio. Quedaron cerradas funcionalmente CW-005, CW-006, CW-008, CW-009, CW-010 y CW-011. Se aceptaron el portapapeles real en WebView2, las acciones responsivas, el progreso del an?lisis y de las comprobaciones y la confirmaci?n de retirada manual. [Productividad](docs/hito-c-1.md) ? [Progreso](docs/hito-c-2.md) ? [Rendimiento](docs/hito-c-2-1-rendimiento.md) ? [Limpieza](docs/hito-c-2-2-limpieza.md)
+- **Siguiente intervenci?n prevista.** Hito D, configuraci?n y actualizaciones. El Hito E conserva la validaci?n integral de regresiones, recuperaci?n y distribuci?n, incluida la desconexi?n real de un volumen y la interrupci?n de una actualizaci?n NSIS. La versi?n comercial sigue siendo 0.5.0. [Backlog y roadmap](docs/backlog.md).
 
 [README del producto](README.md) · [Reglas de trabajo](AGENTS.md) · [Validación Windows](docs/validacion-windows.md)
+
+## C.2.1 · Rendimiento y rutas externas · 14 de diciembre de 2026
+
+La primera prueba de campo terminó sobre 29,4 GiB con ocho omisiones y el candidato bloqueado. La repetición del propietario confirmó la mejora de rendimiento y visibilidad del análisis. Las esperas observadas después en autorización y apertura motivaron CW-011. El rendimiento es un requisito fundamental junto con la seguridad, estabilidad y usabilidad. En almacenamiento, persistencia, arranque y operaciones masivas se mide el trabajo costoso y se evita repetirlo cuando las garantías permiten reutilizar resultados. [Mediciones y protocolo de repetición](docs/hito-c-2-1-rendimiento.md)

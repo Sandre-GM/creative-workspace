@@ -91,13 +91,13 @@ pub async fn add_revision(
         } else {
             None
         };
+        let _lease = lab.scan.write(client)?;
         add(&lab, client, job, &title, picked.as_deref()).map(Some)
     })
     .await
     .map_err(|e| e.to_string())?
 }
-#[tauri::command]
-pub async fn open_revision(lab: State<'_, Lab>, client: i64, job: i64, id: i64) -> Result<()> {
+pub(super) fn revision_folder_pins(lab: &Lab, client: i64, job: i64, id: i64) -> Result<Vec<Dir>> {
     let db = connect(&lab.db)?;
     let client_root = root(&db, client, job)?;
     let folder: Option<String> = db
@@ -107,10 +107,15 @@ pub async fn open_revision(lab: State<'_, Lab>, client: i64, job: i64, id: i64) 
             |r| r.get(0),
         )
         .map_err(err)?;
-    let held = match folder {
-        Some(f) => pins(&lab, &client_root, Path::new(&f))?,
-        None => lab.folders(job)?.into_iter().collect(),
-    };
+    match folder {
+        Some(f) => pins(lab, &client_root, Path::new(&f)),
+        None => lab.folders(job),
+    }
+}
+
+#[tauri::command]
+pub async fn open_revision(lab: State<'_, Lab>, client: i64, job: i64, id: i64) -> Result<()> {
+    let held = revision_folder_pins(&lab, client, job, id)?;
     let explorer = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Falta SystemRoot")?)
         .join("explorer.exe");
     Command::new(explorer)
@@ -131,6 +136,7 @@ pub async fn link_revision_folder(
  let lab=app.state::<Lab>();let db=connect(&lab.db)?;let client_root=root(&db,client,job)?;
  let parent=lab.client_path(&client_root)?;
  let Some(picked)=rfd::FileDialog::new().set_title("Vincular carpeta existente a esta revisión").set_directory(&parent).pick_folder() else{return Ok(false)};
+ let _lease=lab.scan.write(client)?;
  let relative=picked.strip_prefix(&parent).map_err(|_|"Selecciona una carpeta de este cliente.")?;
  let _held=pins(&lab,&client_root,relative)?;
  let updated=db.execute("UPDATE revisions SET relative_folder=? WHERE id=? AND client_id=? AND job_id=? AND relative_folder IS NULL",params![relative.to_str().ok_or("Ruta inválida")?,id,client,job]).map_err(err)?;

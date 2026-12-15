@@ -1,6 +1,7 @@
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { FolderOpen, LayoutGrid, Link, List, Search, SlidersHorizontal } from "lucide-react";
-import { openDelivery, openJobFolder } from "./JobAccess";
+import { LayoutGrid, Link, List, Search, SlidersHorizontal } from "lucide-react";
+import { FolderActions, useOpenDelivery } from "./JobAccess";
+import { Tooltip } from "./ui/Tooltip";
 import {
   availabilityLabels,
   productionLabels,
@@ -66,8 +67,8 @@ export function JobBrowser({
   client,
   open,
   retry,
+  mutationBlocked,
   restore,
-  onError,
   hidden,
   context,
   headerAction,
@@ -78,7 +79,7 @@ export function JobBrowser({
   open: (id: number) => void;
   restore: (id: number) => void;
   retry: (id: number) => void;
-  onError: (s: string) => void;
+  mutationBlocked: boolean;
   hidden: boolean;
   context: ReactNode;
   headerAction: ReactNode;
@@ -150,10 +151,7 @@ export function JobBrowser({
     setFilters((old) => ({ ...old, [key]: value }));
     setPage(1);
   }
-  function action(task: Promise<unknown>) {
-    onError("");
-    void task.catch((e) => onError(String(e)));
-  }
+  const openDelivery = useOpenDelivery();
   return (
     <div className="jobBrowser">
       <div className="jobSectionHeading cw-ui mb-3 flex flex-wrap items-center gap-3 bg-transparent" hidden={hidden}>
@@ -333,36 +331,34 @@ export function JobBrowser({
               </div>
               <div className="jobactions flex flex-wrap items-center gap-2">
                 {j.lifecycle !== "current" && (
-                  <Button size="compact" variant="outline" onClick={() => restore(j.id)}>
+                  <Button size="compact" variant="outline" disabled={mutationBlocked} onClick={() => restore(j.id)}>
                     Restaurar
                   </Button>
                 )}
                 {j.folder && j.availability === "available" && (
-                  <Button
-                    icon={FolderOpen}
-                    size="compact"
-                    variant="secondary"
-                    onClick={() => action(openJobFolder(client, j.id))}
-                  >
-                    Abrir carpeta
-                  </Button>
+                  <FolderActions client={client} target={{ kind: "job", job: j.id }} observation={j.checked_at} adaptive={compact} />
                 )}
                 {j.link_id && (
                   <div className="jobDeliveryAccess">
-                    <Button
+                    {compact ? <Tooltip text="Abrir último enlace registrado" align="end">{() =>
+                      <Button icon={Link} size="compact" variant="outline" aria-label="Abrir último enlace registrado"
+                        className="compact-delivery-open" onClick={() => void openDelivery(client, j.id, j.link_id!)}>
+                        <span className="compact-action-label">Abrir último enlace registrado</span>
+                      </Button>
+                    }</Tooltip> : <Button
                       icon={Link}
                       size="compact"
                       variant="outline"
-                      onClick={() => action(openDelivery(client, j.id, j.link_id!))}
+                      onClick={() => void openDelivery(client, j.id, j.link_id!)}
                     >
                       Abrir último enlace registrado
-                    </Button>
+                    </Button>}
                     {context.local.kind === "missing" && <small>Consultar para intentar recuperar archivos</small>}
                   </div>
                 )}
                 {j.lifecycle === "current" &&
                   ["error", "pending"].includes(j.status) && (
-                    <Button size="compact" variant="outline" onClick={() => retry(j.id)}>
+                    <Button size="compact" variant="outline" disabled={mutationBlocked} onClick={() => retry(j.id)}>
                       Reintentar carpeta
                     </Button>
                   )}

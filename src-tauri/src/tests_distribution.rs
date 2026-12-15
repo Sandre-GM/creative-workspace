@@ -66,6 +66,7 @@ fn check_default_directory() {
 }
 
 fn run_fixture(temp: &Path) {
+    let launch = std::time::Instant::now();
     assert!(std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none());
     let mut context = tauri::generate_context!();
     let id = context.config().identifier.clone();
@@ -83,6 +84,7 @@ fn run_fixture(temp: &Path) {
         .manage(Mutex::new(()))
         .manage(PendingRoot::default())
         .setup(move |app| {
+            println!("fixture_setup_ms={} restarting={restarting}", launch.elapsed().as_millis());
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -104,6 +106,7 @@ fn run_fixture(temp: &Path) {
 }
 
 async fn check_session(app: &tauri::AppHandle, data: &Path, root: &Path, restarting: bool) {
+    let start = std::time::Instant::now();
     let status = initialize(app.clone(), "probe".into()).await.unwrap();
     if restarting {
         assert_eq!(status, "ready");
@@ -112,6 +115,7 @@ async fn check_session(app: &tauri::AppHandle, data: &Path, root: &Path, restart
         initialize(app.clone(), "continue".into()).await.unwrap();
         assert!(clients(app.state()).await.unwrap().is_empty());
     }
+    println!("fixture_initialize_us={} restarting={restarting}", start.elapsed().as_micros());
     let lab = app.state::<Lab>();
     let lab_mode = cfg!(feature = "laboratory");
     let expected = if lab_mode {
@@ -172,4 +176,61 @@ async fn check_session(app: &tauri::AppHandle, data: &Path, root: &Path, restart
     let hex: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
     println!("{} | reinicio={restarting} | SQLite={} | WebView2=EBWebView/Default | cliente={} encargo={} | integrity=ok FK=0 | SHA256={hex}",
         app.config().identifier, lab.db.strip_prefix(data).unwrap().display(), clients[0].id, jobs[0].id);
+}
+
+#[cfg(all(feature = "laboratory", feature = "custom-protocol"))]
+#[tauri::command]
+fn timing_ready(sender: State<'_, std::sync::mpsc::Sender<f64>>, navigation_ms: f64) {
+    let _ = sender.send(navigation_ms);
+}
+
+// Runs only in the test binary, using the compiled local frontend and a new WebView profile.
+#[cfg(all(feature = "laboratory", feature = "custom-protocol"))]
+#[test]
+#[ignore = "medición de arranque WebView2 con frontend integrado y perfil temporal"]
+fn bench_webview_workspace() {
+    use std::time::{Duration, Instant};
+    assert!(std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none());
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("perfil");
+    fs::create_dir_all(data.join("Laboratorio").join("Demo")).unwrap();
+    let db = upgrade::prepare(&data, None).unwrap();
+    let connection = store::connect(&db).unwrap();
+    let client = store::add_client(&connection, "Cliente ficticio", "Demo").unwrap();
+    store::insert_job(&connection, client, "11-20-26", "Cartel de cronometraje", false).unwrap();
+    drop(connection);
+    let mut context = tauri::generate_context!();
+    context.config_mut().app.app_directories_override = Some(AppDirectoriesOverride::Root(data));
+    let window = &mut context.config_mut().app.windows[0];
+    window.visible = false;
+    window.label = "laboratorio-principal".into();
+    let (send, receive) = std::sync::mpsc::channel::<f64>();
+    let start = Instant::now();
+    let app = tauri::Builder::default().any_thread().manage(Mutex::new(())).manage(send)
+        .invoke_handler(tauri::generate_handler![initialize, clients, jobs, list_scopes,
+            memberships::list_scope_memberships, timing_ready])
+        .on_page_load(|webview, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                webview.eval(r#"(() => {
+                    const ready = () => Array.from(document.querySelectorAll('button'))
+                        .some(b => b.textContent.includes('Cartel de cronometraje') && !b.disabled);
+                    const report = () => window.__TAURI_INTERNALS__.invoke('timing_ready', {navigationMs: performance.now()});
+                    if (ready()) { report(); return; }
+                    const watcher = new MutationObserver(() => {
+                        if (ready()) { watcher.disconnect(); report(); }
+                    });
+                    watcher.observe(document.body, {childList:true, subtree:true});
+                })()"#).unwrap();
+            }
+        }).build(context).unwrap();
+    let handle = app.handle().clone();
+    let result = std::thread::spawn(move || {
+        let ready = receive.recv_timeout(Duration::from_secs(20));
+        let elapsed = start.elapsed();
+        handle.exit(0);
+        (ready, elapsed)
+    });
+    app.run_return(|_, _| {});
+    let (navigation, elapsed) = result.join().unwrap();
+    println!("workspace_ready_ms={} navigation_ms={:.1}", elapsed.as_millis(), navigation.unwrap());
 }

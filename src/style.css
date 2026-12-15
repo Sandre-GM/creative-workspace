@@ -116,8 +116,17 @@ input[type=search]:where(:not(.cw-ui,.cw-ui *)){margin-bottom:14px;max-width:48r
 .compactjobs .jobhead{grid-column:1;grid-row:1}
 .compactjobs .jobhead > .jobLocalContext{display:block}
 .compactjobs .jobCurrentDelivery{grid-column:2;grid-row:1;justify-self:start;align-self:center}
-.compactjobs .jobactions{justify-content:flex-start}
+.compactjobs .jobactions{justify-content:flex-start;container:compact-actions / inline-size}
 .jobactions button{white-space:normal;overflow-wrap:anywhere;max-width:100%}
+.compactjobs .jobactions button:is(.compact-folder-open,.compact-delivery-open){white-space:nowrap;overflow-wrap:normal}
+@container compact-actions (width < 430px){
+  .compact-delivery-open{width:var(--spacing-cw-button-compact);padding-inline:0}
+  .compact-delivery-open .compact-action-label{display:none}
+}
+@container compact-actions (width < 230px){
+  .compact-folder-open{width:var(--spacing-cw-button-compact);padding-inline:0}
+  .compact-folder-open .compact-action-label{display:none}
+}
 .jobtitle{background:transparent;color:#573640;padding:2px 0;text-align:left;font-weight:700;overflow-wrap:anywhere}.jobtitle:hover{text-decoration:underline}
 .jobcard{--production:var(--color-cw-status-neutral)}
 .jobcard[data-production=active]{--production:var(--color-cw-status-progress)}

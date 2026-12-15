@@ -53,3 +53,5 @@ Las regresiones Rust usan TempDir e incluyen reapertura de SQLite, cambios de co
 La lista compacta agrupa disponibilidad y conservación en la primera columna. El contenido define la altura natural de cada fila y las demás columnas se centran. Las tarjetas conservan su distribución. La cabecera de la ficha y Archivos comparten la evaluación y el diálogo de autorización. Al confirmar se vuelve a evaluar y la acción desaparece cuando deja de corresponder.
 
 Pasaron 85 pruebas de npm, la compilación de producción y 18 configuraciones de navegador con IPC ficticio. El propietario confirmó la aceptación visual y funcional de B.1. La publicación intermedia consolida A, B y B.1 en desarrollo. El siguiente hito es C. La desconexión real de un volumen queda pendiente para la validación integral del Hito E. La versión comercial sigue siendo 0.5.0. Estado actualizado el 14 de diciembre de 2026.
+
+En C.2.2 la preparación se limita a la carpeta actual y el mismo comando solicita su apertura. Conserva las comprobaciones de elegibilidad, ruta, contenido e identidad descritas en este hito. [Cambios y validación de CW-011](hito-c-2-2-limpieza.md)

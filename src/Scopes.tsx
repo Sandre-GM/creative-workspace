@@ -14,6 +14,7 @@ import { Checkbox, FormField, Select, TextArea, TextInput } from "./ui/FormField
 import { InlineAlert, LoadingIndicator } from "./ui/Feedback";
 import { Icon } from "./ui/Icon";
 import { Modal } from "./ui/Modal";
+import { useToast } from "./ui/Toast";
 type Row = Draft & { key: string };
 type Entry = {
   position: number;
@@ -76,6 +77,7 @@ export function Scopes({
   openJob,
   drafts,
   loading,
+  mutationBlocked,
   onBusy,
   entry,
   openHistory,
@@ -90,6 +92,7 @@ export function Scopes({
   refreshJobs: () => Promise<void>;
   drafts: Map<number, ScopeDraft>;
   loading: boolean;
+  mutationBlocked: boolean;
   onBusy: (busy: boolean) => void;
   entry: HistoryEntry | null;
   openHistory: (trigger: HTMLElement, scope?: number) => void;
@@ -126,13 +129,9 @@ export function Scopes({
   }, [drafts, client, hasDraft, original, rows, token, additions]);
 
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ text: string; warning: boolean } | null>(null);
+  const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  useEffect(() => {
-    if (!notice || notice.warning) return;
-    const timer = setTimeout(() => setNotice(null), 8000);
-    return () => clearTimeout(timer);
-  }, [notice]);
+  const notify = useToast();
 
   function edit(key: string, patch: Partial<Row>) {
     setRows((all) => all.map((r) => (r.key === key ? { ...r, ...patch } : r)));
@@ -173,7 +172,7 @@ export function Scopes({
   async function save() {
     if (saving.current || loading || !rows.length) return;
     setSaving(true);
-    setNotice(null);
+    setNotice("");
     setError("");
     try {
       const result = await invoke<{ id: number; warnings: string[] }>(
@@ -192,10 +191,8 @@ export function Scopes({
         },
       );
       clearComposer();
-      setNotice({
-        text: ["Scope #" + result.id + " guardado.", ...result.warnings].join(" "),
-        warning: result.warnings.length > 0,
-      });
+      notify("success", `Scope #${result.id} guardado.`);
+      setNotice(result.warnings.join(" "));
       await refreshJobs();
     } catch (e) {
       setError(String(e));
@@ -214,7 +211,7 @@ export function Scopes({
     }
     setSaving(true);
     setError("");
-    setNotice(null);
+    setNotice("");
     let rejection: string | null = null;
     try {
       let warnings: string[] = [];
@@ -244,7 +241,8 @@ export function Scopes({
         });
       }
       clearAddition(scope);
-      setNotice({ text: ["Encargo incorporado al scope.", ...warnings].join(" "), warning: warnings.length > 0 });
+      notify("success", "Encargo incorporado al scope.");
+      setNotice(warnings.join(" "));
     } catch (e) {
       rejection = String(e);
       setError(rejection);
@@ -332,7 +330,8 @@ export function Scopes({
               {obsolete && <p role="status">La selección cambió. {retry ? "Puedes reintentar el envío anterior o elegir otro encargo." : "Elige otro encargo para continuar."}</p>}
               <div className="flex flex-wrap items-center gap-2">
                 {retry ? <Button size="compact" variant="primary" onClick={() => void incorporate(scope.id, addition)}>Reintentar incorporación</Button>
-                  : <Button size="compact" variant="primary" type="submit" disabled={obsolete}>Guardar incorporación</Button>}
+                  : <Button size="compact" variant="primary" type="submit"
+                      disabled={obsolete || (creatingJob && mutationBlocked)}>Guardar incorporación</Button>}
                 <DiscardDraft onDiscard={() => clearAddition(scope.id)} />
               </div>
             </fieldset>
@@ -381,7 +380,7 @@ export function Scopes({
               {busy && <LoadingIndicator label="Guardando…" />}
               <Button variant="outline" disabled={busy} onClick={() => setComposing(false)}>Cerrar</Button>
               <Button type="submit" form={formId} variant="primary" loading={busy}
-                disabled={loading || !rows.length}>Guardar scope</Button>
+                disabled={loading || !rows.length || (mutationBlocked && rows.some(row => row.kind !== "linked"))}>Guardar scope</Button>
             </>
           }>
           {composing && (
@@ -456,12 +455,10 @@ export function Scopes({
         </Modal>
       </div>
       {error && !composing && <p className="error" role="alert">{error}</p>}
-      <div className={notice ? "scopeNotice" : "sr-only"}>
-        <span role="status">{notice?.text}</span>
-        {notice?.warning && (
-          <button type="button" className="secondary" onClick={() => setNotice(null)}>Cerrar aviso</button>
-        )}
-      </div>
+      {notice && <div className="scopeNotice">
+        <span role="status">{notice}</span>
+        <button type="button" className="secondary" onClick={() => setNotice("")}>Cerrar aviso</button>
+      </div>}
       <WorkHistory entry={entry} jobs={jobs} scopes={history} periods={periods} client={client} onReturn={returnToJobs}
         onResume={resumeHistory} onOpenJob={openJob} onOpenScope={(id, trigger) => openHistory(trigger, id)} renderAddition={renderAddition} />
     </div>

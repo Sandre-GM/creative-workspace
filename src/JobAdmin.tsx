@@ -11,10 +11,12 @@ export function JobAdmin({
   job,
   client,
   refresh,
+  mutationBlocked,
 }: {
   job: Job;
   client: number;
   refresh: () => Promise<void>;
+  mutationBlocked: boolean;
 }) {
   const [edit, setEdit] = useState(false),
     [name, setName] = useState(job.name),
@@ -73,14 +75,14 @@ export function JobAdmin({
             <Button ref={editButton} icon={Pencil} variant="outline" size="compact" disabled={busy}
               onClick={openEditor}>Editar</Button>
             <ContextMenu label="Más acciones" actions={[
-              { id: "archive", label: "Archivar", icon: Archive, disabled: busy,
+              { id: "archive", label: "Archivar", icon: Archive, disabled: busy || mutationBlocked,
                 onSelect: () => void save("retire_job", { target: "archived" }) },
-              { id: "trash", label: "Mover a papelera", icon: Trash2, disabled: busy,
+              { id: "trash", label: "Mover a papelera", icon: Trash2, disabled: busy || mutationBlocked,
                 onSelect: () => { setError(""); setConfirm(true); } },
             ]} />
           </>
         ) : (
-          <Button icon={Undo2} variant="outline" size="compact" loading={busy}
+          <Button icon={Undo2} variant="outline" size="compact" loading={busy} disabled={mutationBlocked}
             onClick={() => void save("retire_job", { target: "current" })}>
             {undo ? "Deshacer · Restaurar registro" : "Restaurar registro"}
           </Button>
@@ -134,7 +136,7 @@ export function JobAdmin({
         footer={
           <>
             <Button variant="outline" disabled={busy} onClick={closeDialog}>Cancelar</Button>
-            <Button variant="danger" loading={busy} onClick={() => void save("retire_job", { target: "removed" })}>
+            <Button variant="danger" loading={busy} disabled={mutationBlocked} onClick={() => void save("retire_job", { target: "removed" })}>
               Confirmar traslado
             </Button>
           </>

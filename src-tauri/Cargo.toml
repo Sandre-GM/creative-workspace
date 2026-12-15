@@ -31,3 +31,7 @@ sha2 = "0.11"
 
 windows = { version = "0.62", features = ["Win32_UI_Shell_Common", "Win32_System_Com", "Win32_System_WinRT", "Storage_Provider"] }
 windows-collections = { version = "0.3", default-features = false }
+
+# Keep full evidence checks practical in laboratory debug builds.
+[profile.dev.package."sha2:0.11.1"]
+opt-level = 3

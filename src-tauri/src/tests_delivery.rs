@@ -244,7 +244,7 @@ fn restart_worker() {
         environment: crate::workspace_roots::Environment::Laboratory,
         arena: base.join("Laboratorio"),
         db: path,
-        scan: Mutex::new(()),
+        scan: Default::default(),
     };
     let db = store::connect(&lab.db).unwrap();
     if write {
@@ -725,4 +725,20 @@ fn related_job_details_preserve_history_and_actions_target_only_the_selected_job
     assert_eq!(rows[1].lifecycle, "current");
     assert_eq!(rows[1].folder.as_deref(), Some("Ajuste B"));
     assert_eq!(fs::read_to_string(witness).unwrap(), "muestra");
+}
+
+#[test]
+#[ignore = "medición controlada de inicialización local"]
+fn bench_startup_sample() {
+    for _ in 0..3 {
+        let tmp = tempfile::tempdir().unwrap();
+        let start = std::time::Instant::now();
+        let path = upgrade::prepare(tmp.path(), None).unwrap();
+        let created = start.elapsed();
+        let open = std::time::Instant::now();
+        let (ready, clients) = upgrade::prepare_workspace(tmp.path(), None).unwrap();
+        assert_eq!(path, ready);
+        assert!(clients.is_empty());
+        eprintln!("new_ms={} ordinary_us={}", created.as_millis(), open.elapsed().as_micros());
+    }
 }

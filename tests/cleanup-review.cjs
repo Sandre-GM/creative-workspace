@@ -33,7 +33,6 @@ function fixture() {
   const calls = [];
   const events = [];
   const receipts = new Map();
-  let failedOnce = false;
   const control = {
     calls, holdAssessment: false, holdScan: false, releaseAssessment: null, releaseScan: null,
     folderAbsent: false,
@@ -58,6 +57,20 @@ function fixture() {
     },
   };
   window.cleanupFixture = control;
+  async function evidence(args) {
+    const progress = window.cwIpcCallbacks.get(args.progress.id);
+    progress({ index: 0, message: { stage: "reading_evidence", activity: { read: 65536 } } });
+    if (control.holdWork) {
+      await new Promise((resolve, reject) => {
+        control.workOperation = args.operation;
+        control.cancelWork = () => {
+          progress({ index: 1, end: true });
+          reject("Comprobación de limpieza cancelada.");
+        };
+      });
+    }
+    progress({ index: 1, end: true });
+  }
 
   window.__TAURI_INTERNALS__ = {
     invoke: async (cmd, args) => {
@@ -87,12 +100,24 @@ function fixture() {
           }
           return;
         }
-        case "storage_scan":
+        case "storage_scan": {
+          const progress = window.cwIpcCallbacks.get(args.progress.id);
+          progress({ index: 0, message: { client: args.client, operation: args.operation, stage: "preparing", count: null } });
           if (control.holdScan) {
-            return new Promise((_, reject) => { control.releaseScan = () => reject(Error("Análisis cancelado")); });
+            return new Promise((resolve, reject) => {
+              control.releaseScan = (completed = false) => {
+                progress({ index: 1, end: true });
+                if (completed) {
+                  rows.forEach(row => { row.checked = "2026-11-23T12:00:00Z"; });
+                  resolve({ rows: structuredClone(rows), checked_at: "2026-11-23T12:00:00Z", warning: "" });
+                } else reject("Análisis cancelado. Se conserva el inventario anterior.");
+              };
+            });
           }
           rows.forEach(row => { row.checked = "2026-11-23T12:00:00Z"; });
-          return structuredClone(rows);
+          progress({ index: 1, end: true });
+          return { rows: structuredClone(rows), checked_at: "2026-11-23T12:00:00Z", warning: "" };
+        }
         case "storage_cancel":
           control.releaseScan?.();
           return;
@@ -122,12 +147,20 @@ function fixture() {
             return { id: row.id, stale: true, status: "Carpeta ausente", detail: "Se conserva su vínculo histórico.",
               observed_at: control.nativeObservation ? row.checked : undefined };
           }
+          if (action === "open") {
+            await evidence(args);
+            events.push({ path: row.path, started: row.checked, result: "Comprobación correcta", detail: row.reason });
+          }
           return { id: row.id, status: action === "open" ? "Apertura solicitada" : "Carpeta disponible", detail: "" };
         }
+        case "cleanup_cancel":
+          if (args.client === 1 && args.operation === control.workOperation) control.cancelWork?.();
+          return;
         case "cleanup_decision": {
           const row = rows.find(row => row.id === args.folder);
           if (args.client !== 1 || row?.checked !== args.checked) throw Error("Decisión ficticia desactualizada");
           if (args.decision === "authorize" && row.can_authorize) {
+            await evidence(args);
             Object.assign(row, { eligible: true, can_authorize: false, authorization_active: true });
           } else if (args.decision === "confirm_removal" && row.can_confirm_removal) {
             Object.assign(row, { cleaned_at: row.checked, state: "Limpiada", can_confirm_removal: false, eligible: false });
@@ -151,10 +184,6 @@ function fixture() {
               continue;
             }
             if (!receipts.has(key)) {
-              if (!failedOnce && args.action === "review" && args.selection.length > 1 && outcomes.length) {
-                failedOnce = true;
-                throw Error("Respuesta parcial ficticia");
-              }
               const status = args.action === "review" ? (row.eligible ? "Comprobación correcta" : "Comprobación bloqueada")
                 : args.action === "simulate" ? "Simulación" : "Operación cancelada";
               const detail = args.action === "review" ? row.reason : "Vista previa registrada.";
@@ -232,6 +261,15 @@ async function exercise() {
     const header = document.querySelector("main.jobDetail");
     await click("Autorizar limpieza", header);
     const confirmation = await wait(() => find("dialog[open]", "¿Autorizar limpieza de esta carpeta?"), "diálogo compartido");
+    state.holdWork = true;
+    await click("Autorizar limpieza", confirmation);
+    await wait(() => confirmation.querySelector('[role="progressbar"]') &&
+      find("[role=status]", "64 KiB leídos para evidencia", confirmation), "actividad de autorización");
+    await click("Cancelar comprobación", confirmation);
+    await wait(() => find("[role=alert]", "Comprobación de limpieza cancelada.", confirmation), "autorización cancelada");
+    assert(state.calls.filter(call => call.cmd === "storage_assessment").length === 1,
+      "Se reevaluó una autorización cancelada");
+    state.holdWork = false;
     await click("Autorizar limpieza", confirmation);
     await wait(() => !find("dialog[open]", "¿Autorizar limpieza") && !find("button", "Autorizar limpieza", header), "autorización resuelta");
     const priorDecisions = state.calls.filter(call => call.cmd === "cleanup_decision").length;
@@ -306,18 +344,22 @@ async function exercise() {
     assert((await folderControl("Cartel archivado")).box.checked && preview().includes("1 carpeta"), "Filtrar u ordenar perdió la selección");
     await selectFolder("Folleto sin decisión");
     await click("Revisar selección");
+    state.holdWork = true;
     await click("Abrir en Explorador", dialog());
-    await wait(() => find(".cleanupDialog [role=alert]", "No se pudo completar la solicitud"), "respuesta parcial");
-    const partial = operations().at(-1);
+    await wait(() => find(".cleanupDialog [role=status]", "Comprobando contenido e identidad"), "actividad de preparación");
+    const cancelled = local().at(-1);
+    await click("Cancelar comprobación", dialog());
+    await wait(() => find(".cleanupDialog [role=alert]", "Comprobación de limpieza cancelada."), "preparación cancelada");
+    state.holdWork = false;
     await click("Abrir en Explorador", dialog());
-    await wait(() => find(".cleanupDialog", "Cuando termines en Explorer"), "resultados recuperados");
-    assert(JSON.stringify(partial) === JSON.stringify(operations().at(-1)) &&
-      find(".cleanupDialog", "Comprobación correcta"), "El reintento cambió la solicitud o perdió un resultado");
+    await wait(() => find(".cleanupDialog", "Cuando termines en Explorer"), "preparación y apertura de la primera carpeta");
+    assert(cancelled.operation !== local().at(-1).operation && local().at(-1).selection.id === 11 &&
+      !operations().some(call => call.action === "review"), "Se preparó la selección completa o se reutilizó la operación cancelada");
     fit();
     state.checkError = true;
     await click("Finalizar limpieza", dialog());
     state.checkError = false;
-    await wait(() => find(".cleanupDialog", "Comprobación bloqueada"), "resultado bloqueado");
+    await wait(() => find(".cleanupDialog", "Candidato bloqueado"), "resultado bloqueado");
     await click("Opciones de revisión", dialog());
     await click("Omitir", dialog());
     await wait(() => find(".cleanupDialog", "Disponibilidad sin confirmar"), "error contextual");
@@ -408,7 +450,7 @@ async function exercise() {
     assert(!find("button", "Abrir en Explorador", dialog()), "La ausencia permitió reabrir");
     await click("Finalizar", dialog());
     await wait(() => !preview() && find(".inventoryRow", "Ausencia detectada"), "retiro confirmado fuera de la selección");
-    assert(local().filter(call => call.action === "open").length === 4, "Se realizaron aperturas no solicitadas");
+    assert(local().filter(call => call.action === "open").length === 5, "Se realizaron preparaciones no solicitadas");
 
     state.enableAuthorization();
     state.nativeObservation = true;
@@ -429,7 +471,14 @@ async function exercise() {
     await click("Revisar carpeta", authorized.parentElement);
     await click("Abrir en Explorador", dialog());
     await click("Finalizar limpieza", dialog());
+    state.holdScan = true;
     await click("Confirmar retirada manual", dialog());
+    await wait(() => dialog()?.querySelector('[role="progressbar"]'), "avance en la revisión de limpieza");
+    await click("Consultar espacio", dialog());
+    await wait(() => !dialog() && find("[role=status]", "Preparando el análisis"), "progreso fuera del diálogo");
+    state.holdScan = false;
+    state.releaseScan(true);
+    await click("Reanudar revisión");
     await wait(() => find(".cleanupDialog", "Archivos locales limpiados"), "confirmación tras comprobación nativa simulada");
     await click("Finalizar", dialog());
     filter("blocked");
@@ -457,8 +506,9 @@ async function exercise() {
     assert(!find(".cleanupFolder", "Cartel archivado") && !dialog(), "La respuesta anterior apareció en otro cliente");
     assert(!state.calls.some(({ cmd }) => ["storage_open", "open_job", "open_revision", "supervised_lab", "launch_lab", "open_recycle_bin"].includes(cmd)),
       "La revisión invocó un acceso físico");
-    assert(new Set(operations().map(op => op.request)).size === operations().length - 1,
-      "Se reutilizó una solicitud fuera de su reintento");
+    assert(operations().every(op => op.action === "cancel") &&
+      new Set(operations().map(op => op.request)).size === operations().length,
+      "La revisión hizo trabajo por lote o reutilizó una solicitud");
     document.title = `PASS limpieza contextual ${innerWidth}x${innerHeight} DPR ${devicePixelRatio}`;
   } catch (error) {
     document.title = "FAIL " + error.message;

@@ -21,6 +21,86 @@ pub(super) fn verified(db: &Connection, c: i64, j: i64) {
     crate::delivery::verify(db, c, j, db.last_insert_rowid(), "Ficticio").unwrap();
 }
 #[test]
+fn scan_reports_real_counts_and_rolls_back_at_cancellation_boundaries() {
+    use std::sync::atomic::Ordering;
+    let (_temp, lab, client) = fixture();
+    let (id, path) = job(&lab, client, "Muestra", 24);
+    let db = store::connect(&lab.db).unwrap();
+    verified(&db, client, id);
+    let roots = storage_scan::SyncRoots::default();
+    let snapshot = || db.query_row(
+        "SELECT bytes,checked,warning FROM storage_totals WHERE client_id=?",
+        [client],
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)),
+    ).unwrap();
+    let row = || list(&db, client).unwrap().into_iter().find(|row| row.kind == "Encargo").unwrap();
+    fixture_scan(&lab, client, &AtomicBool::new(false)).unwrap();
+    let before = snapshot();
+    assert!(row().eligible);
+    fs::write(path.join("pieza.bin"), vec![1; 83]).unwrap();
+    for stop in [
+        ScanStage::MeasuringRoot, ScanStage::Discovering, ScanStage::MeasuringFolders,
+        ScanStage::Updating, ScanStage::Evaluating, ScanStage::Finalizing,
+    ] {
+        let cancelled = AtomicBool::new(false);
+        let outcome = scan_report_with_roots(&lab, client, &cancelled, &roots, None, |stage, _, _| {
+            if stage == stop { cancelled.store(true, Ordering::Release); }
+        });
+        assert!(outcome.err().unwrap().contains("Análisis cancelado"), "{stop:?}");
+        assert_eq!(snapshot(), before);
+        assert_eq!(row().bytes, Some(24));
+    }
+    let mut events = Vec::new();
+    let report = scan_report_with_roots(&lab, client, &AtomicBool::new(false), &roots, None, |stage, count, activity| {
+        if activity.is_some() { return; }
+        events.push((stage, count));
+    }).unwrap();
+    let count = report.rows.len();
+    assert!(count >= 2);
+    let required: Vec<_> = events.into_iter().filter(|(_, count_event)| {
+        count_event.is_none_or(|(done, all)| done == 0 || done == all)
+    }).collect();
+    assert_eq!(required, vec![
+        (ScanStage::MeasuringRoot, None),
+        (ScanStage::Discovering, None),
+        (ScanStage::MeasuringFolders, Some((0, count))),
+        (ScanStage::MeasuringFolders, Some((count, count))),
+        (ScanStage::Updating, None),
+        (ScanStage::Evaluating, None),
+        (ScanStage::Finalizing, None),
+    ]);
+    assert_eq!(snapshot().0, 83);
+    assert_eq!(report.checked_at, snapshot().1);
+    assert!(report.warning.is_empty());
+    assert!(!row().eligible);
+}
+
+#[test]
+fn scan_keeps_previous_snapshot_on_write_error_and_distinguishes_partial_results() {
+    let (_temp, lab, client) = fixture();
+    let (id, path) = job(&lab, client, "Muestra", 5);
+    let db = store::connect(&lab.db).unwrap();
+    verified(&db, client, id);
+    fixture_scan(&lab, client, &AtomicBool::new(false)).unwrap();
+    let totals = || db.query_row("SELECT bytes,checked FROM storage_totals WHERE client_id=?", [client],
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))).unwrap();
+    let before = totals();
+    fs::write(path.join("pieza.bin"), b"medicion anterior protegida").unwrap();
+    db.execute_batch("CREATE TRIGGER test_refuse_observation BEFORE UPDATE ON storage_paths
+        BEGIN SELECT RAISE(ABORT,'Fallo ficticio de escritura'); END;").unwrap();
+    assert!(fixture_scan(&lab, client, &AtomicBool::new(false)).is_err());
+    assert_eq!(totals(), before);
+    db.execute_batch("DROP TRIGGER test_refuse_observation;").unwrap();
+    let report = scan_report_with_roots(
+        &lab, client, &AtomicBool::new(false), &storage_scan::SyncRoots::default(),
+        Some("Catálogo ficticio sin verificar."), |_, _, _| {},
+    ).unwrap();
+    assert_eq!(report.warning, "Catálogo ficticio sin verificar.");
+    assert!(report.rows.iter().all(|row| !row.eligible && !row.has_evidence));
+    assert_eq!(report.checked_at, totals().1);
+}
+
+#[test]
 fn mixed_day_candidates_are_individual_and_current() {
     let (_temp, lab, c) = fixture();
     let db = store::connect(&lab.db).unwrap();
@@ -234,7 +314,7 @@ fn native_inventory_uses_host_provider_permissions_and_reads_only_metadata() {
     let (id, path) = job(&lab, c, "Pieza ficticia", 31);
     let db = store::connect(&lab.db).unwrap();
     verified(&db, c, id);
-    scan(&lab, c, &AtomicBool::new(false)).unwrap();
+    scan(&lab, c, &AtomicBool::new(false), |_, _, _| {}).unwrap();
     let row = view(&lab, &db, c)
         .unwrap()
         .into_iter()
@@ -520,4 +600,66 @@ fn closed_source_and_later_adjustment_have_independent_deliveries_and_eligibilit
     );
     let jobs = store::jobs(&db, c).unwrap();
     assert_ne!(jobs[0].link_id, jobs[1].link_id);
+}
+
+#[test]
+fn partial_inventory_reports_bounded_relative_examples_and_blocks_cleanup() {
+    let (_temp, lab, c) = fixture();
+    let (id, path) = job(&lab, c, "Atlas", 8);
+    let db = store::connect(&lab.db).unwrap();
+    verified(&db, c, id);
+    let mut handles = Vec::new();
+    for i in 0..20 {
+        let file = path.join(format!("~bloqueado{i}.tmp"));
+        handles.push(fs::OpenOptions::new().write(true).create_new(true).share_mode(0).open(file).unwrap());
+    }
+    let report = scan_report_with_roots(&lab, c, &AtomicBool::new(false),
+        &storage_scan::SyncRoots::default(), None, |_, _, _| {}).unwrap();
+    assert_eq!(report.omissions.len(), 16);
+    assert!(report.omissions.iter().all(|(p, why)| p.starts_with(r"11-20-26\Atlas\~bloqueado") && why.contains("bloqueado")));
+    let row = report.rows.iter().find(|row| row.kind == "Encargo").unwrap();
+    assert_eq!((row.state.as_str(), row.bytes, row.skipped), ("Parcial", Some(8), 20));
+    assert!(!row.has_evidence && !row.eligible && !row.can_authorize);
+}
+
+#[test]
+#[ignore = "medición por etapa con SQLite y dos encargos ficticios"]
+fn bench_scan_stages() {
+    let (_temp, lab, c) = fixture();
+    let (id, _) = job(&lab, c, "Cartel", 16 * 1024 * 1024);
+    job(&lab, c, "Folleto", 4096);
+    verified(&store::connect(&lab.db).unwrap(), c, id);
+    for _ in 0..3 {
+        let start = Instant::now();
+        let mut last = start;
+        let mut current = ScanStage::Preparing;
+        let mut stages = Vec::new();
+        let result = scan_report_with_roots(&lab, c, &AtomicBool::new(false),
+            &storage_scan::SyncRoots::default(), None, |stage, _, _| {
+                if current != stage {
+                    let now = Instant::now();
+                    stages.push((current, (now - last).as_micros()));
+                    current = stage;
+                    last = now;
+                }
+            }).unwrap();
+        stages.push((current, last.elapsed().as_micros()));
+        eprintln!("scan_total_us={} stages_us={stages:?}", start.elapsed().as_micros());
+        assert_eq!(result.rows.iter().filter(|r| r.eligible).count(), 1);
+        assert!(result.warning.is_empty());
+    }
+}
+
+#[test]
+fn discovered_external_folder_is_measured_by_its_enumerated_name() {
+    let (_temp, lab, c) = fixture();
+    let folder = lab.arena.join("Demo").join(" ~Arte externo");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("Muestra~.bin"), [1; 37]).unwrap();
+    let report = scan_report_with_roots(&lab, c, &AtomicBool::new(false),
+        &storage_scan::SyncRoots::default(), None, |_, _, _| {}).unwrap();
+    assert!(report.warning.is_empty());
+    let row = report.rows.iter().find(|r| r.path == " ~Arte externo").unwrap();
+    assert_eq!((row.bytes, row.files, row.skipped), (Some(37), Some(1), 0));
+    assert!(!row.eligible && !row.has_evidence);
 }

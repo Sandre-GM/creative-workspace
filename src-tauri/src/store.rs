@@ -4,6 +4,7 @@ use serde::Serialize;
 use std::{path::Path, time::Duration};
 
 pub const SCHEMA_VERSION: i64 = 13;
+pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Serialize)]
 pub struct Client {
@@ -44,7 +45,7 @@ pub fn connect(path: &Path) -> Result<Connection> {
     )
 }
 fn configure(db: Connection) -> Result<Connection> {
-    db.busy_timeout(Duration::from_secs(5)).map_err(err)?;
+    db.busy_timeout(BUSY_TIMEOUT).map_err(err)?;
     db.execute_batch("PRAGMA foreign_keys=ON").map_err(err)?;
     Ok(db)
 }

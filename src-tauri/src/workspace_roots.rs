@@ -206,7 +206,7 @@ mod tests {
             environment: Environment::Operational,
             arena,
             db,
-            scan: Mutex::new(()),
+            scan: Default::default(),
         }
     }
 

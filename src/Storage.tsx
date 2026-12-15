@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronRight, FolderOpen, RefreshCw, Search } from "lucide-react";
+import { ChevronRight, RefreshCw, Search } from "lucide-react";
+import { FolderActions, useOpenDelivery } from "./JobAccess";
 import { SupervisedLab } from "./SupervisedLab";
 import { formatSize } from "./presentation";
-import type { StorageScan } from "./useStorageScan";
+import { scanCount, scanStage, type StorageScan } from "./useStorageScan";
+import { useToast } from "./ui/Toast";
 import { candidateSize, CleanupDecision, CleanupFolder, CleanupHistory, cleanupLabel, folderStatus, logicalSize,
   sameCleanupSelection, type CleanupEvent, type CleanupRow, type StartCleanup } from "./CleanupReview";
 import { retentionLabels, type Job } from "./JobState";
@@ -92,6 +94,8 @@ export function Storage({
   const [rows, setRows] = useState<CleanupRow[]>([]),
     [selected, select] = useState<CleanupRow[]>([]),
     [working, setBusy] = useState(false);
+  const notify = useToast();
+  const openDelivery = useOpenDelivery();
   const [error, setError] = useState(""),
     [message, setMessage] = useState(""),
     [search, setSearch] = useState(""),
@@ -107,6 +111,7 @@ export function Storage({
   const inventoryOutdated = observation !== loadedObservation;
   const activeScan = storageScan.active;
   const clientScanning = activeScan?.client === client;
+  const progressCount = clientScanning ? scanCount(activeScan) : null;
   const scanningHere = clientScanning && activeScan.source === "storage";
   const busy = working || clientScanning;
   const scanResult = storageScan.result?.client === client && storageScan.result.source === "storage"
@@ -143,7 +148,7 @@ export function Storage({
           protected: !r.protected,
         }),
       );
-      setMessage(
+      notify("success",
         r.protected
           ? "Protección del inventario retirada."
           : "Recurso protegido.",
@@ -161,7 +166,7 @@ export function Storage({
     setError("");
     try {
       await invoke("update_state", { client, job, field: "retention", value });
-      setMessage("Política de conservación guardada.");
+      notify("success", "Política de conservación guardada.");
       onPolicyChanged();
     } catch (reason) {
       failure(reason);
@@ -337,8 +342,8 @@ export function Storage({
                     onClick={() => launchReview([row])}>Revisar carpeta</Button>
                 ) : <>
                   {["Disponible", "Parcial", "Requiere revisión"].includes(row.state) &&
-                    <Button icon={FolderOpen} variant="outline" size="compact"
-                      onClick={() => invoke("storage_open", { client, id: row.id }).catch(failure)}>Abrir carpeta</Button>}
+                    <FolderActions client={client} target={{ kind: "inventory", id: row.id }}
+                      observation={row.checked} variant="outline" />}
                   <Button variant="ghost" size="compact" disabled={busy} onClick={() => void protect(row)}>
                     {row.protected ? "Quitar protección del inventario" : "Proteger carpeta y descendientes"}
                   </Button>
@@ -351,9 +356,7 @@ export function Storage({
                     <button type="button" className="cursor-pointer rounded-cw-xs text-cw-label text-cw-brand-text hover:underline"
                       onClick={() => openJob(claim.job)}>{claim.name} · {claim.revision === null ? "Original" : `Revisión #${claim.revision}`}</button>
                     {(!cleanup || row.cleaned_at) && claim.link && (
-                      <Button variant="ghost" size="compact" onClick={() => invoke("open_delivery", {
-                        client, job: claim.job, id: claim.link,
-                      }).catch(failure)}>Abrir entrega histórica</Button>
+                      <Button variant="ghost" size="compact" onClick={() => void openDelivery(client, claim.job, claim.link!)}>Abrir entrega histórica</Button>
                     )}
                   </div>
                   {claim.lifecycle !== "removed" && row.claims.findIndex(item => item.job === claim.job) === index && (
@@ -414,11 +417,18 @@ export function Storage({
             <dd className="text-cw-caption text-cw-text-secondary">{folderCount(candidateRows.length)} con dictamen favorable</dd>
           </div>
         </dl>
-        {summary?.warning && <InlineAlert tone="warning" title="Análisis con limitaciones">{summary.warning}</InlineAlert>}
+        {clientScanning && (summary?.total != null || lastMeasured) &&
+          <p className="text-cw-caption text-cw-text-secondary">Se muestran los resultados del análisis anterior.</p>}
+        {summary?.warning && <InlineAlert tone="warning" title="Análisis con limitaciones">{summary.warning}
+          {!!storageScan.omissions[client]?.length && <details>
+            <summary className={disclosure}>Ver muestra de elementos omitidos</summary>
+            <ul>{storageScan.omissions[client].map(([path, reason]) => <li className="[overflow-wrap:anywhere]" key={JSON.stringify([path, reason])}><bdi>{path || "Raíz del cliente"}</bdi> · {reason}</li>)}</ul>
+            <p>Si una aplicación mantiene un archivo abierto, ciérrala y repite el análisis. Las ubicaciones especiales siguen protegidas.</p>
+          </details>}</InlineAlert>}
         <p role="status" className="empty:hidden">
-          {scanningHere ? activeScan.cancelling ? "Cancelando el análisis…" : "Analizando las carpetas del cliente…"
+          {clientScanning ? `${scanStage(activeScan)}${progressCount ? ` · ${progressCount[0]} de ${progressCount[1]} carpetas` : ""}`
             : activeScan ? "Hay otro análisis en curso."
-              : message || (scanResult?.status !== "error" ? scanResult?.message : "")}
+              : message || (scanResult?.status === "cancelled" ? scanResult.message : "")}
         </p>
         {(error || (scanningHere && activeScan.cancelError) || scanResult?.status === "error") && (
           <InlineAlert tone="danger" title={error || (scanningHere && activeScan.cancelError) || scanResult?.message || ""} urgent />
