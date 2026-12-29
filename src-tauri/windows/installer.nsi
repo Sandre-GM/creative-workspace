@@ -481,7 +481,8 @@ LangString choowHowToInstall 0 ""
   !include "{{this}}"
 {{/each}}
 
-!if "${INSTALLWEBVIEW2MODE}" == "skip"
+; Tauri renders an empty install_webview2_mode for WebviewInstallMode::Skip.
+!if "${INSTALLWEBVIEW2MODE}" == ""
 Function RequireWebView2
   ; The Unicode NSIS launcher uses the 32-bit registry view on Windows x64.
   ReadRegStr $0 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\${WEBVIEW2APPGUID}" "pv"
@@ -508,7 +509,7 @@ FunctionEnd
 !endif
 
 Function .onInit
-  !if "${INSTALLWEBVIEW2MODE}" == "skip"
+  !if "${INSTALLWEBVIEW2MODE}" == ""
     Call RequireWebView2
   !endif
   ${GetOptions} $CMDLINE "/P" $PassiveMode
@@ -584,7 +585,7 @@ Function .onInit
   !endif
 FunctionEnd
 
-!if "${INSTALLWEBVIEW2MODE}" != "skip"
+!if "${INSTALLWEBVIEW2MODE}" != ""
 Section WebView2
   ; Check if Webview2 is already installed and skip this section
   ${If} ${RunningX64}

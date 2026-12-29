@@ -71,8 +71,8 @@ test("El flujo estable exige main, SHA y entorno protegido y deja la firma fuera
   assert.match(stableBuild, /requireSignedVersion: true/);
   assert.match(stableBuild, /config\.bundle\.windows\.webviewInstallMode = \{ type: "skip" \}/);
   const installer = read("src-tauri/windows/installer.nsi");
-  assert.match(installer, /Function \.onInit\s+!if "[^"]+" == "skip"\s+Call RequireWebView2/);
-  assert.match(installer, /!if "[^"]+" != "skip"\s+Section WebView2/);
+  assert.match(installer, /Function \.onInit\s+!if "[^"]+" == ""\s+Call RequireWebView2/);
+  assert.match(installer, /!if "[^"]+" != ""\s+Section WebView2/);
 });
 
 test("El CLI Tauri firma una muestra temporal y genera el conjunto sin sobrescribir", async () => {
