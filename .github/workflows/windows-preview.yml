@@ -1,0 +1,56 @@
+name: Ensayo privado de distribuci?n Windows
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Etiqueta estable simulada (vX.Y.Z)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    if: github.repository == 'Sandre-GM/creative-workspace' && github.ref == 'refs/heads/dev/poc-0.5'
+    runs-on: windows-2025
+    timeout-minutes: 75
+    env:
+      CANDIDATE: ${{ inputs.candidate }}
+      RUSTUP_TOOLCHAIN: 1.100.0-x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '26.8.1'
+      - name: Validar candidato y dependencias
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:CANDIDATE -cne "v$version" -or $env:CANDIDATE -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Etiqueta incompatible' }
+          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+          npm.cmd ci
+          npm.cmd test
+          cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Construir NSIS y validar el manifiesto con una firma ef?mera
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $trial = Join-Path $env:RUNNER_TEMP ("cw-preview-" + [guid]::NewGuid())
+          New-Item -ItemType Directory -Path $trial | Out-Null
+          $key = Join-Path $trial 'trial.key'
+          $cli = 'node_modules/@tauri-apps/cli/tauri.js'
+          npm.cmd run build:app
+          try {
+            node $cli signer generate --ci -w $key *> $null
+            $version = $env:CANDIDATE.Substring(1)
+            $installer = "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/Creative Workspace_${version}_x64-setup.exe"
+            node $cli signer sign -f $key -p '' --app-version $version $installer
+            "Ensayo privado $env:CANDIDATE en $env:GITHUB_SHA" | Set-Content "$trial/notes.md"
+            node scripts/release-manifest.mjs $env:CANDIDATE $installer "$key.pub" "$trial/notes.md" "$trial/latest.json"
+          } finally {
+            Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue
+          }

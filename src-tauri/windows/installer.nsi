@@ -40,7 +40,7 @@ ${StrLoc}
 !define WEBVIEW2APPGUID "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
 !define MANUFACTURER "{{manufacturer}}"
-!define PRODUCTNAME "{{product_name}}"
+!define TECHNICAL_NAME "{{product_name}}"
 !define VERSION "{{version}}"
 !define VERSIONWITHBUILD "{{version_with_build}}"
 !define HOMEPAGE "{{homepage}}"
@@ -71,7 +71,14 @@ ${StrLoc}
 !define UNINSTALLERSIGNCOMMAND "{{uninstaller_sign_cmd}}"
 !define ESTIMATEDSIZE "{{estimated_size}}"
 !if "${BUNDLEID}" != "org.creativeworkspace.app"
-  !error "Only the distribution can be packaged"
+  !if "${BUNDLEID}" != "org.creativeworkspace.update-acceptance"
+    !error "Expected distribution or update acceptance identity"
+  !endif
+!endif
+!if "${BUNDLEID}" == "org.creativeworkspace.update-acceptance"
+  !if "${MAINBINARYNAME}" != "CreativeWorkspace-Actualizacion-Prueba"
+    !error "Unexpected acceptance binary"
+  !endif
 !endif
 !if "${INSTALLMODE}" != "currentUser"
   !error "Expected currentUser"
@@ -79,25 +86,47 @@ ${StrLoc}
 
 !define STARTMENUFOLDER "{{start_menu_folder}}"
 
+; Keep the technical name, publisher and BUNDLEID as the installation identity.
+!if "${BUNDLEID}" == "org.creativeworkspace.app"
+  !define APP_TITLE "Effic Work"
+  !define DISPLAYNAME "${APP_TITLE}"
+  !define LEGACY_SHORTCUT "Creative Workspace (MVP).lnk"
+
+  !macro RenameLegacyShortcut DIRECTORY
+    !insertmacro IsShortcutTarget "${DIRECTORY}\${LEGACY_SHORTCUT}" "$INSTDIR\${MAINBINARYNAME}.exe"
+    Pop $0
+    ${If} $0 = 1
+    ${AndIfNot} ${FileExists} "${DIRECTORY}\${DISPLAYNAME}.lnk"
+      Rename "${DIRECTORY}\${LEGACY_SHORTCUT}" "${DIRECTORY}\${DISPLAYNAME}.lnk"
+    ${EndIf}
+  !macroend
+!else
+  !define APP_TITLE "${TECHNICAL_NAME}"
+  !define DISPLAYNAME "${TECHNICAL_NAME} (MVP)"
+!endif
+
+; Tauri language files expand PRODUCTNAME in maintenance and upgrade dialogs.
+!define PRODUCTNAME "${APP_TITLE}"
+
 Var PassiveMode
 Var UpdateMode
 Var NoShortcutMode
 Var WixMode
 Var OldMainBinaryName
 
-Name "${PRODUCTNAME}"
+Name "${APP_TITLE}"
 BrandingText "${COPYRIGHT}"
 OutFile "${OUTFILE}"
 
 ; We don't actually use this value as default install path,
 ; it's just for nsis to append the product name folder in the directory selector
 ; https://nsis.sourceforge.io/Reference/InstallDir
-!define PLACEHOLDER_INSTALL_DIR "placeholder\${PRODUCTNAME}"
+!define PLACEHOLDER_INSTALL_DIR "placeholder\${TECHNICAL_NAME}"
 InstallDir "${PLACEHOLDER_INSTALL_DIR}"
 
 VIProductVersion "${VERSIONWITHBUILD}"
-VIAddVersionKey "ProductName" "${PRODUCTNAME}"
-VIAddVersionKey "FileDescription" "${PRODUCTNAME}"
+VIAddVersionKey "ProductName" "${APP_TITLE}"
+VIAddVersionKey "FileDescription" "${APP_TITLE}"
 VIAddVersionKey "LegalCopyright" "${COPYRIGHT}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
@@ -121,7 +150,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 
 !if "${INSTALLMODE}" == "both"
   !define MULTIUSER_MUI
-  !define MULTIUSER_INSTALLMODE_INSTDIR "${PRODUCTNAME}"
+  !define MULTIUSER_INSTALLMODE_INSTDIR "${TECHNICAL_NAME}"
   !define MULTIUSER_INSTALLMODE_COMMANDLINE
   !if "${ARCH}" == "x64"
     !define MULTIUSER_USE_PROGRAMFILES64
@@ -476,6 +505,23 @@ Function .onInit
 
   StrCpy $INSTDIR "$LOCALAPPDATA\Programs\${BUNDLEID}"
 
+  !if "${BUNDLEID}" == "org.creativeworkspace.update-acceptance"
+    System::Call 'kernel32::GetFileAttributesW(w "$LOCALAPPDATA\Programs") i.r0'
+    ${If} $0 != -1
+      IntOp $0 $0 & 0x400
+      ${If} $0 != 0
+        Abort
+      ${EndIf}
+    ${EndIf}
+    System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR") i.r0'
+    ${If} $0 != -1
+      IntOp $0 $0 & 0x400
+      ${If} $0 != 0
+        Abort
+      ${EndIf}
+    ${EndIf}
+  !endif
+
   ; Abort downgrades if they are disabled, in the modes that skip the reinstall page choice:
   ; silent, passive and update
   !if "${ALLOWDOWNGRADES}" == "false"
@@ -608,10 +654,13 @@ Section Install
     !insertmacro NSIS_HOOK_PREINSTALL
   !endif
 
-  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${APP_TITLE}"
 
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
+  !if "${BUNDLEID}" == "org.creativeworkspace.app"
+    File "/oname=EfficWork.ico" "${INSTALLERICON}"
+  !endif
 
   ; Copy resources
   {{#each resources_dirs}}
@@ -629,7 +678,7 @@ Section Install
   ; Create file associations
   {{#each file_associations as |association| ~}}
     {{#each association.ext as |ext| ~}}
-       !insertmacro APP_ASSOCIATE "{{ext}}" "{{or association.name ext}}" "{{association-description association.description ext}}" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0" "Open with ${PRODUCTNAME}" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
+       !insertmacro APP_ASSOCIATE "{{ext}}" "{{or association.name ext}}" "{{association-description association.description ext}}" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0" "Open with ${APP_TITLE}" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
     {{/each}}
   {{/each}}
 
@@ -664,7 +713,7 @@ Section Install
   WriteRegStr SHCTX "${UNINSTKEY}" "MainBinaryName" "${MAINBINARYNAME}.exe"
 
   ; Registry information for add/remove programs
-  WriteRegStr SHCTX "${UNINSTKEY}" "DisplayName" "${PRODUCTNAME} (MVP)"
+  WriteRegStr SHCTX "${UNINSTKEY}" "DisplayName" "${DISPLAYNAME}"
   WriteRegStr SHCTX "${UNINSTKEY}" "DisplayIcon" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\""
   WriteRegStr SHCTX "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr SHCTX "${UNINSTKEY}" "Publisher" "${MANUFACTURER}"
@@ -686,8 +735,19 @@ Section Install
 
   ; Create start menu shortcut
   !insertmacro MUI_STARTMENU_WRITE_BEGIN Application
+    !if "${BUNDLEID}" == "org.creativeworkspace.app"
+      !if "${STARTMENUFOLDER}" != ""
+        !insertmacro RenameLegacyShortcut "$SMPROGRAMS\$AppStartMenuFolder"
+      !endif
+      !insertmacro RenameLegacyShortcut "$SMPROGRAMS"
+    !endif
     Call CreateOrUpdateStartMenuShortcut
   !insertmacro MUI_STARTMENU_WRITE_END
+
+  !if "${BUNDLEID}" == "org.creativeworkspace.app"
+    !insertmacro RenameLegacyShortcut "$DESKTOP"
+    Call RefreshDesktopIcon
+  !endif
 
   ; Create desktop shortcut for silent and passive installers
   ; because finish page will be skipped
@@ -747,10 +807,13 @@ Section Uninstall
     !insertmacro NSIS_HOOK_PREUNINSTALL
   !endif
 
-  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${APP_TITLE}"
 
   ; Delete the app directory and its content from disk
   ; Copy main executable
+  !if "${BUNDLEID}" == "org.creativeworkspace.app"
+    Delete "$INSTDIR\EfficWork.ico"
+  !endif
   Delete "$INSTDIR\${MAINBINARYNAME}.exe"
 
   ; Delete resources
@@ -793,26 +856,26 @@ Section Uninstall
 
     ; Remove start menu shortcut
     !insertmacro MUI_STARTMENU_GETFOLDER Application $AppStartMenuFolder
-    !insertmacro IsShortcutTarget "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME} (MVP).lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+    !insertmacro IsShortcutTarget "$SMPROGRAMS\$AppStartMenuFolder\${DISPLAYNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
     Pop $0
     ${If} $0 = 1
-      !insertmacro UnpinShortcut "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME} (MVP).lnk"
-      Delete "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME} (MVP).lnk"
+      !insertmacro UnpinShortcut "$SMPROGRAMS\$AppStartMenuFolder\${DISPLAYNAME}.lnk"
+      Delete "$SMPROGRAMS\$AppStartMenuFolder\${DISPLAYNAME}.lnk"
       RMDir "$SMPROGRAMS\$AppStartMenuFolder"
     ${EndIf}
-    !insertmacro IsShortcutTarget "$SMPROGRAMS\${PRODUCTNAME} (MVP).lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+    !insertmacro IsShortcutTarget "$SMPROGRAMS\${DISPLAYNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
     Pop $0
     ${If} $0 = 1
-      !insertmacro UnpinShortcut "$SMPROGRAMS\${PRODUCTNAME} (MVP).lnk"
-      Delete "$SMPROGRAMS\${PRODUCTNAME} (MVP).lnk"
+      !insertmacro UnpinShortcut "$SMPROGRAMS\${DISPLAYNAME}.lnk"
+      Delete "$SMPROGRAMS\${DISPLAYNAME}.lnk"
     ${EndIf}
 
     ; Remove desktop shortcuts
-    !insertmacro IsShortcutTarget "$DESKTOP\${PRODUCTNAME} (MVP).lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+    !insertmacro IsShortcutTarget "$DESKTOP\${DISPLAYNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
     Pop $0
     ${If} $0 = 1
-      !insertmacro UnpinShortcut "$DESKTOP\${PRODUCTNAME} (MVP).lnk"
-      Delete "$DESKTOP\${PRODUCTNAME} (MVP).lnk"
+      !insertmacro UnpinShortcut "$DESKTOP\${DISPLAYNAME}.lnk"
+      Delete "$DESKTOP\${DISPLAYNAME}.lnk"
     ${EndIf}
   ${EndIf}
 
@@ -861,17 +924,17 @@ Function CreateOrUpdateStartMenuShortcut
   ; migrate old shortcuts to target the new MAINBINARYNAME
   StrCpy $R0 0
 
-  !insertmacro IsShortcutTarget "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME} (MVP).lnk" "$INSTDIR\$OldMainBinaryName"
+  !insertmacro IsShortcutTarget "$SMPROGRAMS\$AppStartMenuFolder\${DISPLAYNAME}.lnk" "$INSTDIR\$OldMainBinaryName"
   Pop $0
   ${If} $0 = 1
-    !insertmacro SetShortcutTarget "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME} (MVP).lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+    !insertmacro SetShortcutTarget "$SMPROGRAMS\$AppStartMenuFolder\${DISPLAYNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
     StrCpy $R0 1
   ${EndIf}
 
-  !insertmacro IsShortcutTarget "$SMPROGRAMS\${PRODUCTNAME} (MVP).lnk" "$INSTDIR\$OldMainBinaryName"
+  !insertmacro IsShortcutTarget "$SMPROGRAMS\${DISPLAYNAME}.lnk" "$INSTDIR\$OldMainBinaryName"
   Pop $0
   ${If} $0 = 1
-    !insertmacro SetShortcutTarget "$SMPROGRAMS\${PRODUCTNAME} (MVP).lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+    !insertmacro SetShortcutTarget "$SMPROGRAMS\${DISPLAYNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
     StrCpy $R0 1
   ${EndIf}
 
@@ -890,21 +953,59 @@ Function CreateOrUpdateStartMenuShortcut
 
   !if "${STARTMENUFOLDER}" != ""
     CreateDirectory "$SMPROGRAMS\$AppStartMenuFolder"
-    CreateShortcut "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME} (MVP).lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
-    !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME} (MVP).lnk"
+    !if "${BUNDLEID}" == "org.creativeworkspace.app"
+      ${If} ${FileExists} "$SMPROGRAMS\$AppStartMenuFolder\${DISPLAYNAME}.lnk"
+        Return
+      ${EndIf}
+    !endif
+    CreateShortcut "$SMPROGRAMS\$AppStartMenuFolder\${DISPLAYNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+    !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\$AppStartMenuFolder\${DISPLAYNAME}.lnk"
   !else
-    CreateShortcut "$SMPROGRAMS\${PRODUCTNAME} (MVP).lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
-    !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\${PRODUCTNAME} (MVP).lnk"
+    !if "${BUNDLEID}" == "org.creativeworkspace.app"
+      ${If} ${FileExists} "$SMPROGRAMS\${DISPLAYNAME}.lnk"
+        Return
+      ${EndIf}
+    !endif
+    CreateShortcut "$SMPROGRAMS\${DISPLAYNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+    !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\${DISPLAYNAME}.lnk"
   !endif
 FunctionEnd
+
+!if "${BUNDLEID}" == "org.creativeworkspace.app"
+Function RefreshDesktopIcon
+  ; Only edit an existing link to this exact executable, including interactive upgrades.
+  StrCpy $4 "$DESKTOP\${DISPLAYNAME}.lnk"
+  !insertmacro IsShortcutTarget "$4" "$INSTDIR\${MAINBINARYNAME}.exe"
+  Pop $0
+  ${If} $0 = 1
+    !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
+    ${If} $0 P<> 0
+      ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
+      ${If} $1 P<> 0
+        ${IPersistFile::Load} $1 '("$4", ${STGM_READWRITE}) .r2'
+        ${If} $2 = 0
+          ${IShellLink::SetIconLocation} $0 '(w "$INSTDIR\EfficWork.ico",i 0) .r2'
+          ${If} $2 = 0
+            ${IPersistFile::Save} $1 '("$4",1)'
+          ${EndIf}
+        ${EndIf}
+        ${IUnknown::Release} $1 ""
+      ${EndIf}
+      ${IUnknown::Release} $0 ""
+    ${EndIf}
+    ; SHCNE_UPDATEITEM, SHCNF_PATHW
+    System::Call 'shell32::SHChangeNotify(i 0x2000, i 0x5, w "$4", p 0)'
+  ${EndIf}
+FunctionEnd
+!endif
 
 Function CreateOrUpdateDesktopShortcut
   ; We used to use product name as MAINBINARYNAME
   ; migrate old shortcuts to target the new MAINBINARYNAME
-  !insertmacro IsShortcutTarget "$DESKTOP\${PRODUCTNAME} (MVP).lnk" "$INSTDIR\$OldMainBinaryName"
+  !insertmacro IsShortcutTarget "$DESKTOP\${DISPLAYNAME}.lnk" "$INSTDIR\$OldMainBinaryName"
   Pop $0
   ${If} $0 = 1
-    !insertmacro SetShortcutTarget "$DESKTOP\${PRODUCTNAME} (MVP).lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+    !insertmacro SetShortcutTarget "$DESKTOP\${DISPLAYNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
     Return
   ${EndIf}
 
@@ -917,6 +1018,14 @@ Function CreateOrUpdateDesktopShortcut
     ${EndIf}
   ${EndIf}
 
-  CreateShortcut "$DESKTOP\${PRODUCTNAME} (MVP).lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
-  !insertmacro SetLnkAppUserModelId "$DESKTOP\${PRODUCTNAME} (MVP).lnk"
+  !if "${BUNDLEID}" == "org.creativeworkspace.app"
+    ${If} ${FileExists} "$DESKTOP\${DISPLAYNAME}.lnk"
+      Return
+    ${EndIf}
+  !endif
+  CreateShortcut "$DESKTOP\${DISPLAYNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+  !insertmacro SetLnkAppUserModelId "$DESKTOP\${DISPLAYNAME}.lnk"
+  !if "${BUNDLEID}" == "org.creativeworkspace.app"
+    Call RefreshDesktopIcon
+  !endif
 FunctionEnd

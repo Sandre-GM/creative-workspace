@@ -1,9 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { BriefcaseBusiness } from "lucide-react";
+import { BrandLogo } from "./BrandLogo";
 import { Button } from "./ui/Button";
 import { InlineAlert, LoadingIndicator } from "./ui/Feedback";
-import { Icon } from "./ui/Icon";
 export type Client = { id: number; name: string; root: string };
 export function Startup({
   children, laboratory,
@@ -33,7 +32,7 @@ export function Startup({
   return (
     <main className="cw-ui grid h-dvh place-items-center overflow-auto p-6">
       <div className="grid w-full max-w-cw-modal-standard gap-4 rounded-cw-lg border border-cw-border-subtle bg-cw-surface-primary p-6">
-      <p className="flex items-center gap-2 text-cw-label"><Icon icon={BriefcaseBusiness} className="text-cw-brand-text" />Creative Workspace</p>
+      <BrandLogo stacked={phase === "new"} />
       <h1 className="text-cw-page">Tus espacios</h1>
       {phase === "loading" ? (
         <LoadingIndicator label="Preparando y comprobando los datos locales…" />
@@ -47,7 +46,7 @@ export function Startup({
           <p className="text-cw-text-secondary">
             {phase === "legacy"
               ? "Encontramos tus espacios anteriores. Guardaremos un respaldo antes de actualizar una copia."
-              : laboratory ? "Puedes crear tu primer espacio o recuperar un respaldo de Creative Workspace."
+              : laboratory ? "Puedes crear tu primer espacio o recuperar un respaldo de Effic Work."
                 : "Crea tu primer espacio para organizar encargos y entregas."}
           </p>
           <div className="flex flex-wrap gap-2">

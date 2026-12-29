@@ -253,6 +253,7 @@ pub async fn job_detail(lab: State<'_, Lab>, client: i64, job: i64) -> Result<De
 }
 #[tauri::command]
 pub async fn record_delivery(
+    _work: crate::update_guard::Work,
     lab: State<'_, Lab>,
     client: i64,
     job: i64,
@@ -263,6 +264,7 @@ pub async fn record_delivery(
 }
 #[tauri::command]
 pub async fn verify_delivery(
+    _work: crate::update_guard::Work,
     lab: State<'_, Lab>,
     client: i64,
     job: i64,

@@ -1,4 +1,7 @@
 {
   "identifier": "org.creativeworkspace.lab",
-  "mainBinaryName": "CreativeWorkspace-Laboratorio"
+  "mainBinaryName": "CreativeWorkspace-Laboratorio",
+  "app": {
+    "windows": [{ "label": "main", "title": "Effic Work · Laboratorio local", "width": 1060, "height": 720, "minWidth": 720, "minHeight": 540 }]
+  }
 }

@@ -16,13 +16,16 @@ mod store;
 mod tests;
 #[cfg(test)]
 mod tests_delivery;
-#[cfg(test)]
+#[cfg(all(test, not(feature = "updater-core")))]
 mod tests_distribution;
 #[cfg(test)]
 mod tests_memberships;
 #[cfg(test)]
 mod tests_scopes;
 mod upgrade;
+mod update_guard;
+#[cfg(feature = "updater-core")]
+mod updates;
 mod workspace_roots;
 
 use fsops::{Dir, Result, Size};
@@ -47,6 +50,7 @@ struct Saved {
 }
 #[tauri::command]
 async fn save_scope(
+    _work: crate::update_guard::Work,
     app: tauri::AppHandle,
     client: i64,
     token: String,
@@ -96,12 +100,51 @@ fn apply_scope(
 async fn clients(lab: State<'_, Lab>) -> Result<Vec<store::Client>> {
     store::clients(&store::connect(&lab.db)?)
 }
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SettingsInfo {
+    version: String,
+    schema_version: i64,
+    data_directory: PathBuf,
+    environment: &'static str,
+    updates_enabled: bool,
+    update_completed: Option<String>,
+}
+
+#[tauri::command]
+fn settings_info(app: tauri::AppHandle, lab: State<'_, Lab>) -> Result<SettingsInfo> {
+    let environment = if cfg!(feature = "update-acceptance") {
+        "update-acceptance"
+    } else if cfg!(feature = "laboratory") {
+        "laboratory"
+    } else if cfg!(feature = "distribution") {
+        "operational"
+    } else {
+        "development"
+    };
+    Ok(SettingsInfo {
+        version: app.package_info().version.to_string(),
+        schema_version: store::SCHEMA_VERSION,
+        data_directory: lab.db.parent().ok_or("Directorio administrativo no disponible")?.into(),
+        environment,
+        #[cfg(feature = "updater-core")]
+        updates_enabled: updates::enabled(&app),
+        #[cfg(not(feature = "updater-core"))]
+        updates_enabled: false,
+        #[cfg(feature = "updater-core")]
+        update_completed: app.try_state::<updates::Profile>().and_then(|p| p.completed.clone()),
+        #[cfg(not(feature = "updater-core"))]
+        update_completed: None,
+    })
+}
+
 #[tauri::command]
 async fn jobs(lab: State<'_, Lab>, client: i64) -> Result<Vec<store::Job>> {
     store::jobs(&store::connect(&lab.db)?, client)
 }
 #[tauri::command]
-async fn pick_root(app: tauri::AppHandle) -> Result<Option<String>> {
+async fn pick_root(_work: crate::update_guard::Work, app: tauri::AppHandle) -> Result<Option<String>> {
     tauri::async_runtime::spawn_blocking(move || {
         let lab = app
             .try_state::<Lab>()
@@ -128,7 +171,7 @@ async fn pick_root(app: tauri::AppHandle) -> Result<Option<String>> {
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
-async fn create_client(lab: State<'_, Lab>, pending: State<'_, PendingRoot>, name: String, root: String) -> Result<i64> {
+async fn create_client(_work: crate::update_guard::Work, lab: State<'_, Lab>, pending: State<'_, PendingRoot>, name: String, root: String) -> Result<i64> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 90 || name.chars().any(char::is_control) {
         return Err("Escribe un nombre de cliente de 1 a 90 caracteres.".into());
@@ -152,7 +195,7 @@ async fn create_client(lab: State<'_, Lab>, pending: State<'_, PendingRoot>, nam
     store::add_client(&store::connect(&lab.db)?, name, &root)
 }
 #[tauri::command]
-async fn register_job(lab: State<'_, Lab>, client: i64, name: String) -> Result<i64> {
+async fn register_job(_work: crate::update_guard::Work, lab: State<'_, Lab>, client: i64, name: String) -> Result<i64> {
     let _lease = lab.scan.write(client)?;
     let day = chrono::Local::now().format("%m-%d-%y").to_string();
     let id = store::insert_job(
@@ -166,14 +209,14 @@ async fn register_job(lab: State<'_, Lab>, client: i64, name: String) -> Result<
     Ok(id)
 }
 #[tauri::command]
-async fn retry_job(lab: State<'_, Lab>, client: i64, job: i64) -> Result<()> {
+async fn retry_job(_work: crate::update_guard::Work, lab: State<'_, Lab>, client: i64, job: i64) -> Result<()> {
     let _lease = lab.scan.write(client)?;
     delivery::require_job(&store::connect(&lab.db)?, client, job)?;
     lab.provision(job)
 }
 
 #[tauri::command]
-async fn scan_job(app: tauri::AppHandle, client: i64, job: i64) -> Result<Size> {
+async fn scan_job(_work: crate::update_guard::Work, app: tauri::AppHandle, client: i64, job: i64) -> Result<Size> {
     tauri::async_runtime::spawn_blocking(move || {
         let lab = app.state::<Lab>();
         delivery::require_job(&store::connect(&lab.db)?, client, job)?;
@@ -230,12 +273,12 @@ async fn folder_path(app: tauri::AppHandle, client: i64, target: FolderTarget) -
 }
 
 #[tauri::command]
-async fn initialize(app: tauri::AppHandle, action: String) -> Result<String> {
+async fn initialize(_work: crate::update_guard::Work, app: tauri::AppHandle, action: String) -> Result<String> {
     tauri::async_runtime::spawn_blocking(move || {
         let lock = app.state::<Mutex<()>>();
         let _guard = lock.lock().map_err(|e| e.to_string())?;
-        let environment = if cfg!(feature = "laboratory") { Environment::Laboratory } else { Environment::Operational };
-        if environment == Environment::Operational && !matches!(action.as_str(), "probe" | "continue") {
+        let environment = if cfg!(any(feature = "laboratory", feature = "update-acceptance")) { Environment::Laboratory } else { Environment::Operational };
+        if (environment == Environment::Operational || cfg!(feature = "update-acceptance")) && !matches!(action.as_str(), "probe" | "continue") {
             return Err("La importación de respaldos queda pendiente para el entorno operativo.".into());
         }
         if app.try_state::<Lab>().is_some() {
@@ -253,10 +296,16 @@ async fn initialize(app: tauri::AppHandle, action: String) -> Result<String> {
             }
         }
         let guard = Dir::pin_app_data(&base)?;
+        #[cfg(feature = "updater-core")]
+        if app.try_state::<updates::Profile>().is_none() {
+            app.manage(updates::Profile::open(&guard, &app.package_info().version)?);
+        }
         let existing = upgrade::database_exists(&base.join(upgrade::ACTIVE))?;
         let previous = base.join(upgrade::PREVIOUS);
-        let migrate_previous = !existing && upgrade::database_exists(&previous)?;
-        let mut source = if migrate_previous {
+        let migrate_previous = !cfg!(feature = "update-acceptance") && !existing && upgrade::database_exists(&previous)?;
+        let mut source = if cfg!(feature = "update-acceptance") {
+            None
+        } else if migrate_previous {
             Some(previous)
         } else if !existing && environment == Environment::Laboratory {
             upgrade::legacy(&base)?
@@ -269,7 +318,7 @@ async fn initialize(app: tauri::AppHandle, action: String) -> Result<String> {
                 "probe" => return Ok(choice.into()),
                 "restore" => {
                     source = rfd::FileDialog::new()
-                        .set_title("Elegir respaldo de Creative Workspace")
+                        .set_title("Elegir respaldo de Effic Work")
                         .set_directory(&base)
                         .add_filter("Respaldo", &["sqlite3", "sqlite", "db"])
                         .pick_file();
@@ -307,6 +356,7 @@ async fn initialize(app: tauri::AppHandle, action: String) -> Result<String> {
 
 #[tauri::command]
 async fn update_state(
+    _work: crate::update_guard::Work,
     lab: State<'_, Lab>,
     client: i64,
     job: i64,
@@ -318,7 +368,7 @@ async fn update_state(
     store::update_state(&db, client, job, &field, &value)
 }
 #[tauri::command]
-async fn check_folder(lab: State<'_, Lab>, client: i64, job: i64) -> Result<()> {
+async fn check_folder(_work: crate::update_guard::Work, lab: State<'_, Lab>, client: i64, job: i64) -> Result<()> {
     inspect_folder(&lab, client, job)
 }
 fn inspect_folder(lab: &Lab, client: i64, job: i64) -> Result<()> {
@@ -344,7 +394,7 @@ fn main() {
         let mut context = tauri::generate_context!();
         context.config_mut().app.windows[0].label = "laboratorio".into();
         context.config_mut().app.windows[0].title =
-            "Creative Workspace · Laboratorio ficticio".into();
+            "Effic Work · Laboratorio ficticio".into();
         tauri::Builder::default()
             .manage(inventory::recycle_lab::supervised::Session::default())
             .invoke_handler(tauri::generate_handler![
@@ -383,11 +433,30 @@ fn main() {
     if cfg!(feature = "laboratory") {
         context.config_mut().app.windows[0].label = "laboratorio-principal".into();
     }
+    #[cfg(feature = "stable-updater")]
+    {
+        context.config_mut().app.windows[0].label = "actualizacion-estable".into();
+    }
+    #[cfg(feature = "update-acceptance")]
+    {
+        context.config_mut().app.windows[0].label = "actualizacion-prueba".into();
+        let plugins = &mut context.config_mut().plugins.0;
+        if let Some(input) = plugins.remove("updater") {
+            plugins.insert("updater".into(), serde_json::json!({
+                "pubkey": input.get("pubkey").and_then(|x| x.as_str()).unwrap_or_default(),
+                "endpoints": input.get("endpoints"), "testCaPem": input.get("testCaPem"),
+                "windows": {"installMode": "passive"}, "requireSignedVersion": true
+            }));
+        }
+    }
     let builder = tauri::Builder::default()
         .manage(Mutex::new(()))
         .manage(PendingRoot::default());
     #[cfg(feature = "laboratory")]
     let builder = builder.manage(inventory::recycle_lab::supervised::Session::default());
+    #[cfg(feature = "updater-core")]
+    let builder = builder.manage(update_guard::Gate::default()).manage(updates::Service::default())
+        .plugin(tauri_plugin_updater::Builder::new().build());
     builder
         .invoke_handler(tauri::generate_handler![
             delivery::job_detail,
@@ -416,6 +485,15 @@ fn main() {
             inventory::storage_protect,
             inventory::storage_open,
             initialize,
+            settings_info,
+            #[cfg(feature = "updater-core")] updates::update_status,
+            #[cfg(feature = "updater-core")] updates::update_check,
+            #[cfg(feature = "updater-core")] updates::update_download,
+            #[cfg(feature = "updater-core")] updates::update_prepare,
+            #[cfg(feature = "updater-core")] updates::update_cancel_preparation,
+            #[cfg(feature = "updater-core")] updates::update_install,
+            #[cfg(feature = "updater-core")] updates::update_review_begin,
+            #[cfg(feature = "updater-core")] updates::update_review_end,
             update_state,
             check_folder,
             delivery::open_delivery,

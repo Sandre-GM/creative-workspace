@@ -70,6 +70,7 @@ pub fn add(lab: &Lab, client: i64, job: i64, title: &str, picked: Option<&Path>)
 }
 #[tauri::command]
 pub async fn add_revision(
+    _work: crate::update_guard::Work,
     app: tauri::AppHandle,
     client: i64,
     job: i64,
@@ -127,6 +128,7 @@ pub async fn open_revision(lab: State<'_, Lab>, client: i64, job: i64, id: i64) 
 
 #[tauri::command]
 pub async fn link_revision_folder(
+    _work: crate::update_guard::Work,
     app: tauri::AppHandle,
     client: i64,
     job: i64,

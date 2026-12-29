@@ -107,12 +107,12 @@ fn run_fixture(temp: &Path) {
 
 async fn check_session(app: &tauri::AppHandle, data: &Path, root: &Path, restarting: bool) {
     let start = std::time::Instant::now();
-    let status = initialize(app.clone(), "probe".into()).await.unwrap();
+    let status = initialize(crate::update_guard::Work::test(), app.clone(), "probe".into()).await.unwrap();
     if restarting {
         assert_eq!(status, "ready");
     } else {
         assert_eq!(status, "new");
-        initialize(app.clone(), "continue".into()).await.unwrap();
+        initialize(crate::update_guard::Work::test(), app.clone(), "continue".into()).await.unwrap();
         assert!(clients(app.state()).await.unwrap().is_empty());
     }
     println!("fixture_initialize_us={} restarting={restarting}", start.elapsed().as_micros());
@@ -140,10 +140,10 @@ async fn check_session(app: &tauri::AppHandle, data: &Path, root: &Path, restart
             *app.state::<PendingRoot>().lock().unwrap() = Some(selected);
             path
         };
-        let client = create_client(app.state(), app.state(), "Bruma ficticia".into(), selected)
+        let client = create_client(crate::update_guard::Work::test(), app.state(), app.state(), "Bruma ficticia".into(), selected)
             .await
             .unwrap();
-        register_job(app.state(), client, "Portada ficticia".into())
+        register_job(crate::update_guard::Work::test(), app.state(), client, "Portada ficticia".into())
             .await
             .unwrap();
     }

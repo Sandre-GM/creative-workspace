@@ -1,6 +1,6 @@
 [package]
 name = "creative-workspace"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 license = "MIT"
 
@@ -8,6 +8,9 @@ license = "MIT"
 custom-protocol = ["tauri/custom-protocol"]
 laboratory = []
 distribution = []
+update-acceptance = ["updater-core"]
+stable-updater = ["distribution", "updater-core"]
+updater-core = ["dep:tauri-plugin-updater", "dep:reqwest", "dep:serde_json", "dep:semver"]
 
 [build-dependencies]
 json-patch = "4"
@@ -17,6 +20,10 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["rustls-tls"], optional = true }
+reqwest = { version = "0.13", default-features = false, optional = true }
+serde_json = { version = "1", optional = true }
+semver = { version = "1", optional = true }
 serde = { version = "1", features = ["derive"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 chrono = "0.4"

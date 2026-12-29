@@ -117,6 +117,14 @@ El análisis devuelve una instantánea confirmada y comunica el avance por un ca
 
 ## Evolución post-MVP
 
+El perfil `org.creativeworkspace.update-acceptance` habilita el plugin oficial exclusivamente con la característica Cargo `update-acceptance`. La confianza se configura al compilar. Rust conserva el paquete firmado, coordina las operaciones incompatibles y valida una instantánea coherente antes de autorizar NSIS. La comprobación ocurre por solicitud en Configuración. [Arquitectura y validación de D.3](hito-d-3-integracion-actualizador.md)
+
 El [backlog activo](backlog.md) reúne las incidencias de campo y los requisitos transversales de notificaciones. El [diagnóstico del Hito A](hito-a-diagnostico.md) identifica las piezas que intervienen en la evolución de Limpieza 1.0.
 
 El inventario distingue los nombres administrativos nuevos de las entradas existentes observadas bajo directorios fijados por handle. Si la medición de raíz fue parcial, antes de generar SHA-256 comprueba por metadatos si el candidato también lo es. Una medición completa que necesita evidencia mantiene las dos lecturas independientes. Los contadores de actividad corresponden a la unidad actual y la muestra de omisiones relativa al cliente vive en la sesión. La inicialización reutiliza los clientes que leyó al validar la base para preparar el laboratorio. [Decisiones de C.2.1](hito-c-2-1-rendimiento.md)
+
+## Recuperación del actualizador en D.4
+
+El ensayo usa copias con identificador independiente, WebView2 propio y subdirectorio administrativo Operativo. La migración sigue el flujo existente de v12 a v13. El perfil de D.3 mantiene sus ubicaciones.
+
+Si existe un comprobante de traspaso, el perfil de actualización comprueba versión esperada, ejecutable, directorio e inscripción NSIS por usuario antes de comparar SQLite y consumirlo. El registro permite detectar un reemplazo parcial. La firma del paquete se valida por separado antes de ejecutar NSIS. Un fallo conserva el comprobante y bloquea la activación. La reparación requiere reinstalar la versión esperada y recuperar la disponibilidad del respaldo correspondiente. [Procedimiento y límites](hito-d-4-validacion-actualizaciones.md#recuperación)

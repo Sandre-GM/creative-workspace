@@ -1,0 +1,13 @@
+{
+  "identifier": "org.creativeworkspace.update-acceptance",
+  "productName": "Creative Workspace Actualizacion Prueba",
+  "mainBinaryName": "CreativeWorkspace-Actualizacion-Prueba",
+  "version": "90.0.0",
+  "app": { "windows": [{ "label": "main", "title": "Effic Work · Prueba de actualización", "width": 1060, "height": 720, "minWidth": 720, "minHeight": 540 }] },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "useLocalToolsDir": true,
+    "windows": { "nsis": { "template": "windows/installer.nsi", "installMode": "currentUser" } }
+  }
+}

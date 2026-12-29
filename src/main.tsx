@@ -2,7 +2,8 @@ import { useEffect, useState, useRef, useLayoutEffect, type ReactNode } from "re
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { version } from "../package.json";
-import { ArrowLeft, BriefcaseBusiness, Folder, Plus } from "lucide-react";
+import { ArrowLeft, BriefcaseBusiness, Folder, Plus, Settings as SettingsIcon } from "lucide-react";
+import { BrandLogo } from "./BrandLogo";
 import { invoke } from "@tauri-apps/api/core";
 import { JobCreate } from "./JobCreate";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -28,6 +29,7 @@ import { Icon } from "./ui/Icon";
 import { FormField, TextInput } from "./ui/FormField";
 import { InlineAlert } from "./ui/Feedback";
 import { CleanupReview, type CleanupSession, type StartCleanup } from "./CleanupReview";
+import { Settings } from "./Settings";
 
 type Module = "jobs" | "storage";
 type Position = { element: Element | null; top: number };
@@ -87,7 +89,7 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan, sca
   const [jobs, setJobs] = useState<Job[]>([]);
   const [scopes, setScopes] = useState<Scope[]>([]);
   const [periods, setPeriods] = useState<ScopeMembership[]>([]);
-  const [cleanup, setCleanup] = useState<(CleanupSession & { observation: number; policyVersion: number }) | null>(null);
+  const [cleanup, setCleanup] = useState<(CleanupSession & { observation: number; policyVersion: number; nativeReview?: number }) | null>(null);
   const [cleanupOpen, setCleanupOpen] = useState(false);
   const cleanupResume = useRef<HTMLButtonElement>(null);
   const [inventoryVersion, setInventoryVersion] = useState(0);
@@ -96,8 +98,13 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan, sca
   const clientScanning = storageScan.active?.client === client.id;
   const startCleanup: StartCleanup = (session) => {
     if (cleanup || clientScanning) return;
-    setCleanup({ ...session, observation, policyVersion });
-    setCleanupOpen(true);
+    const open = (nativeReview?: number) => {
+      setCleanup({ ...session, observation, policyVersion, nativeReview });
+      setCleanupOpen(true);
+    };
+    if (label === "actualizacion-prueba" || label === "actualizacion-estable") {
+      void invoke<number>("update_review_begin", { client: client.id }).then(open, error => notify("error", String(error)));
+    } else open();
   };
   function refreshInventory() {
     setInventoryVersion(version => version + 1);
@@ -384,6 +391,10 @@ function ClientView({ client, active, scopeDrafts, onScopeBusy, storageScan, sca
           onRefresh={() => { refreshInventory(); void refreshAfterChange(); }}
           onClose={(stale, abandoned, needsAnalysis, finished) => {
             cleanup.onClose(stale, abandoned, needsAnalysis, finished);
+            if (cleanup.nativeReview !== undefined) {
+              void invoke("update_review_end", { client: client.id, id: cleanup.nativeReview })
+                .catch(error => notify("error", String(error)));
+            }
             setCleanup(null);
             setCleanupOpen(false);
             refreshInventory();
@@ -411,19 +422,23 @@ function App({ initial, laboratory }: { initial: Client[]; laboratory: boolean }
   const [visited, setVisited] = useState(() => new Set(initial.slice(0, 1).map(client => client.id)));
   const [outlet, setOutlet] = useState<HTMLDivElement | null>(null);
   const [creating, setCreating] = useState(!initial.length);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsVisited, setSettingsVisited] = useState(false);
   const [name, setName] = useState("");
   const [root, setRoot] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const clientName = useRef<HTMLInputElement>(null);
+  const settingsButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    if (creating) clientName.current?.focus();
-  }, [creating]);
+    if (creating && !settingsOpen) clientName.current?.focus();
+  }, [creating, settingsOpen]);
 
   function selectClient(id: number) {
     setVisited(previous => previous.has(id) ? previous : new Set([...previous, id]));
     setActive(id);
     setCreating(false);
+    setSettingsOpen(false);
     setError("");
   }
   async function pick() {
@@ -457,9 +472,8 @@ function App({ initial, laboratory }: { initial: Client[]; laboratory: boolean }
   return (
     <div className="grid h-dvh min-w-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-cw-surface-canvas min-[640px]:grid-cols-[clamp(160px,25vw,var(--spacing-cw-sidebar))_minmax(0,1fr)] min-[640px]:grid-rows-1">
       <aside className="cw-ui grid min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)_auto] gap-2 border-b border-cw-border-subtle bg-cw-surface-primary p-3 min-[640px]:gap-4 min-[640px]:border-e min-[640px]:border-b-0 min-[640px]:p-4">
-        <div className="flex flex-wrap items-center gap-2 px-1 text-cw-subheading font-cw-semibold">
-          <Icon icon={BriefcaseBusiness} className="text-cw-brand-text" />
-          <span>Creative Workspace</span>
+        <div className="px-1">
+          <BrandLogo />
         </div>
         <nav aria-label="Espacios de clientes" className="max-h-[min(22dvh,124px)] min-w-0 overflow-auto p-1 min-[640px]:max-h-none">
           <p className="mb-2 px-2 text-cw-caption text-cw-text-secondary">Clientes</p>
@@ -471,7 +485,7 @@ function App({ initial, laboratory }: { initial: Client[]; laboratory: boolean }
               size="compact"
               className="w-full justify-start rounded-cw-md px-2 text-start aria-[current=page]:bg-cw-surface-selected"
               disabled={busy || scopeBusy}
-              aria-current={!creating && c.id === active ? "page" : undefined}
+              aria-current={!settingsOpen && !creating && c.id === active ? "page" : undefined}
               onClick={() => selectClient(c.id)}
             >
               {c.name}
@@ -480,17 +494,34 @@ function App({ initial, laboratory }: { initial: Client[]; laboratory: boolean }
           </div>
         </nav>
         <div className="grid justify-items-start gap-2 border-t border-cw-border-divider pt-2">
-          <Button icon={Plus} variant="outline" size="compact" disabled={busy || scopeBusy}
+          <Button icon={Plus} variant="outline" size="compact" className="w-full px-2! whitespace-nowrap" disabled={busy || scopeBusy}
             onClick={() => {
               setCreating(true);
+              setSettingsOpen(false);
               setError("");
               clientName.current?.focus();
             }}>Nuevo espacio</Button>
-          <p className="hidden text-cw-caption text-cw-text-secondary min-[640px]:block">{laboratory && "Laboratorio local · "}{version} · MVP de evaluación privada</p>
+          <Button ref={settingsButton} icon={SettingsIcon} variant="ghost" size="compact"
+            className="w-full rounded-cw-md px-2! whitespace-nowrap aria-[current=page]:bg-cw-surface-selected"
+            title="Configuración" aria-current={settingsOpen ? "page" : undefined}
+            disabled={busy || scopeBusy} onClick={() => { setSettingsVisited(true); setSettingsOpen(true); }}>Configuración</Button>
+          <p className="hidden text-cw-caption text-cw-text-secondary min-[640px]:block">
+            {label === "actualizacion-prueba" ? "Prueba aislada de actualización"
+              : <>{laboratory && "Laboratorio local · "}{version}</>}
+          </p>
         </div>
       </aside>
       <div className="relative min-h-0 min-w-0">
-        {creating && (
+        {settingsVisited && (
+          <div className={settingsOpen ? "grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)]" : "hidden"}>
+            <div>{settingsOpen && <StorageScanProgress scan={storageScan} clientName={scanClient} />}</div>
+            <Settings active={settingsOpen} back={() => {
+              setSettingsOpen(false);
+              if (!creating) settingsButton.current?.focus();
+            }} />
+          </div>
+        )}
+        {creating && !settingsOpen && (
           <div className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)]">
           <div><StorageScanProgress scan={storageScan} clientName={scanClient} /></div>
           <main className="cw-ui h-full overflow-auto p-6">
@@ -523,7 +554,7 @@ function App({ initial, laboratory }: { initial: Client[]; laboratory: boolean }
         )}
         <div ref={setOutlet} className="absolute inset-0 min-w-0 empty:hidden" />
         {clients.filter(client => visited.has(client.id)).map(client => {
-          const shown = !creating && client.id === active;
+          const shown = !settingsOpen && !creating && client.id === active;
           return (
             <ClientWorkspace key={client.id} outlet={shown ? outlet : null}>
               <ClientView client={client} active={shown} scopeDrafts={scopeDrafts.current}
@@ -542,6 +573,6 @@ function windowLabel() {
 const label = windowLabel();
 const laboratory = label === "laboratorio-principal";
 root.render(<ToastProvider>{label === "laboratorio" ? <main><h1>Laboratorio de almacenamiento</h1><SupervisedLab standalone /></main> :
-  <Startup laboratory={laboratory}>{(initial) => <App initial={initial} laboratory={laboratory} />}</Startup>}
+  <Startup laboratory={laboratory}>{(initial) => <App initial={initial} laboratory={laboratory || label === "actualizacion-prueba"} />}</Startup>}
   </ToastProvider>,
 );

@@ -488,6 +488,7 @@ fn record_decision(
 
 #[tauri::command]
 pub async fn cleanup_decision(
+    _work: crate::update_guard::Work,
     app: tauri::AppHandle, client: i64, folder: i64, checked: String, decision: Decision,
     operation: String, progress: Channel<Progress>,
 ) -> Result<()> {
@@ -500,6 +501,7 @@ pub async fn cleanup_decision(
 
 #[tauri::command]
 pub async fn cleanup_local_folder(
+    _work: crate::update_guard::Work,
     app: tauri::AppHandle,
     client: i64,
     selection: Selection,
@@ -507,6 +509,8 @@ pub async fn cleanup_local_folder(
     operation: String,
     progress: Channel<Progress>,
 ) -> Result<Outcome> {
+    #[cfg(feature = "updater-core")]
+    app.state::<crate::update_guard::Gate>().require_review(client)?;
     tauri::async_runtime::spawn_blocking(move || {
         let lab = app.state::<Lab>();
         run_cleanup(&lab, client, operation, progress, |work|
@@ -670,6 +674,7 @@ fn review(
 }
 #[tauri::command]
 pub async fn cleanup_review(
+    _work: crate::update_guard::Work,
     app: tauri::AppHandle,
     client: i64,
     selection: Vec<Selection>,

@@ -237,6 +237,7 @@ pub fn append(
 }
 #[tauri::command]
 pub async fn append_scope(
+    _work: crate::update_guard::Work,
     lab: tauri::State<'_, crate::Lab>,
     client: i64,
     scope: i64,
@@ -413,6 +414,7 @@ pub fn create_in_scope(
 }
 #[tauri::command]
 pub async fn new_scope_job(
+    _work: crate::update_guard::Work,
     lab: tauri::State<'_, crate::Lab>,
     client: i64,
     scope: Option<i64>,

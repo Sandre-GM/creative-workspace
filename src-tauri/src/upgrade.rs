@@ -17,7 +17,7 @@ pub fn database_exists(path: &Path) -> Result<bool> {
     }
 }
 
-fn pin_database(path: &Path, share: u32) -> Result<std::fs::File> {
+pub(crate) fn pin_database(path: &Path, share: u32) -> Result<std::fs::File> {
     let handle = std::fs::OpenOptions::new()
         .read(true)
         .share_mode(share)
@@ -275,6 +275,71 @@ fn validate(db: &Connection) -> Result<()> {
         return Err("Falló la comprobación de integridad del respaldo.".into());
     }
     Ok(())
+}
+
+#[cfg(any(test, feature = "updater-core"))]
+pub(crate) fn update_snapshot(path: &Path, directory: &Path) -> Result<PathBuf> {
+    let _reservation = lock_source(path)?;
+    let db = readonly(path)?;
+    let copy = tempfile::Builder::new().prefix("pre-update-").suffix(".sqlite3")
+        .tempfile_in(directory).map_err(|e| e.to_string())?.into_temp_path();
+    db.execute("VACUUM INTO ?", [copy.to_str().ok_or("Ruta de respaldo inválida")?])
+        .map_err(store::err)?;
+    verify_update_snapshot(path, &copy)?;
+    std::fs::OpenOptions::new().write(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(&copy)
+        .and_then(|file| file.sync_all()).map_err(|e| e.to_string())?;
+    copy.keep().map_err(|e| e.to_string())
+}
+
+#[cfg(any(test, feature = "updater-core"))]
+pub(crate) fn verify_update_snapshot(active: &Path, copy: &Path) -> Result<()> {
+    let _pin = pin_database(copy, FILE_SHARE_READ)?;
+    let db = readonly(copy)?;
+    validate(&db)?;
+    validate_memberships(&db)?;
+    db.execute("ATTACH DATABASE ? AS active", [active.to_str().ok_or("Ruta activa inválida")?])
+        .map_err(store::err)?;
+    let other: i64 = db.query_row("PRAGMA active.user_version", [], |r| r.get(0)).map_err(store::err)?;
+    if version(&db)? != store::SCHEMA_VERSION || other != store::SCHEMA_VERSION {
+        return Err("El esquema del respaldo no coincide con el perfil activo.".into());
+    }
+    let objects = "SELECT type,name,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'";
+    let different: bool = db.query_row(&format!(
+        "SELECT EXISTS({objects} EXCEPT SELECT type,name,sql FROM active.sqlite_schema WHERE name NOT GLOB 'sqlite_*')
+         OR EXISTS(SELECT type,name,sql FROM active.sqlite_schema WHERE name NOT GLOB 'sqlite_*' EXCEPT {objects})"
+    ), [], |r| r.get(0)).map_err(store::err)?;
+    if different { return Err("Cambió la estructura administrativa del respaldo.".into()); }
+    let mut tables = db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND (name NOT GLOB 'sqlite_*' OR name='sqlite_sequence')").map_err(store::err)?;
+    for name in tables.query_map([], |r| r.get::<_, String>(0)).map_err(store::err)? {
+        let table = format!("\"{}\"", name.map_err(store::err)?.replace('"', "\"\""));
+        let separator = format!("main.{table}");
+        let source = format!("active.{table}");
+        let mismatch: bool = db.query_row(&format!(
+            "SELECT (SELECT count(*) FROM {separator}) <> (SELECT count(*) FROM {source})
+              OR EXISTS(SELECT * FROM {separator} EXCEPT SELECT * FROM {source})
+              OR EXISTS(SELECT * FROM {source} EXCEPT SELECT * FROM {separator})"
+        ), [], |r| r.get(0)).map_err(store::err)?;
+        if mismatch { return Err("El contenido administrativo del respaldo no coincide.".into()); }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn update_backup_keeps_committed_wal_and_rejects_missing_destination() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = prepare(temp.path(), None).unwrap();
+    let db = store::connect(&path).unwrap();
+    db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+        CREATE TABLE fixture_value (id INTEGER PRIMARY KEY, value TEXT);
+        INSERT INTO fixture_value VALUES (1, 'confirmado');").unwrap();
+    assert!(temp.path().join(format!("{ACTIVE}-wal")).metadata().unwrap().len() > 32);
+    assert!(update_snapshot(&path, &temp.path().join("ausente")).is_err());
+    let copy = update_snapshot(&path, temp.path()).unwrap();
+    let value: String = readonly(&copy).unwrap().query_row("SELECT value FROM fixture_value", [], |r| r.get(0)).unwrap();
+    assert_eq!(value, "confirmado");
+    db.execute("UPDATE fixture_value SET value='posterior'", []).unwrap();
+    assert!(verify_update_snapshot(&path, &copy).is_err());
 }
 pub fn legacy(base: &Path) -> Result<Option<PathBuf>> {
     for name in [

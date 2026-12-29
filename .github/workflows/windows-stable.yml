@@ -1,0 +1,60 @@
+name: Preparar Effic Work para firma local
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: SHA completo aprobado de main
+        required: true
+        type: string
+      version:
+        description: Versión estable sin prefijo v
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    if: github.repository == 'Sandre-GM/creative-workspace' && github.ref == 'refs/heads/main' && inputs.revision == github.sha
+    environment: firma-estable
+    runs-on: windows-2025
+    timeout-minutes: 75
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+      RUSTUP_TOOLCHAIN: 1.100.0-x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '26.8.1'
+      - name: Verificar revisión y construir sin credenciales de firma
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA -or $env:RELEASE_VERSION -cne $version -or
+              $version -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw 'Revisión o versión incorrecta' }
+          git ls-files --error-unmatch src-tauri/stable.pub
+          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+          npm.cmd ci
+          npm.cmd test
+          cargo test --locked --manifest-path src-tauri/Cargo.toml
+          node scripts/stable-build.mjs
+          git diff --exit-code HEAD
+          $file = "Creative Workspace_${version}_x64-setup.exe"
+          $source = Get-Item -LiteralPath "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/$file"
+          if ($source.VersionInfo.ProductName -cne 'Effic Work' -or $source.VersionInfo.ProductVersion -cne $version) { throw 'NSIS inesperado' }
+          New-Item -ItemType Directory -Path artifacts | Out-Null
+          Copy-Item -LiteralPath $source.FullName -Destination artifacts
+          $hash = (Get-FileHash -LiteralPath $source.FullName -Algorithm SHA256).Hash
+          "$env:GITHUB_SHA $hash" | Set-Content artifacts/build.txt -Encoding ascii
+          "SHA-256 $hash" >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: para-firma-${{ github.sha }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 3

@@ -786,6 +786,7 @@ async function exercise() {
 }
 const scenario = process.argv.includes("--related")
   ? require("./related-navigation.cjs")
+  : process.argv.some(arg => arg === "--settings" || arg === "--settings-update") ? require("./settings.cjs")
   : process.argv.includes("--supervised") ? require("./supervised-lab.cjs")
   : process.argv.includes("--memberships") ? require("./scope-memberships.cjs")
   : process.argv.includes("--job-context") ? require("./job-context.cjs")
@@ -812,6 +813,12 @@ const html =
   ")();(" + installChannelFixture.toString() +
   ')()</script><script type="module">' +
   asset(".js") +
+  (scenario.panelFixture ? require("esbuild").buildSync({
+    stdin: { contents: scenario.panelFixture, resolveDir: root, loader: "tsx" },
+    bundle: true, write: false, jsx: "automatic", format: "iife",
+    loader: { ".svg": "dataurl" },
+    define: { "process.env.NODE_ENV": '"production"' },
+  }).outputFiles[0].text : "") +
   ";(" +
   scenario.exercise.toString() +
   ")()</script>";
@@ -821,8 +828,8 @@ for (const [w, h, scale] of [
   [1366, 768, 1.25],
   [1920, 1080, 1],
   [1920, 1080, 1.5],
-  ...(process.argv.some(arg => arg === "--toast-copy" || arg === "--storage-scan") ? [[2560, 1440, 1], [1920, 1080, 1.25], [1280, 800, 1], [960, 768, 1]] : []),
-  ...(process.argv.some((arg) => ["--history", "--memberships", "--job-context", "--cleanup", "--storage-scan", "--toast-copy"].includes(arg)) ? [[760, 820, 1], [540, 760, 1]] : []),
+  ...(process.argv.some(arg => ["--toast-copy", "--storage-scan", "--settings", "--settings-update"].includes(arg)) ? [[2560, 1440, 1], [1920, 1080, 1.25], [1280, 800, 1], [960, 768, 1]] : []),
+  ...(process.argv.some((arg) => ["--history", "--memberships", "--job-context", "--cleanup", "--storage-scan", "--toast-copy", "--settings", "--settings-update"].includes(arg)) ? [[760, 820, 1], [540, 760, 1]] : []),
 ]) {
   const result = spawnSync(
     browser,
@@ -836,7 +843,7 @@ for (const [w, h, scale] of [
       "--force-device-scale-factor=" + scale,
       "--virtual-time-budget=9000",
       "--dump-dom",
-      pathToFileURL(file).href,
+      pathToFileURL(file).href + (process.argv.includes("--settings-update") ? "#update" : ""),
     ],
     { encoding: "utf8", timeout: 30000, maxBuffer: 4e6, windowsHide: true },
   );

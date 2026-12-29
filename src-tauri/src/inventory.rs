@@ -756,6 +756,7 @@ pub async fn storage_list(lab: State<'_, Lab>, client: i64) -> Result<Vec<Row>> 
 }
 #[tauri::command]
 pub async fn storage_scan(
+    _work: crate::update_guard::Work,
     app: tauri::AppHandle,
     client: i64,
     operation: String,
@@ -781,6 +782,7 @@ pub fn storage_cancel(lab: State<'_, Lab>, client: i64, operation: String) -> Re
 }
 #[tauri::command]
 pub async fn storage_protect(
+    _work: crate::update_guard::Work,
     lab: State<'_, Lab>,
     client: i64,
     id: i64,

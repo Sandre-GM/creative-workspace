@@ -1,12 +1,16 @@
-# Creative Workspace 0.5.0 · MVP de evaluación privada
+# Effic Work
 
-Aplicación local para Windows 11 x64. Cada cliente tiene su espacio, scopes, encargos, revisiones, entregas y decisiones de conservación. La rama de evaluación es `dev/poc-0.5`. [Licencia MIT](LICENSE).
+Effic Work organiza encargos creativos, revisiones, entregas y decisiones de conservación para varios clientes en Windows 11 x64. La aplicación guarda los registros en SQLite local y utiliza las carpetas de trabajo elegidas por cada cliente. Puedes trabajar sin conexión y abrir los enlaces de entrega en el navegador cuando los necesites.
+
+**0.6.0 es un candidato privado aceptado por el propietario.** La distribución oficial espera firma y autorización. Creative Workspace es la identidad técnica del proyecto. Mauricio diseñó la identidad visual. [Candidato y novedades](docs/hito-e-2-candidato-0.6.0.md) · [Firma y distribución](docs/hito-e-3-firma-distribucion.md) · [Licencia MIT](LICENSE) · [Avisos de distribución](docs/avisos-distribucion.md)
 
 ## Primer inicio
 
-Instala el candidato NSIS por usuario y abre **Creative Workspace (MVP)** desde Inicio. El paquete incluye WebView2 Evergreen offline. Pulsa **Empezar** y crea el primer cliente eligiendo una carpeta de trabajo vacía. El MVP inicia con sus propios datos. El historial de las PoC permanece en su ubicación original.
+Evalúa 0.6.0 en una VM o cuenta de prueba con datos ficticios. El instalador comparte la identidad de 0.5.0 y actualiza la instalación de la cuenta que lo ejecuta. Comprueba primero su SHA-256. El canal de actualización de producción está inactivo. [Instalación y recuperación](docs/instalacion.md)
 
-SQLite v12 guarda los registros en `%LOCALAPPDATA%\org.creativeworkspace.app\Operativo\workspace-v12.sqlite3`. Las actualizaciones y la reinstalación desde la misma cuenta recuperan esa base. Antes de actualizar, crea una instantánea SQLite coherente siguiendo la guía. [Instalación, desinstalación y recuperación](docs/instalacion.md).
+El paquete publicado 0.5.0 se instala por usuario e incluye WebView2 Evergreen offline. Su acceso de Inicio se llama **Creative Workspace (MVP)**. Las compilaciones de distribución con la nueva marca muestran **Effic Work**. Pulsa **Empezar** y crea el primer cliente eligiendo una carpeta de trabajo vacía. El historial de las PoC permanece en su ubicación original.
+
+0.5.0 usa SQLite v12. El primer arranque de 0.6.0 migra una copia verificada a `%LOCALAPPDATA%\org.creativeworkspace.app\Operativo\workspace-v13.sqlite3` y conserva la base v12. Cada versión escribe en su propia base. Antes de actualizar, crea una instantánea SQLite coherente siguiendo la guía.
 
 ## Estado de la entrega
 
@@ -14,7 +18,7 @@ El instalador está destinado a evaluación privada en una cuenta de prueba. Las
 
 Crea trabajos independientes desde Encargos o Scopes. **Ajuste de trabajo anterior** requiere un original cerrado. **Basado en trabajo anterior** admite un original en curso. Ambos reciben un ID, una carpeta de la fecha actual y sus propias entregas. Puedes abrir la ficha y el enlace del original desde **Trabajo relacionado**. [Informe y pruebas de 0.4.3](docs/poc-0.4.3.md).
 
-En Limpieza 1.0, **Abrir carpeta para revisar** abre en Explorer la carpeta seleccionada y **Comprobar disponibilidad local** actualiza la observación. La persona decide sobre los archivos en Windows. [Recorrido de Limpieza 1.0](docs/arquitectura.md#limpieza-10-del-mvp).
+En Limpieza 1.0, **Abrir carpeta para revisar** abre en Explorer la carpeta seleccionada y **Comprobar disponibilidad local** actualiza la observación. Revisa los materiales en Explorer y decide manualmente si corresponde retirarlos. Antes de tomar esa decisión, verifica la entrega y conserva una copia de los archivos que necesites recuperar. [Recorrido de Limpieza 1.0](docs/arquitectura.md#limpieza-10-del-mvp)
 
 ## Archivos y almacenamiento
 

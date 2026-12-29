@@ -1,6 +1,9 @@
 {
   "identifier": "org.creativeworkspace.app",
   "mainBinaryName": "CreativeWorkspace",
+  "app": {
+    "windows": [{ "label": "main", "title": "Effic Work", "width": 1060, "height": 720, "minWidth": 720, "minHeight": 540 }]
+  },
   "build": {
     "beforeBuildCommand": "npm run build && node scripts/distribution-notices.mjs"
   },
@@ -11,11 +14,12 @@
     "resources": {
       "../LICENSE": "licenses/Creative-Workspace-MIT.txt",
       "../public/licenses/": "licenses/",
-      "target/notices/third-party.txt": "licenses/third-party.txt"
+      "target/notices/third-party.txt": "licenses/third-party.txt",
+      "target/notices/mpl/": "licenses/mpl/"
     },
     "windows": {
       "webviewInstallMode": { "type": "offlineInstaller", "silent": true },
-      "nsis": { "installerIcon": "icons/icon.ico", "compression": "zlib" }
+      "nsis": { "installerIcon": "icons/icon.ico", "uninstallerIcon": "icons/icon.ico", "compression": "zlib" }
     }
   }
 }

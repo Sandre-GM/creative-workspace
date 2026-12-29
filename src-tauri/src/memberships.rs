@@ -168,6 +168,7 @@ pub fn apply(
 
 #[tauri::command]
 pub async fn edit_scope_membership(
+    _work: crate::update_guard::Work,
     lab: tauri::State<'_, Lab>,
     client: i64,
     job: i64,

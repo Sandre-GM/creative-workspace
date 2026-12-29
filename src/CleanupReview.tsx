@@ -167,7 +167,7 @@ export function CleanupDecision({ client, row, disabled, onDone }: {
       {authorizing ? <>
         <p>Se detectaron cambios locales posteriores o simultáneos a la verificación de la entrega. Estos cambios podrían no estar respaldados.</p>
         <p>Puedes autorizar la limpieza si ya no necesitas conservar los archivos locales.</p>
-      </> : <p>Confirma que retiraste intencionadamente la carpeta. Creative Workspace comprobará su ausencia local y conservará la ruta histórica.</p>}
+      </> : <p>Confirma que retiraste intencionadamente la carpeta. Effic Work comprobará su ausencia local y conservará la ruta histórica.</p>}
       {busy && authorizing && <CleanupWorkProgress work={work} />}
       {error && <InlineAlert tone={error === cancelledWork ? "warning" : "danger"} title={error} urgent />}
     </Modal>

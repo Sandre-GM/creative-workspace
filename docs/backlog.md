@@ -1,6 +1,6 @@
 # Backlog de la primera prueba de campo
 
-Mauricio y dos evaluadores externos completaron la recopilación durante el uso real del MVP 0.5.0. **El propietario aceptó CW-001 a CW-006 y los ajustes visuales de C.1.1 en laboratorio. Confirmó la mejora de rendimiento y visibilidad del análisis en C.2.1. CW-011 espera aceptación de campo. CW-007 sigue pendiente de implementación.** La próxima versión queda por determinar. [Contexto vigente](../PROJECT_CONTEXT.md) · [Diagnóstico técnico](hito-a-diagnostico.md) · [Hito C.1](hito-c-1.md) · [Hito C.2](hito-c-2.md)
+Mauricio y dos evaluadores externos completaron la recopilación durante el uso real del MVP 0.5.0. **El propietario aceptó CW-001 a CW-006 y CW-008 a CW-011 funcionalmente en el laboratorio. El propietario aceptó visualmente D.2 y D.2.1. D.3 aprobado técnicamente. D.4 verificó migración y recuperación en perfiles aislados. CW-007 sigue pendiente de aceptación definitiva.** Las comprobaciones de campo pendientes se indican en cada incidencia. [Contexto vigente](../PROJECT_CONTEXT.md) · [Diagnóstico técnico](hito-a-diagnostico.md) · [Hito C.1](hito-c-1.md) · [Hito C.2](hito-c-2.md) · [Hito D.1](hito-d-1-actualizaciones.md) · [Hito D.2](hito-d-2-configuracion.md)
 
 ## Incidencias
 
@@ -34,7 +34,7 @@ Llevar las confirmaciones cotidianas a una zona fija inferior derecha, independi
 
 ### CW-007 · P2 · Configuración y actualizaciones
 
-Mostrar versión instalada, comprobar actualizaciones y permitir descarga e instalación segura. Investigar distribución privada, autenticación, firma criptográfica, continuidad de SQLite y recuperación tras fallos. Mantener las credenciales privadas de GitHub fuera de la aplicación.
+Configuración global ofrece la búsqueda, descarga, verificación y preparación de NSIS en el perfil de aceptación. D.3 verificó la actualización real entre versiones ficticias mediante HTTPS y una instantánea de SQLite. El servicio sigue inactivo en los perfiles ordinarios. D.4 comprobó una interrupción real y la reparación por reinstalación. Quedan pendientes la aceptación del propietario y la distribución mediante GitHub Releases público, supeditada a su autorización y al cierre de los hallazgos de privacidad y redistribución. [Diseño D.1](hito-d-1-actualizaciones.md) · [Evidencia D.3](hito-d-3-integracion-actualizador.md)
 
 ### CW-008 · P1 · Progreso y control del análisis
 
@@ -62,7 +62,15 @@ El propietario observó esperas prolongadas al autorizar, preparar y abrir una c
 | B | Corrección del núcleo de limpieza | Completado. CW-001 a CW-004 resueltas y aceptadas |
 | B.1 | Ajustes de interfaz previos a la publicación | Completado y aceptado |
 | C | Productividad y experiencia de usuario | Completado y aceptado en laboratorio |
-| D | Configuración y actualizaciones | CW-007 |
-| E | Validación integral y publicación | Regresión, recuperación y distribución. Pendientes la desconexión real de un volumen y una actualización NSIS interrumpida |
+| D.1 | Preparación para código abierto y diseño del actualizador | Completado. Revisión de privacidad acotada y diseño documentado. Pendientes las decisiones de publicación y la revisión de adjuntos |
+| D.2 | Configuración global y prototipo aislado | Pantalla aceptada visualmente por el propietario. Verificados navegación, manifiesto, descarga y firma de una muestra NSIS |
+| D.2.1 | Controles inferiores de la barra lateral | Nuevo espacio y Configuración comparten ancho y altura, con icono y texto centrados |
+| D.3 | Integración aislada y protección de datos | Validada una actualización NSIS real entre versiones ficticias con HTTPS, respaldo y reapertura verificada. Aprobado técnicamente. [Evidencia](hito-d-3-integracion-actualizador.md) |
+| D.4 | Preparación de distribución | Aprobado técnicamente. Transición manual y recuperación probadas con NSIS y WebView2. Ensayo local del manifiesto. [Resultados D.4](hito-d-4-validacion-actualizaciones.md) |
+| E.1 | Preparación para apertura pública | Revisión documental entregada. Pendientes decisiones del propietario sobre privacidad, adjuntos, icono, licencias y administración. [Decisiones E.1](hito-e-1-preparacion-publica.md) |
+| E.1.2 | Identidad comercial y visual | Aceptación visual definitiva de Mauricio. [Evidencia y decisiones](hito-e-1-2-identidad-visual.md) |
+| E.2 | Candidato privado | Mauricio aceptó la migración real desde 0.5.0 en su cuenta de pruebas. [Informe](hito-e-2-candidato-0.6.0.md) |
+| E.3 | Firma y distribución | Preparados el canal estable, la firma local y las correcciones de textos e icono del escritorio. Quedan las protecciones de GitHub y la validación de la distribución real. [Informe](hito-e-3-firma-distribucion.md) |
+| E.3.1 | Consolidación privada | Clave pública de producción incorporada a 0.6.0. Consolidación de D y E autorizada en `dev/poc-0.5`. E.4 espera autorización. [Validación](hito-e-3-firma-distribucion.md#consolidación-e31) |
 
-Actualizado el 14 de diciembre de 2026. La publicación intermedia en desarrollo consolida A, B y B.1 con SQLite v13. La versión comercial permanece en 0.5.0.
+Actualizado el 27 de diciembre de 2026. 0.5.0 sigue siendo la publicación privada disponible. Candidato 0.6.0 aceptado con SQLite v13. CW-007 espera validación desde el canal oficial.
