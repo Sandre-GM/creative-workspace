@@ -1,5 +1,11 @@
 # Effic Work para Windows 11 x64
 
+## Versión estable de ensayo 0.6.0
+
+Antes de distribuir o instalar, revisa los [términos y avisos](avisos-distribucion.md). Effic Work incluye WebView2 Evergreen con Microsoft Defender SmartScreen, que recopila información del usuario y la envía a Microsoft. Consulta la [declaración de privacidad](https://aka.ms/privacy) y la [descripción de SmartScreen](https://learn.microsoft.com/en-us/microsoft-edge/privacy-whitepaper#smartscreen). El runtime puede actualizarse por separado.
+
+Tras la firma personal, sigue el [ensayo de E.4.2](hito-e-4-2-distribucion-definitiva.md). Contrasta el instalador final con la huella aprobada de main y con SHA256SUMS.txt. La huella que sigue en E.2 corresponde exclusivamente al candidato anterior.
+
 ## Candidato privado 0.6.0
 
 Mauricio aceptó la instalación sobre el MVP en su cuenta de prueba. El NSIS E.2 y la futura distribución oficial comparten versión. Para recibir el canal firmado habrá que instalar manualmente la compilación definitiva una vez autorizada. La comparación de versiones solo ofrece versiones posteriores. El paquete E.2 conserva su huella histórica.

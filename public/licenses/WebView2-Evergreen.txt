@@ -1,0 +1,7 @@
+Effic Work para Windows 11 x64 incluye Microsoft Edge WebView2 Runtime Evergreen.
+El runtime incluye Microsoft Defender SmartScreen, que recopila información del usuario y la envía a Microsoft. WebView2 puede enviar datos de uso y actualizarse por separado.
+Privacidad de Microsoft https://aka.ms/privacy
+SmartScreen https://learn.microsoft.com/en-us/microsoft-edge/privacy-whitepaper#smartscreen
+Microsoft conserva sus derechos sobre el runtime. Se aplican sus propios términos, independientes de la licencia MIT de Effic Work.
+Microsoft Software License Terms, Microsoft Edge WebView2 Runtime (Evergreen, campo evergreenHtml)
+https://developer.microsoft.com/microsoft-edge/api/eula/webview2?locale=en-us

@@ -71,6 +71,8 @@ El propietario observó esperas prolongadas al autorizar, preparar y abrir una c
 | E.1.2 | Identidad comercial y visual | Aceptación visual definitiva de Mauricio. [Evidencia y decisiones](hito-e-1-2-identidad-visual.md) |
 | E.2 | Candidato privado | Mauricio aceptó la migración real desde 0.5.0 en su cuenta de pruebas. [Informe](hito-e-2-candidato-0.6.0.md) |
 | E.3 | Firma y distribución | Preparados el canal estable, la firma local y las correcciones de textos e icono del escritorio. Quedan las protecciones de GitHub y la validación de la distribución real. [Informe](hito-e-3-firma-distribucion.md) |
-| E.3.1 | Consolidación privada | Clave pública de producción incorporada a 0.6.0. Consolidación de D y E autorizada en `dev/poc-0.5`. E.4 espera autorización. [Validación](hito-e-3-firma-distribucion.md#consolidación-e31) |
+| E.3.1 | Consolidación privada | Clave pública de producción incorporada a 0.6.0. Consolidación de D y E publicada en `dev/poc-0.5`. [Validación](hito-e-3-firma-distribucion.md#consolidación-e31) |
+| E.4.1 | Privacidad, procedencia y licencias | Cuatro huellas históricas verificadas. Los tres textos superaron la revisión. El NSIS histórico contiene rutas personales. La eventual distribución del binario histórico necesita resolver privacidad y acceso a fuentes MPL. [Informe](hito-e-4-1-revision-distribucion.md) |
+| E.4.2 | Distribución privada | Historial aceptado, fuentes MPL históricas identificadas y aviso SmartScreen incorporado. Consolidación en main y preparación de la firma local. [Procedimiento](hito-e-4-2-distribucion-definitiva.md) |
 
-Actualizado el 27 de diciembre de 2026. 0.5.0 sigue siendo la publicación privada disponible. Candidato 0.6.0 aceptado con SQLite v13. CW-007 espera validación desde el canal oficial.
+Actualizado el 28 de diciembre de 2026. 0.5.0 sigue siendo la publicación privada disponible. Candidato 0.6.0 aceptado con SQLite v13. CW-007 espera validación desde el canal oficial. E.4.3 espera firma personal y validación en Windows. La apertura requiere resolver las condiciones de WebView2 y comprobar las protecciones de GitHub al cambiar la visibilidad.

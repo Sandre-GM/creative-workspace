@@ -1,6 +1,6 @@
 # Contexto vigente de Creative Workspace
 
-Actualizado el 27 de diciembre de 2026.
+Actualizado el 28 de diciembre de 2026.
 
 Creative Workspace organiza trabajo creativo local en Windows 11 x64. Conserva la trazabilidad del encargo y sus entregas aunque los materiales dejen de estar disponibles. El usuario decide sobre la conservación y la retirada física. Producción, entrega, cierre, conservación y disponibilidad local se representan por separado.
 
@@ -41,7 +41,9 @@ Cada identificador aísla SQLite y el perfil WebView2. Las capacidades experimen
 - **Hito E.2.** Mauricio aceptó el candidato 0.6.0 tras instalarlo sobre 0.5.0 en su cuenta Windows de pruebas. Se conservaron sus encargos. SQLite v13. [Resultados](docs/hito-e-2-candidato-0.6.0.md)
 - **Hito E.3.** Preparados los textos de NSIS, el icono de escritorio, el canal estable opcional y la firma local por el propietario. El paquete E.2 sigue sin actualizador activo. [Firma y pruebas](docs/hito-e-3-firma-distribucion.md)
 - **Hito E.3.1.** Mauricio autorizó consolidar D y E en la rama privada `dev/poc-0.5` y aportó la clave pública de Tauri Updater. Se incorpora a la configuración estable de 0.6.0. La firma local queda a cargo de Mauricio. [Consolidación y firma](docs/hito-e-3-firma-distribucion.md#consolidación-e31)
-- **Siguiente intervención prevista.** E.4 requiere autorización. Quedan pendientes la construcción y firma del instalador definitivo, la inspección de adjuntos históricos y la validación del canal público. [Backlog y roadmap](docs/backlog.md)
+- **Hito E.4.1.** Los cuatro adjuntos históricos coincidieron con las huellas de E.3. El instalador 0.5.0 contiene rutas de compilación con un identificador personal y debe seguir privado hasta una decisión autorizada. Se documentaron la procedencia de ambas identidades visuales, los avisos y el alcance de las fuentes MPL. [Revisión de distribución](docs/hito-e-4-1-revision-distribucion.md)
+- **Hito E.4.2.** Mauricio acepta la exposición del identificador de compilación histórico y conserva todo el historial y el NSIS anterior. Se prepara 0.6.0 en main privada con firma local posterior, MIT y SQLite v13. [Revisión estable](docs/hito-e-4-2-distribucion-definitiva.md)
+- **Siguiente intervención prevista.** E.4.3 espera la firma personal, el ensayo aislado y la decisión sobre las condiciones de distribución de WebView2. [Backlog y roadmap](docs/backlog.md)
 
 [README del producto](README.md) · [Reglas de trabajo](AGENTS.md) · [Validación Windows](docs/validacion-windows.md)
 
