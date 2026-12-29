@@ -1,4 +1,4 @@
-Effic Work para Windows 11 x64 incluye Microsoft Edge WebView2 Runtime Evergreen.
+Effic Work para Windows 11 x64 usa Microsoft Edge WebView2 Runtime Evergreen. El instalador estable requiere que el runtime ya esté instalado.
 El runtime incluye Microsoft Defender SmartScreen, que recopila información del usuario y la envía a Microsoft. WebView2 puede enviar datos de uso y actualizarse por separado.
 Privacidad de Microsoft https://aka.ms/privacy
 SmartScreen https://learn.microsoft.com/en-us/microsoft-edge/privacy-whitepaper#smartscreen

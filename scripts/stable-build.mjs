@@ -15,6 +15,7 @@ if (lines.length !== 2 || !lines[0].startsWith("untrusted comment:") ||
 }
 const config = JSON.parse(readFileSync("src-tauri/app.conf.json", "utf8"));
 config.build.beforeBuildCommand = "npm run build && node scripts/distribution-notices.mjs --stable";
+config.bundle.windows.webviewInstallMode = { type: "skip" };
 config.plugins = {
   updater: {
     endpoints: [stableEndpoint], pubkey, requireSignedVersion: true,

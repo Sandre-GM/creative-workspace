@@ -2,6 +2,10 @@
 
 El código propio se ofrece bajo MIT. Cada recurso de terceros conserva sus propios términos. Esta guía complementa los [avisos del repositorio](../public/licenses/) y el [inventario generado en la compilación](../scripts/distribution-notices.mjs). [Inspección del candidato privado 0.6.0](hito-e-2-candidato-0.6.0.md)
 
+## Distribución vigente desde E.4.2.1
+
+La compilación estable usa WebView2 instalado por Windows o por el usuario desde Microsoft. El paquete deja de redistribuir el runtime, por lo que se cierra el pendiente de aceptación ligado a ese redistribuible para esta entrega. Se conservan los avisos del SDK, enlaces Rust, SmartScreen y restantes dependencias. El EXE de v0.5.0 se retiró de la release. Si se redistribuye en el futuro, habrá que resolver los términos aplicables y comunicar las fuentes MPL a sus destinatarios. [Informe](hito-e-4-2-1-webview2.md)
+
 ## Fuentes de v0.5.0 y 0.6.0
 
 Para obtener el código MPL 2.0 original, descarga cada archivo de esta tabla, comprueba su SHA-256 con Get-FileHash y ábrelo como tar.gz. La lista procede del inventario extraído del NSIS histórico y del [Cargo.lock de aa31551](https://github.com/Sandre-GM/creative-workspace/blob/aa3155136cc71559fc6ec499fcd2f4167ad2c732/src-tauri/Cargo.lock). El [lockfile web](https://github.com/Sandre-GM/creative-workspace/blob/aa3155136cc71559fc6ec499fcd2f4167ad2c732/package-lock.json) fija las dependencias npm. El lockfile de Rust también incluye cssparser 0.38.0 y selectors 0.41.0, ausentes del inventario Windows histórico. Se cotejaron los cinco archivos originales sin parches con la revisión histórica.

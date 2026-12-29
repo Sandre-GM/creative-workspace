@@ -4,6 +4,10 @@ Effic Work organiza encargos creativos, revisiones, entregas y decisiones de con
 
 **0.6.0 es un candidato privado aceptado por el propietario.** La distribución oficial espera firma y autorización. Creative Workspace es la identidad técnica del proyecto. Mauricio diseñó la identidad visual. [Candidato y novedades](docs/hito-e-2-candidato-0.6.0.md) · [Firma y distribución](docs/hito-e-3-firma-distribucion.md) · [Licencia MIT](LICENSE) · [Avisos de distribución](docs/avisos-distribucion.md)
 
+## Requisitos de instalación
+
+Windows 11 x64 y Microsoft Edge WebView2 Runtime Evergreen. El instalador estable usa el runtime existente. Si falta, instala Evergreen manualmente desde la [página oficial de Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/) y vuelve a ejecutar el instalador de Effic Work.
+
 ## Primer inicio
 
 Evalúa 0.6.0 en una VM o cuenta de prueba con datos ficticios. El instalador comparte la identidad de 0.5.0 y actualiza la instalación de la cuenta que lo ejecuta. Comprueba primero su SHA-256. El canal de actualización de producción está inactivo. [Instalación y recuperación](docs/instalacion.md)

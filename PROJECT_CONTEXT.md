@@ -44,6 +44,7 @@ Cada identificador aísla SQLite y el perfil WebView2. Las capacidades experimen
 - **Hito E.4.1.** Los cuatro adjuntos históricos coincidieron con las huellas de E.3. El instalador 0.5.0 contiene rutas de compilación con un identificador personal y debe seguir privado hasta una decisión autorizada. Se documentaron la procedencia de ambas identidades visuales, los avisos y el alcance de las fuentes MPL. [Revisión de distribución](docs/hito-e-4-1-revision-distribucion.md)
 - **Hito E.4.2.** Mauricio acepta la exposición del identificador de compilación histórico y conserva todo el historial y el NSIS anterior. Se prepara 0.6.0 en main privada con firma local posterior, MIT y SQLite v13. [Revisión estable](docs/hito-e-4-2-distribucion-definitiva.md)
 - **Resultado estable.** main privada en `e6f08ffe51d98f4be1721512103cb0d9cd212d43`. NSIS 0.6.0 inspeccionado y preparado para la firma personal. [Huellas y comprobaciones](docs/hito-e-4-2-distribucion-definitiva.md#resultado-del-paquete-estable)
+- **E.4.2.1.** El único EXE de v0.5.0 se retiró de GitHub tras verificar el respaldo local. La distribución estable 0.6.0 usa WebView2 existente y comprueba el requisito antes de instalar. [Informe](docs/hito-e-4-2-1-webview2.md)
 - **Siguiente intervención prevista.** E.4.3 espera la firma personal, el ensayo aislado y la decisión sobre las condiciones de distribución de WebView2. [Backlog y roadmap](docs/backlog.md)
 
 [README del producto](README.md) · [Reglas de trabajo](AGENTS.md) · [Validación Windows](docs/validacion-windows.md)

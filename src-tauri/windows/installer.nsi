@@ -481,7 +481,36 @@ LangString choowHowToInstall 0 ""
   !include "{{this}}"
 {{/each}}
 
+!if "${INSTALLWEBVIEW2MODE}" == "skip"
+Function RequireWebView2
+  ; The Unicode NSIS launcher uses the 32-bit registry view on Windows x64.
+  ReadRegStr $0 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\${WEBVIEW2APPGUID}" "pv"
+  ${VersionCompare} "$0" "0.0.0.0" $1
+  ${If} $1 != 1
+    ReadRegStr $0 HKCU "SOFTWARE\Microsoft\EdgeUpdate\Clients\${WEBVIEW2APPGUID}" "pv"
+    ${VersionCompare} "$0" "0.0.0.0" $1
+  ${EndIf}
+  ${If} $1 != 1
+    StrCpy $2 "Effic Work requiere Microsoft Edge WebView2 Runtime. Instala Evergreen desde https://developer.microsoft.com/microsoft-edge/webview2/ y vuelve a ejecutar el instalador."
+    ${If} ${Silent}
+      System::Call 'kernel32::AttachConsole(i -1)i.r0'
+      ${If} $0 <> 0
+        System::Call 'kernel32::GetStdHandle(i -12)i.r0'
+        FileWrite $0 "$2$\r$\n"
+      ${EndIf}
+    ${Else}
+      MessageBox MB_OK|MB_ICONSTOP "$2"
+    ${EndIf}
+    SetErrorLevel 3
+    Abort
+  ${EndIf}
+FunctionEnd
+!endif
+
 Function .onInit
+  !if "${INSTALLWEBVIEW2MODE}" == "skip"
+    Call RequireWebView2
+  !endif
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   ${IfNot} ${Errors}
     StrCpy $PassiveMode 1
@@ -555,6 +584,7 @@ Function .onInit
   !endif
 FunctionEnd
 
+!if "${INSTALLWEBVIEW2MODE}" != "skip"
 Section WebView2
   ; Check if Webview2 is already installed and skip this section
   ${If} ${RunningX64}
@@ -646,6 +676,7 @@ Section WebView2
     !endif
   ${EndIf}
 SectionEnd
+!endif
 
 Section Install
   SetOutPath $INSTDIR

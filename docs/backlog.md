@@ -77,4 +77,6 @@ El propietario observó esperas prolongadas al autorizar, preparar y abrir una c
 
 El [paquete de main](hito-e-4-2-distribucion-definitiva.md#resultado-del-paquete-estable) está preparado sin firma. Las pruebas automáticas pasaron. Quedan la firma en PowerShell 7, el ensayo del binario exacto y la entrega de avisos y condiciones a destinatarios externos.
 
+E.4.2.1 retira el EXE de v0.5.0 y sustituye el perfil estable offline por WebView2 existente. [Validación](hito-e-4-2-1-webview2.md)
+
 Actualizado el 28 de diciembre de 2026. 0.5.0 sigue siendo la publicación privada disponible. Candidato 0.6.0 aceptado con SQLite v13. CW-007 espera validación desde el canal oficial. E.4.3 espera firma personal y validación en Windows. La apertura requiere resolver las condiciones de WebView2 y comprobar las protecciones de GitHub al cambiar la visibilidad.

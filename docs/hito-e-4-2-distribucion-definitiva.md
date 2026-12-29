@@ -1,5 +1,7 @@
 # E.4.2 · Effic Work 0.6.0 para Windows 11 x64
 
+El paquete de este informe se conserva como evidencia. [E.4.2.1](hito-e-4-2-1-webview2.md) documenta el paquete vigente y sustituye el comando de firma que figura aquí.
+
 ## Alcance y autorización
 
 Mauricio conserva todo el historial y el instalador v0.5.0, acepta el identificador personal en las rutas de compilación históricas y mantiene MIT. El repositorio sigue privado. La firma de Tauri corresponde al propietario en local. Authenticode queda aplazado. Se mantienen CreativeWorkspace.exe, org.creativeworkspace.app y SQLite v13. Se conserva la migración desde v12 aceptada en [E.2](hito-e-2-candidato-0.6.0.md).

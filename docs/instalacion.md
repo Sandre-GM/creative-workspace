@@ -2,7 +2,7 @@
 
 ## Versión estable de ensayo 0.6.0
 
-Antes de distribuir o instalar, revisa los [términos y avisos](avisos-distribucion.md). Effic Work incluye WebView2 Evergreen con Microsoft Defender SmartScreen, que recopila información del usuario y la envía a Microsoft. Consulta la [declaración de privacidad](https://aka.ms/privacy) y la [descripción de SmartScreen](https://learn.microsoft.com/en-us/microsoft-edge/privacy-whitepaper#smartscreen). El runtime puede actualizarse por separado.
+La distribución estable requiere Windows 11 x64 y Microsoft Edge WebView2 Runtime Evergreen. Si falta el runtime, el asistente se detiene antes de cambiar la instalación. En modo silencioso devuelve el código 3. Instala Evergreen manualmente desde la [página oficial de Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/) y vuelve a ejecutar el instalador. [Avisos de terceros](avisos-distribucion.md)
 
 Tras la firma personal, sigue el [ensayo de E.4.2](hito-e-4-2-distribucion-definitiva.md). Contrasta el instalador final con la huella aprobada de main y con SHA256SUMS.txt. La huella que sigue en E.2 corresponde exclusivamente al candidato anterior.
 
@@ -24,7 +24,7 @@ Las instrucciones siguientes describen el MVP publicado 0.5.0.
 
 El MVP se distribuye para evaluación privada mediante NSIS por usuario. En la cuenta destinada a evaluación, compara el resultado de `Get-FileHash -Algorithm SHA256` con la huella que acompaña al candidato. Abre el instalador y, al terminar, selecciona **Creative Workspace (MVP)** en Inicio. El primer arranque ofrece **Empezar** y muestra la lista de clientes vacía. Al crear el primer cliente, elige una carpeta de trabajo vacía en un disco local fijo.
 
-El paquete incluye WebView2 Evergreen apropiado para x64, IBM Plex Sans y los avisos en `licenses` junto al ejecutable. El instalador comprueba si el runtime está presente antes de ejecutar el redistribuible offline. La versión de Evergreen incluida puede variar entre construcciones. [Distribución oficial de WebView2](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution).
+Las compilaciones privadas anteriores podían incluir el instalador offline de WebView2. El paquete estable utiliza el runtime del equipo y conserva los avisos del SDK, de los enlaces Rust y del resto de dependencias en el directorio licenses.
 
 La aplicación y el candidato NSIS se entregan sin firma. Windows puede mostrar «Editor desconocido» y SmartScreen, Smart App Control o las políticas de la organización pueden bloquear la ejecución. Si ocurre, conserva las protecciones y comunica el bloqueo a ingeniería. [SmartScreen](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation) · [Smart App Control](https://learn.microsoft.com/windows/apps/develop/smart-app-control/overview).
 
