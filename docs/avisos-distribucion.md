@@ -24,6 +24,10 @@ Las secciones 1–3 y 9 permiten distribuir código objeto obtenido directamente
 
 El [aviso de SmartScreen](../public/licenses/WebView2-Evergreen.txt) acompaña al paquete nuevo y debe mostrarse también antes de la descarga de ambos instaladores. Antes de la apertura, establecer cómo exigir a distribuidores y usuarios externos condiciones que protejan el componente y a Microsoft al menos en la misma medida. La mera presencia del aviso o una descarga pública directa no demuestra aceptación. Revisar también las condiciones históricas y la procedencia del redistribuible previo. Si el mecanismo de distribución resulta insuficiente, reconsiderar la entrega antes de abrir el repositorio.
 
+## Cotejo definitivo de 0.6.0
+
+El [NSIS de main](hito-e-4-2-distribucion-definitiva.md#resultado-del-paquete-estable) contiene los once avisos fijos, incluido el aviso de SmartScreen, y el índice de 305 entradas y 195 textos. Se cotejaron los bytes de los avisos, las cinco fuentes MPL contra Cargo.lock y sus cinco descargas directas contra el lockfile histórico. Se mantienen los avisos complementarios de E.2 y la identificación de tauri-plugin como herramienta de compilación. NSIS.txt coincide con COPYING y se identificaron las cinco DLL del paquete NSIS y su complemento Tauri. Evergreen 1.3.329.19 coincide con el archivo firmado obtenido directamente de Microsoft y con la huella de E.2. Queda pendiente la aceptación externa descrita arriba.
+
 ## Resultado de E.4.1
 
 El NSIS histórico v0.5.0 contiene diez avisos fijos y el inventario de dependencias. Se cotejaron MIT, OFL, ISC, los avisos de NSIS y Tauri y los componentes de WebView2. El instalador independiente Evergreen histórico tiene firma Microsoft válida. Microsoft documenta distribuir el instalador independiente oficial dentro del instalador de la aplicación. Para el paquete definitivo, registrar el archivo exacto con su versión, firma, huella y términos de descarga. [Distribución de WebView2](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)

@@ -75,4 +75,6 @@ El propietario observó esperas prolongadas al autorizar, preparar y abrir una c
 | E.4.1 | Privacidad, procedencia y licencias | Cuatro huellas históricas verificadas. Los tres textos superaron la revisión. El NSIS histórico contiene rutas personales. La eventual distribución del binario histórico necesita resolver privacidad y acceso a fuentes MPL. [Informe](hito-e-4-1-revision-distribucion.md) |
 | E.4.2 | Distribución privada | Historial aceptado, fuentes MPL históricas identificadas y aviso SmartScreen incorporado. Consolidación en main y preparación de la firma local. [Procedimiento](hito-e-4-2-distribucion-definitiva.md) |
 
+El [paquete de main](hito-e-4-2-distribucion-definitiva.md#resultado-del-paquete-estable) está preparado sin firma. Las pruebas automáticas pasaron. Quedan la firma en PowerShell 7, el ensayo del binario exacto y la entrega de avisos y condiciones a destinatarios externos.
+
 Actualizado el 28 de diciembre de 2026. 0.5.0 sigue siendo la publicación privada disponible. Candidato 0.6.0 aceptado con SQLite v13. CW-007 espera validación desde el canal oficial. E.4.3 espera firma personal y validación en Windows. La apertura requiere resolver las condiciones de WebView2 y comprobar las protecciones de GitHub al cambiar la visibilidad.
