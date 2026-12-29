@@ -1,0 +1,59 @@
+name: Validar Effic Work 0.6.0 en Windows
+
+on:
+  push:
+    branches: [ci/e4-3-3-windows-temp]
+    paths: [.github/workflows/windows-ci-validation.yml, .github/ci/validate-windows-temp.ps1]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: github.repository == 'Sandre-GM/creative-workspace'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      RELEASE_SOURCE_SHA: 94ae17c0866ef472bf2553ca44bb9a516fb3a6fb
+      RUSTUP_TOOLCHAIN: 1.100.0-x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: validation
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 94ae17c0866ef472bf2553ca44bb9a516fb3a6fb
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '26.8.1'
+      - name: Verificar revisión e instalar dependencias
+        shell: pwsh
+        working-directory: source
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((git rev-parse HEAD) -cne $env:RELEASE_SOURCE_SHA) { throw 'SHA de fuentes inesperado.' }
+          if (git status --porcelain) { throw 'El árbol de fuentes debe estar limpio.' }
+          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+          npm.cmd ci
+      - name: Diagnosticar temporales y ejecutar las suites originales
+        shell: pwsh
+        working-directory: source
+        run: ../validation/.github/ci/validate-windows-temp.ps1
+      - name: Compilar el paquete de validación sin firma
+        shell: pwsh
+        working-directory: source
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          node scripts/stable-build.mjs
+          git diff --exit-code HEAD
+          $installer = Get-Item -LiteralPath 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/Creative Workspace_0.6.0_x64-setup.exe'
+          if ($installer.VersionInfo.ProductName -cne 'Effic Work' -or $installer.VersionInfo.ProductVersion -cne '0.6.0') {
+            throw 'Metadatos del instalador inesperados.'
+          }
+          if ((Get-AuthenticodeSignature -LiteralPath $installer.FullName).Status -ne 'NotSigned' -or
+              (Test-Path -LiteralPath "$($installer.FullName).sig")) { throw 'Se esperaba un paquete sin firma.' }
+          $hash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash
+          "Validación sin firma $env:RELEASE_SOURCE_SHA SHA-256 $hash" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
