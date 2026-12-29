@@ -2,23 +2,19 @@
 
 Effic Work organiza encargos creativos, revisiones, entregas y decisiones de conservación para varios clientes en Windows 11 x64. La aplicación guarda los registros en SQLite local y utiliza las carpetas de trabajo elegidas por cada cliente. Puedes trabajar sin conexión y abrir los enlaces de entrega en el navegador cuando los necesites.
 
-**0.6.0 es un candidato privado aceptado por el propietario.** La distribución oficial espera firma y autorización. Creative Workspace es la identidad técnica del proyecto. Mauricio diseñó la identidad visual. [Candidato y novedades](docs/hito-e-2-candidato-0.6.0.md) · [Firma y distribución](docs/hito-e-3-firma-distribucion.md) · [Licencia MIT](LICENSE) · [Avisos de distribución](docs/avisos-distribucion.md)
+**Effic Work 0.6.0 es la versión estable pública.** Usa SQLite v13 en Windows 11 x64. Creative Workspace se conserva como identidad técnica del proyecto. [Descargar 0.6.0 y comprobar sus huellas](https://github.com/Sandre-GM/creative-workspace/releases/tag/v0.6.0)
 
-## Requisitos de instalación
+## Instalación y actualizaciones
 
-Windows 11 x64 y Microsoft Edge WebView2 Runtime Evergreen. El instalador estable usa el runtime existente. Si falta, instala Evergreen manualmente desde la [página oficial de Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/) y vuelve a ejecutar el instalador de Effic Work.
+Se requiere Microsoft Edge WebView2 Runtime Evergreen. Si falta, instálalo desde Microsoft y vuelve a ejecutar el asistente de Effic Work. El instalador NSIS se ejecuta en la cuenta que utilizará la aplicación. [WebView2 de Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/) · [Instalación y recuperación](docs/instalacion.md)
 
-## Primer inicio
+Si vienes de 0.5.0, cierra la aplicación, crea una instantánea de la base v12 e instala 0.6.0 manualmente con la misma cuenta. El primer arranque migra una copia a SQLite v13 y conserva el origen. En 0.6.0, la consulta manual del canal público se inicia desde **Configuración → Buscar actualizaciones**.
 
-Evalúa 0.6.0 en una VM o cuenta de prueba con datos ficticios. El instalador comparte la identidad de 0.5.0 y actualiza la instalación de la cuenta que lo ejecuta. Comprueba primero su SHA-256. El canal de actualización de producción está inactivo. [Instalación y recuperación](docs/instalacion.md)
-
-El paquete publicado 0.5.0 se instala por usuario e incluye WebView2 Evergreen offline. Su acceso de Inicio se llama **Creative Workspace (MVP)**. Las compilaciones de distribución con la nueva marca muestran **Effic Work**. Pulsa **Empezar** y crea el primer cliente eligiendo una carpeta de trabajo vacía. El historial de las PoC permanece en su ubicación original.
-
-0.5.0 usa SQLite v12. El primer arranque de 0.6.0 migra una copia verificada a `%LOCALAPPDATA%\org.creativeworkspace.app\Operativo\workspace-v13.sqlite3` y conserva la base v12. Cada versión escribe en su propia base. Antes de actualizar, crea una instantánea SQLite coherente siguiendo la guía.
+Para contribuir o retomar el desarrollo, empieza por el [contexto vigente](PROJECT_CONTEXT.md). Para preparar otra versión, sigue el [procedimiento de distribución](docs/distribucion-estable.md). [Licencia MIT](LICENSE) · [Avisos de distribución](docs/avisos-distribucion.md)
 
 ## Estado de la entrega
 
-El instalador está destinado a evaluación privada en una cuenta de prueba. Las capacidades experimentales requieren el ejecutable específico del laboratorio. [Entornos y límites](docs/arquitectura.md).
+Para los ensayos usa una cuenta de prueba o una VM con datos ficticios. Las capacidades experimentales requieren el ejecutable específico del laboratorio. [Entornos y límites](docs/arquitectura.md).
 
 Crea trabajos independientes desde Encargos o Scopes. **Ajuste de trabajo anterior** requiere un original cerrado. **Basado en trabajo anterior** admite un original en curso. Ambos reciben un ID, una carpeta de la fecha actual y sus propias entregas. Puedes abrir la ficha y el enlace del original desde **Trabajo relacionado**. [Informe y pruebas de 0.4.3](docs/poc-0.4.3.md).
 

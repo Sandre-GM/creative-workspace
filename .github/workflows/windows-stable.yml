@@ -30,7 +30,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '26.8.1'
-      - name: Verificar revisión y construir sin credenciales de firma
+      - name: Verificar revisión y preparar dependencias
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -40,8 +40,18 @@ jobs:
           git ls-files --error-unmatch src-tauri/stable.pub
           rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
           npm.cmd ci
+      - name: Ejecutar pruebas con un temporal Windows verificado
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          & ./.github/ci/prepare-windows-test-temp.ps1
           npm.cmd test
           cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Construir sin credenciales de firma
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = $env:RELEASE_VERSION
           node scripts/stable-build.mjs
           git diff --exit-code HEAD
           $file = "Creative Workspace_${version}_x64-setup.exe"

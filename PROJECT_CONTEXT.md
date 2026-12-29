@@ -1,16 +1,17 @@
-# Contexto vigente de Creative Workspace
+# Contexto vigente de Effic Work
 
-Actualizado el 28 de diciembre de 2026.
+Actualizado el 29 de diciembre de 2026.
 
-Creative Workspace organiza trabajo creativo local en Windows 11 x64. Conserva la trazabilidad del encargo y sus entregas aunque los materiales dejen de estar disponibles. El usuario decide sobre la conservación y la retirada física. Producción, entrega, cierre, conservación y disponibilidad local se representan por separado.
+Effic Work organiza trabajo creativo local en Windows 11 x64. Conserva la trazabilidad del encargo y sus entregas aunque los materiales dejen de estar disponibles. El usuario decide sobre la conservación y la retirada física. Producción, entrega, cierre, conservación y disponibilidad local se representan por separado.
 
-El MVP 0.5.0 se publicó para evaluación privada desde `dev/poc-0.5`, etiqueta `v0.5.0`, commit `aa3155136cc71559fc6ec499fcd2f4167ad2c732`, con SQLite v12. El código del Hito B utiliza SQLite v13. El stack incluye React y TypeScript con White & Gold, Tauri 2 y WebView2, y Rust para comandos y validación de rutas. Implementa espacios por cliente, scopes, encargos, revisiones y trabajos relacionados, historial, entregas HTTPS con verificación manual, inventario y simulación de limpieza. Limpieza 1.0 revalida y abre carpetas en Explorer para revisión humana.
+El MVP 0.5.0 se publicó para evaluación privada desde `dev/poc-0.5`, etiqueta `v0.5.0`, commit `aa3155136cc71559fc6ec499fcd2f4167ad2c732`, con SQLite v12. La versión pública estable 0.6.0 utiliza SQLite v13. El stack incluye React y TypeScript con White & Gold, Tauri 2 y WebView2, y Rust para comandos y validación de rutas. Implementa espacios por cliente, scopes, encargos, revisiones y trabajos relacionados, historial, entregas HTTPS con verificación manual, inventario y simulación de limpieza. Limpieza 1.0 revalida y abre carpetas en Explorer para revisión humana.
 
 | Entorno | Identificador Tauri | Datos administrativos dentro de su directorio local |
 |---|---|---|
-| MVP instalado | `org.creativeworkspace.app` | `Operativo/workspace-v12.sqlite3` |
-| Desarrollo (Hito B) | `org.creativeworkspace.dev` | `Operativo/workspace-v13.sqlite3` |
-| Laboratorio (Hito B) | `org.creativeworkspace.lab` | `workspace-v13.sqlite3`, con árbol ficticio propio |
+| MVP histórico | `org.creativeworkspace.app` | `Operativo/workspace-v12.sqlite3` |
+| Estable 0.6.0 | `org.creativeworkspace.app` | `Operativo/workspace-v13.sqlite3` |
+| Desarrollo | `org.creativeworkspace.dev` | `Operativo/workspace-v13.sqlite3` |
+| Laboratorio | `org.creativeworkspace.lab` | `workspace-v13.sqlite3`, con árbol ficticio propio |
 | Aceptación de actualización (D.3) | `org.creativeworkspace.update-acceptance` | `workspace-v13.sqlite3`, con laboratorio ficticio y respaldos propios |
 | PoC histórica | `org.creativeworkspace.poc` | Ubicación histórica independiente |
 
@@ -26,7 +27,7 @@ Cada identificador aísla SQLite y el perfil WebView2. Las capacidades experimen
 
 ## Continuidad
 
-- **Último cierre de producto.** H5.8-C aceptó definitivamente el MVP 0.5.0 tras H5.7 y las comprobaciones de distribución de H5.8. Los informes originales se conservan como artefactos locales excluidos de Git. La [guía de instalación](docs/instalacion.md) y [Arquitectura](docs/arquitectura.md) documentan la referencia compartida.
+- **Último cierre de producto.** E.5 cierra la versión pública 0.6.0. Mauricio aceptó el instalador y verificó en CW-Laboratorio «La versión instalada está al día». CW-001 a CW-011 quedan cerradas funcionalmente. El salto real a una versión posterior tendrá su propia aceptación. [Release](https://github.com/Sandre-GM/creative-workspace/releases/tag/v0.6.0) · [Informe E.5](docs/hito-e-5-cierre.md)
 - **Hito A.** Continuidad documental y diagnóstico completados y aceptados tras la primera prueba de campo. [Diagnóstico](docs/hito-a-diagnostico.md).
 - **Hito B.** El propietario aceptó CW-001 a CW-004 tras las pruebas manuales en laboratorio. El primer arranque de esta compilación migra una base v12 del mismo perfil mediante una copia validada. [Implementación y validación](docs/hito-b-limpieza.md).
 - **Hito B.1.** Lista compacta centrada verticalmente y autorización contextual en la cabecera de la ficha. Ajustes completados y aceptados por el propietario.
@@ -45,10 +46,19 @@ Cada identificador aísla SQLite y el perfil WebView2. Las capacidades experimen
 - **Hito E.4.2.** Mauricio acepta la exposición del identificador de compilación histórico y conserva todo el historial y el NSIS anterior. Se prepara 0.6.0 en main privada con firma local posterior, MIT y SQLite v13. [Revisión estable](docs/hito-e-4-2-distribucion-definitiva.md)
 - **Resultado estable.** main privada en `e6f08ffe51d98f4be1721512103cb0d9cd212d43`. NSIS 0.6.0 inspeccionado y preparado para la firma personal. [Huellas y comprobaciones](docs/hito-e-4-2-distribucion-definitiva.md#resultado-del-paquete-estable)
 - **E.4.2.1.** El único EXE de v0.5.0 se retiró de GitHub tras verificar el respaldo local. La distribución estable 0.6.0 usa WebView2 existente y comprueba el requisito antes de instalar. [Informe](docs/hito-e-4-2-1-webview2.md)
-- **Siguiente intervención prevista.** E.4.3 espera la firma personal, el ensayo aislado del paquete vigente y la confirmación de los pendientes de apertura. [Backlog y roadmap](docs/backlog.md)
+- **E.4.3.** Mauricio aceptó el paquete firmado en CW-Laboratorio. Se verificaron firma, manifiesto y huellas. [Informe previo a publicación](docs/hito-e-4-3-publicacion-estable.md)
+
+- **Siguiente ciclo.** Trabajar desde dev/poc-0.5 hasta acordar la rama del próximo ciclo. main es la rama estable del repositorio público Sandre-GM/creative-workspace. La etiqueta v0.6.0 identifica el producto publicado. En una conversación nueva, revisar este contexto, AGENTS.md, el backlog y el informe E.5. Acordar el alcance, probar con datos ficticios, registrar evidencias y obtener la aceptación de Mauricio antes de publicar otra versión. [Procedimiento de distribución](docs/distribucion-estable.md)
 
 [README del producto](README.md) · [Reglas de trabajo](AGENTS.md) · [Validación Windows](docs/validacion-windows.md)
 
 ## C.2.1 · Rendimiento y rutas externas · 14 de diciembre de 2026
 
 La primera prueba de campo terminó sobre 29,4 GiB con ocho omisiones y el candidato bloqueado. La repetición del propietario confirmó la mejora de rendimiento y visibilidad del análisis. Las esperas observadas después en autorización y apertura motivaron CW-011. El rendimiento es un requisito fundamental junto con la seguridad, estabilidad y usabilidad. En almacenamiento, persistencia, arranque y operaciones masivas se mide el trabajo costoso y se evita repetirlo cuando las garantías permiten reutilizar resultados. [Mediciones y protocolo de repetición](docs/hito-c-2-1-rendimiento.md)
+
+
+**E.4.3.1.** GitHub confirmó permisos de lectura y aprobación automática de PR desactivada. Se verificaron los cinco adjuntos del borrador y la etiqueta v0.6.0 apunta al SHA aprobado. Tras la apertura, comprobar reglas de main y el entorno firma-estable, y ejecutar el workflow antes de publicar. [Informe](docs/hito-e-4-3-publicacion-estable.md#cierre-administrativo-e431)
+
+**E.4.3.2.** Repositorio público. Se reprodujeron los 34 fallos de Actions con un alias temporal 8.3. La suite local pasó con rutas largas. Pendiente confirmar TMP y TEMP en CI y validar el SHA original antes de publicar. [Diagnóstico](docs/hito-e-4-3-2-diagnostico-actions.md)
+
+**E.4.3.3.** GitHub confirmó el alias 8.3 en TMP y TEMP. Con un temporal largo validado, pasaron 91 pruebas npm y 116 Rust, con 13 ignoradas preexistentes. Compilación estable sin firma satisfactoria sobre el SHA aprobado. El borrador sigue sin publicar. Compatibilidad de rutas en CW-012. [Validación](docs/hito-e-4-3-3-validacion-ci.md)

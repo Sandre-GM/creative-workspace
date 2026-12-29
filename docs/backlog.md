@@ -1,6 +1,6 @@
 # Backlog de la primera prueba de campo
 
-Mauricio y dos evaluadores externos completaron la recopilación durante el uso real del MVP 0.5.0. **El propietario aceptó CW-001 a CW-006 y CW-008 a CW-011 funcionalmente en el laboratorio. El propietario aceptó visualmente D.2 y D.2.1. D.3 aprobado técnicamente. D.4 verificó migración y recuperación en perfiles aislados. CW-007 sigue pendiente de aceptación definitiva.** Las comprobaciones de campo pendientes se indican en cada incidencia. [Contexto vigente](../PROJECT_CONTEXT.md) · [Diagnóstico técnico](hito-a-diagnostico.md) · [Hito C.1](hito-c-1.md) · [Hito C.2](hito-c-2.md) · [Hito D.1](hito-d-1-actualizaciones.md) · [Hito D.2](hito-d-2-configuracion.md)
+**CW-001 a CW-011 quedan cerradas funcionalmente en E.5.** Mauricio aceptó la consulta del canal público desde CW-Laboratorio. El ensayo de instalación de una versión posterior se incorpora a la aceptación de la próxima actualización. CW-012 queda abierta. Las incidencias debajo conservan su contexto histórico. [Contexto vigente](../PROJECT_CONTEXT.md) · [Cierre E.5](hito-e-5-cierre.md)
 
 ## Incidencias
 
@@ -34,7 +34,7 @@ Llevar las confirmaciones cotidianas a una zona fija inferior derecha, independi
 
 ### CW-007 · P2 · Configuración y actualizaciones
 
-Configuración global ofrece la búsqueda, descarga, verificación y preparación de NSIS en el perfil de aceptación. D.3 verificó la actualización real entre versiones ficticias mediante HTTPS y una instantánea de SQLite. El servicio sigue inactivo en los perfiles ordinarios. D.4 comprobó una interrupción real y la reparación por reinstalación. Quedan pendientes la aceptación del propietario y la distribución mediante GitHub Releases público, supeditada a su autorización y al cierre de los hallazgos de privacidad y redistribución. [Diseño D.1](hito-d-1-actualizaciones.md) · [Evidencia D.3](hito-d-3-integracion-actualizador.md)
+Mauricio aceptó la consulta real del canal estable público desde CW-Laboratorio. Configuración mostró «La versión instalada está al día». D.3 y D.4 acreditan instalación y recuperación en perfiles aislados de ensayo. La próxima actualización debe probar con una versión pública posterior la descarga, la firma, el respaldo, la instalación y la reapertura. [Cierre E.5](hito-e-5-cierre.md)
 
 ### CW-008 · P1 · Progreso y control del análisis
 
@@ -53,6 +53,10 @@ El inventario admite nombres externos legítimos, distingue los bloqueos de segu
 ### CW-011 · Rendimiento del flujo de limpieza
 
 El propietario observó esperas prolongadas al autorizar, preparar y abrir una carpeta pesada. C.2.2 conserva la revalidación de contenido e identidad al autorizar y al preparar la carpeta actual. La misma solicitud de preparación abre Explorer sin releer los archivos. La lectura queda fuera de la transacción de escritura y permite cancelación cooperativa. Validación técnica completada sobre muestras sintéticas. El propietario acept? el progreso y la retroalimentaci?n de limpieza en laboratorio y confirm? satisfactoriamente la retirada manual. El tiempo de cada etapa en campo queda sin registro. [Informe de C.2.2](hito-c-2-2-limpieza.md)
+
+### CW-012 · Compatibilidad segura con rutas de Windows
+
+Investigar raíces operativas con alias DOS 8.3 y componentes que contienen una virgulilla literal. Reproducir ambos casos por separado en NTFS con fixtures y comprobar que cada grafía admitida identifica el mismo objeto. Conservar las comprobaciones por handle, los bloqueos de puntos de reanálisis y la detección de sustituciones o rutas ambiguas. Evaluar también nombres largos y rutas históricas ya guardadas. Pendiente de diseño. [Diagnóstico E.4.3.2](hito-e-4-3-2-diagnostico-actions.md)
 
 ## Roadmap
 
@@ -77,6 +81,17 @@ El propietario observó esperas prolongadas al autorizar, preparar y abrir una c
 
 El [paquete de main](hito-e-4-2-distribucion-definitiva.md#resultado-del-paquete-estable) está preparado sin firma. Las pruebas automáticas pasaron. Quedan la firma en PowerShell 7, el ensayo del binario exacto y la entrega de avisos y condiciones a destinatarios externos.
 
+E.4.3 verifica el paquete firmado y registra la aceptación de CW-Laboratorio. El borrador espera las comprobaciones de GitHub y del historial. [Verificación previa](hito-e-4-3-publicacion-estable.md)
+
 E.4.2.1 retira el EXE de v0.5.0 y sustituye el perfil estable offline por WebView2 existente. [Validación](hito-e-4-2-1-webview2.md)
 
-Actualizado el 28 de diciembre de 2026. La release histórica conserva sus documentos. Effic Work 0.6.0 estable usa SQLite v13 y espera firma personal y validación en Windows. CW-007 espera la comprobación del canal oficial. Antes de abrir, comprobar los permisos, la protección de main y los pendientes sobre el historial.
+Actualizado el 29 de diciembre de 2026. Effic Work 0.6.0 es la versión estable pública con SQLite v13 y WebView2 Evergreen del equipo. La distribución histórica v0.5.0 conserva sus documentos.
+
+
+**E.4.3.1.** GitHub confirmó permisos de lectura y aprobación automática de PR desactivada. Se verificaron los cinco adjuntos del borrador y la etiqueta v0.6.0 apunta al SHA aprobado. Tras la apertura, comprobar reglas de main y el entorno firma-estable, y ejecutar el workflow antes de publicar. [Informe](hito-e-4-3-publicacion-estable.md#cierre-administrativo-e431)
+
+**E.4.3.2.** Repositorio público. Se reprodujeron los 34 fallos de Actions con un alias temporal 8.3. La suite local pasó con rutas largas. Pendiente confirmar TMP y TEMP en CI y validar el SHA original antes de publicar. [Diagnóstico](hito-e-4-3-2-diagnostico-actions.md)
+
+**E.4.3.3.** GitHub confirmó el alias 8.3 en TMP y TEMP. Con un temporal largo validado, pasaron 91 pruebas npm y 116 Rust, con 13 ignoradas preexistentes. Compilación estable sin firma satisfactoria sobre el SHA aprobado. El borrador sigue sin publicar. Compatibilidad de rutas en CW-012. [Validación](hito-e-4-3-3-validacion-ci.md)
+
+**E.5.** Publicación e integridad verificadas. Se incorpora el temporal largo de CI al workflow estable para el próximo ciclo. [Informe final](hito-e-5-cierre.md)

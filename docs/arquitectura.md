@@ -1,6 +1,10 @@
 # Arquitectura y decisiones
 
-## Distribución privada 0.5.0
+## Effic Work 0.6.0 estable
+
+Windows 11 x64, Tauri 2 y WebView2 Evergreen instalado en el equipo. El NSIS usa la identidad de instalación existente y valida el requisito antes de cambiar archivos. El perfil estable conserva `org.creativeworkspace.app` y SQLite v13. El perfil de desarrollo, el laboratorio y la aceptación de actualizaciones conservan bases y perfiles WebView2 separados. La activación de v13 trabaja sobre una copia y conserva v12. La consulta del canal HTTPS es manual en Configuración y la instalación de una versión posterior requiere verificar su firma y su respaldo. [Instalación](instalacion.md) · [Cierre E.5](hito-e-5-cierre.md)
+
+## Distribución privada histórica 0.5.0
 
 Windows 11 x64 usa el identificador Tauri para resolver el directorio local de la aplicación y el perfil WebView2. La configuración predeterminada selecciona `org.creativeworkspace.dev`. La superposición `app.conf.json` selecciona `org.creativeworkspace.app` y exige la característica Cargo `distribution`, release MSVC x64 y el protocolo de activos integrados. `lab.conf.json` selecciona `org.creativeworkspace.lab` y exige `laboratory`. El script de construcción valida la configuración fusionada que recibe Tauri y rechaza combinaciones cruzadas y redirecciones de los directorios. `org.creativeworkspace.poc` queda reservado a las versiones históricas.
 

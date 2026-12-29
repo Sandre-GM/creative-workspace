@@ -42,7 +42,7 @@
 
 ## Flujo de colaboración
 
-- La rama vigente es `dev/poc-0.5`. La referencia publicada `v0.5.0` usa SQLite v12 y el código del Hito B usa v13. Conserva los commits anteriores. `dev/poc-0.4`, la PoC 0.4.5 y `v0.2.0` son referencias históricas.
+- La rama de trabajo vigente es `dev/poc-0.5`. `main` es la rama estable. La etiqueta pública `v0.6.0` distribuye Effic Work con SQLite v13. La referencia histórica `v0.5.0` usa v12. Consulta el [cierre E.5](docs/hito-e-5-cierre.md) y el [procedimiento de distribución](docs/distribucion-estable.md). Conserva los commits anteriores. `dev/poc-0.4`, la PoC 0.4.5 y `v0.2.0` son referencias históricas.
 - Empieza cada intervención con [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) y consulta el [backlog activo](docs/backlog.md). Al completar un hito relevante, actualiza ambos con el estado, la evidencia, los pendientes y la siguiente intervención prevista.
 - Antes de cada intervención en Codex, ChatGPT indica de forma destacada el modelo exacto y el nivel de pensamiento recomendado. Elige la configuración menos costosa que preserve seguridad, calidad y estabilidad.
 - Revisa `git status` y `git diff --cached` antes de confirmar. Usa únicamente datos ficticios en ejemplos y pruebas. Comprueba especialmente los enlaces, adjuntos, archivos nuevos y lockfiles; los patrones de exclusión solo cubren nombres conocidos.
