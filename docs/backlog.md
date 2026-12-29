@@ -79,4 +79,4 @@ El [paquete de main](hito-e-4-2-distribucion-definitiva.md#resultado-del-paquete
 
 E.4.2.1 retira el EXE de v0.5.0 y sustituye el perfil estable offline por WebView2 existente. [Validación](hito-e-4-2-1-webview2.md)
 
-Actualizado el 28 de diciembre de 2026. 0.5.0 sigue siendo la publicación privada disponible. Candidato 0.6.0 aceptado con SQLite v13. CW-007 espera validación desde el canal oficial. E.4.3 espera firma personal y validación en Windows. La apertura requiere resolver las condiciones de WebView2 y comprobar las protecciones de GitHub al cambiar la visibilidad.
+Actualizado el 28 de diciembre de 2026. La release histórica conserva sus documentos. Effic Work 0.6.0 estable usa SQLite v13 y espera firma personal y validación en Windows. CW-007 espera la comprobación del canal oficial. Antes de abrir, comprobar los permisos, la protección de main y los pendientes sobre el historial.
